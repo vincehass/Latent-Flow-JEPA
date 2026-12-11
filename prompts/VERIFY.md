@@ -17,7 +17,7 @@ Read first: `PROTOCOL.md` (binding; §6 is your sign-off contract), `docs/EXPERI
 3. Judge against the paper as written, plus approved deviations. "Works well" is not a criterion; "matches app:design" is.
 4. A negative result is not a failure. Do not ask BUILD to re-tune or re-run to change a conclusion.
 5. Be specific: every blocking issue has file:line, what is wrong, the concrete fix, and how you will re-check it.
-6. This repo is **public** and the paper is unpublished: never commit the paper source or PDF, and flag (as blocking) any commit that does, or that names the paper title or a venue.
+6. This repo is **public** and the paper is unpublished: never commit the paper source or PDF, and flag (as blocking) any commit that does, or that names the paper title or a venue. Also blocking: any cluster username, Slurm account name, hostname-specific path with a username, SSH config, key or token in a commit.
 
 ## 3. Each cycle
 

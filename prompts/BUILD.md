@@ -25,7 +25,7 @@ Read these before writing any code, in this order: `PROTOCOL.md` (binding), `doc
 5. A pre-registered prediction that comes out **unsupported is a result**, not a bug. Report it plainly. Never re-tune or re-run to change a conclusion.
 6. Any departure from the appendix goes in `docs/DEVIATIONS.md` before you use its results.
 7. Final runs come from a clean git tree (`git_dirty=false`). Smoke runs may be dirty but go under `results/_smoke/` and are never aggregated.
-8. **This repo is public and the paper is unpublished.** Never commit `paper/*.tex`, `paper/*.pdf`, `paper/*.bib`, the paper title, a venue name, or wording that ties this repo to a submission. `paper/` is git-ignored except `paper/README.md` and generated `paper/tables/`; keep the source local. No public W&B projects.
+8. **This repo is public and the paper is unpublished.** Never commit `paper/*.tex`, `paper/*.pdf`, `paper/*.bib`, the paper title, a venue name, or wording that ties this repo to a submission. `paper/` is git-ignored except `paper/README.md` and generated `paper/tables/`; keep the source local. Never commit usernames, the Fir account name, SSH config, keys or tokens (they live in git-ignored `slurm/fir.env.local` and `~/.ssh`). No public W&B projects.
 
 ## 3. How you work each cycle
 
