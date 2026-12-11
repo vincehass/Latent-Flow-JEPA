@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "latentflow"
+version = "0.1.0"
+description = "Latent Flow: end-point world models and factored GFlowNet planning"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "pyyaml>=6.0",
+  "torch>=2.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+envs = ["mujoco>=3.1", "gymnasium>=0.29"]
+bio = ["scanpy>=1.10", "anndata>=0.10", "pandas>=2.1"]
+
+[tool.setuptools.packages.find]
+include = ["latentflow*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: long tests, skipped in CI", "gpu: needs CUDA"]
+addopts = "-m 'not slow and not gpu'"
+
+[tool.ruff]
+line-length = 110

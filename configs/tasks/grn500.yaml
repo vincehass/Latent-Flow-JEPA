@@ -1,0 +1,11 @@
+task:
+  name: grn500
+  n_genes: 500
+  mean_in_degree: 4
+  hill_range: [2, 4]
+  micro_steps: 1000
+  horizon: 5
+  n_train_plans: 30000
+  n_val_plans: 5000
+  expert_fraction: 0.5
+  compositional_holdout_pairs: 1650

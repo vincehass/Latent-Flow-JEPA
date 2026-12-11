@@ -1,0 +1,118 @@
+# PROTOCOL — how the three agents work together
+
+This file is the contract between the three agents. If a prompt and this file disagree, this file wins. Only Vincent (the human) changes this file.
+
+Hard deadline: **Friday 15 January 2027**. Internal results freeze: **Monday 11 January 2027**. Paper freeze: **Wednesday 13 January 2027**.
+
+---
+
+## 1. Roles
+
+| Role | Who | Writes | Never does |
+|---|---|---|---|
+| **ORCHESTRATOR** | Claude (project coordinator, claude.ai) | `reports/orchestrator/`, `STATUS.md`, closes escalations once Vincent answers | Writes experiment code, edits results |
+| **BUILD** | Claude in VS Code on Vincent's M1 | `latentflow/`, `scripts/`, `configs/`, `slurm/`, `tests/`, `results/`, `paper/tables/`, `reports/build/` | Merges its own PRs, edits `reports/verify/`, edits `PROTOCOL.md` |
+| **VERIFY** | Claude Code | `reports/verify/`, review comments, merges PRs it has passed, small fixes only to tests it adds under `tests/verify/` | Changes model/experiment code, edits results, edits `reports/build/` |
+
+Vincent is the only human. He is contacted only through the escalation rules in section 7.
+
+## 2. The loop
+
+```
+ORCHESTRATOR ──instruction──▶ BUILD ──code + results + build report (PR)──▶ VERIFY
+      ▲                                                                       │
+      └───────────────── reads build report + verify report ◀── verify report ┘
+```
+
+One **cycle** = one milestone item (see `prompts/BUILD.md`, section 4).
+
+1. ORCHESTRATOR writes `reports/orchestrator/YYYY-MM-DD_NNN_instruction.md` on `main`. It names the item ID(s), the acceptance criteria, the budget, and the deadline.
+2. BUILD pulls `main`, creates branch `build/<item-id>-<slug>`, does the work, runs the tests, writes `reports/build/YYYY-MM-DD_NNN_<item-id>.md`, pushes, and opens a PR to `main` titled `[BUILD <item-id>] <short title>`.
+3. VERIFY pulls the PR branch, checks it (section 6), writes `reports/verify/YYYY-MM-DD_NNN_<item-id>.md`, pushes it **to the same PR branch**, and either merges (PASS) or leaves the PR open (FAIL).
+4. ORCHESTRATOR reads both reports, updates `STATUS.md`, and writes the next instruction.
+
+BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts the next item that does not depend on it (the dependency graph is in `prompts/BUILD.md`). Long Fir jobs are submitted and then left running while other work proceeds.
+
+## 3. Branches and pull requests
+
+- `main` is protected by convention: only VERIFY merges into it (squash merge), except ORCHESTRATOR instruction files and `STATUS.md`, which ORCHESTRATOR commits directly.
+- BUILD branches: `build/<item-id>-<slug>`, e.g. `build/M1.3-tb-planner`.
+- Fix-ups after a FAIL go on the **same branch**, as new commits. Never force-push a branch under review.
+- One PR per item. A PR that touches more than one item must list them all in its title.
+- Commit messages: `<item-id>: <imperative summary>`.
+- Every PR body links its build report and lists the Slurm job IDs it used.
+
+## 4. Report files
+
+- Paths: `reports/build/`, `reports/verify/`, `reports/orchestrator/`.
+- File name: `YYYY-MM-DD_NNN_<item-id>.md`. `NNN` is a 3-digit counter **per folder**, never reused (001, 002, …). Date is America/Toronto local date.
+- Templates: `reports/build/TEMPLATE.md`, `reports/verify/TEMPLATE.md`, `reports/orchestrator/TEMPLATE.md`. Use them exactly; ORCHESTRATOR parses the header block.
+- The first block of every report is a fixed **header** (machine-readable YAML front matter). Keep it accurate; it is what ORCHESTRATOR reads first.
+- Numbers in a report must come from files in `results/` committed in the same PR. Quote the file path next to each number.
+
+## 5. Results integrity (applies to everyone)
+
+1. **No invented numbers.** Every number in a report, table or the paper comes from a committed raw result file produced by committed code at a recorded git SHA.
+2. Raw results: `results/<experiment>/<task>/<method>/seed_<k>.json`, written by `latentflow.utils.results.save_result`. Each file records git SHA, dirty flag, config hash, seed, device, wall time and Slurm job ID.
+3. Aggregates and LaTeX tables are **generated**, never hand-edited: `scripts/aggregate.py` → `results/<experiment>/summary.json` → `scripts/make_tables.py` → `paper/tables/*.tex`.
+4. Grey preliminary numbers in the paper are replaced only by generated tables. A cell stays red `\TBD` until its generated value exists and VERIFY has passed it.
+5. Seeds: evaluation seeds 0–9; tuning seeds 100+j; test start states/targets from a separate evaluation seed (`eval_seed: 12345` in `configs/base.yaml`). Seeds are shared across methods (paired comparisons).
+6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
+7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
+
+## 6. How VERIFY signs off or rejects
+
+Each verify report ends with exactly one verdict:
+
+| Verdict | Meaning | VERIFY action |
+|---|---|---|
+| **PASS** | All acceptance criteria met; checks below green | Squash-merge the PR |
+| **PASS-WITH-NOTES** | Criteria met; minor issues that do not affect any number | Merge; list notes as follow-up items |
+| **FAIL** | Any blocking issue | Leave PR open; list each blocking issue with file:line and a concrete fix |
+| **BLOCKED** | Cannot check (e.g. needs Fir access, missing data) | Leave PR open; say exactly what is missing |
+
+Blocking issues (any one gives FAIL):
+- Tests fail, or new code has no test where `prompts/VERIFY.md` requires one.
+- A number in the report does not match the committed raw/aggregate file, or cannot be traced to one.
+- Raw results missing seeds, wrong seed set, missing provenance fields, dirty git SHA for final runs.
+- Implementation does not match the paper (equation, metric definition, split, budget) and there is no approved deviation.
+- Re-computation by VERIFY (aggregate from raw, or spot re-run) disagrees beyond the tolerance in `prompts/VERIFY.md`.
+- Tuning budget unequal across methods.
+- Data leakage between train/val/test or across the compositional split.
+
+**Retry limit:** the same item may FAIL at most **3 times**. On the 3rd FAIL, VERIFY marks the report `escalate: true` and ORCHESTRATOR escalates to Vincent (section 7).
+
+## 7. Escalation — when a human is needed
+
+The loop runs without Vincent unless one of these happens. Then the agent that hits it:
+1. adds an entry to `ESCALATIONS.md` (template inside),
+2. sets `escalate: true` and `blockers:` in its report header,
+3. moves on to any item that does not depend on the blocked one.
+
+ORCHESTRATOR forwards every new escalation to Vincent in the project chat within the same cycle, with one recommended answer.
+
+| # | Trigger | Raised by |
+|---|---|---|
+| E-1 | Credentials or access: SSH/MFA to Fir, GitHub auth, dataset download needing a login or licence | BUILD / VERIFY |
+| E-2 | Cluster allocation: account name unknown, quota exceeded, jobs pending > 24 h, storage quota | BUILD |
+| E-3 | Same item FAILs verification 3 times | VERIFY → ORCHESTRATOR |
+| E-4 | Budget: an item's measured GPU-hours > 125% of its budget, or projected total > the allocation in `docs/BUDGET.md` | BUILD / ORCHESTRATOR |
+| E-5 | Protocol: any deviation that changes a pre-registered prediction, decision rule, seed count, metric or tuning budget; dropping an experiment | Any |
+| E-6 | Schedule: a milestone will slip by more than 2 days, or any slip past the 11 Jan results freeze | ORCHESTRATOR |
+| E-7 | Open design decisions marked `\TODO` in the paper that only Vincent can make (LLM prior for E3, pixel resolution, Main-4/Main-5 budgets, baseline ranges) if not already answered in `docs/DECISIONS.md` | BUILD |
+| E-8 | Anything that would put the paper source, its PDF, its title, or text tying this repo to the paper into this **public** repo or any other public place | Any |
+
+Not escalations: a negative or null result; a bug BUILD can fix; a VERIFY FAIL before the 3rd attempt; a Fir job that failed for a code reason.
+
+## 8. Compute rules
+
+- **M1 (local, CPU/MPS):** development, unit tests, smoke runs (1 seed, ≤ 10% budget), the coordination game, analysis/aggregation, probes and FLOP counting. Never final 10-seed results for GPU-budgeted experiments unless `docs/BUDGET.md` says that experiment is CPU-only.
+- **Fir (Slurm):** all tuning sweeps, all 10-seed final runs, all timing measurements. One GPU type for all timing (see `docs/DECISIONS.md` D-1).
+- Every Fir job is launched from a template in `slurm/`, records its job ID in the raw result, and is listed in the build report with requested vs. used GPU-hours (`sacct`).
+- BUILD keeps `docs/BUDGET.md` up to date after every Fir batch.
+
+## 9. Cadence
+
+- BUILD writes a report at the end of every item, and at least once per working day while a long item runs (a progress report with `status: in-progress`).
+- VERIFY checks every PR within one cycle of it opening.
+- ORCHESTRATOR writes an instruction after each verify report, and a weekly summary every Sunday in `reports/orchestrator/`.

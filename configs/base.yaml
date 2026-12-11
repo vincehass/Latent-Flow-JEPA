@@ -1,0 +1,21 @@
+# Common protocol (paper/appendix.tex, app:common). Do not change without a DEVIATIONS.md entry.
+seed: 0                 # evaluation seeds 0-9; tuning seeds 100+j
+eval_seed: 12345        # test start states/targets, identical for all methods
+protocol:
+  eval_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  episodes_per_seed: 100
+  n_boot: 10000
+  tuning_configs: 20
+  tuning_budget_fraction: 0.5
+results_root: results
+device: auto            # auto -> cuda (Fir) / mps (M1) / cpu
+train:
+  optimizer: adam
+  lr: 3.0e-4
+  schedule: cosine
+  batch_size: 256
+  grad_clip: 1.0
+timing:
+  warmup_calls: 10
+  timed_calls: 1000
+  batch_episodes: 1

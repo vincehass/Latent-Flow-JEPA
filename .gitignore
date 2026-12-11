@@ -221,3 +221,33 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---- added for the agent loop ----
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+.DS_Store
+# large artefacts stay out of git; small JSON results are committed
+data/raw/
+data/processed/
+checkpoints/
+wandb/
+slurm/logs/
+*.pt
+*.ckpt
+*.h5ad
+# LaTeX build files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.synctex.gz
+# Paper source stays LOCAL (public repo, paper unpublished)
+paper/*
+!paper/README.md
+!paper/tables/
