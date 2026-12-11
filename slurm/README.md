@@ -1,12 +1,32 @@
 # Slurm templates for Fir (Digital Research Alliance of Canada)
 
-Placeholders to fill **once** (decision D-2), then never hard-code elsewhere:
+## Recorded Fir facts (B0.2, 2026-12-11)
+
+Discovered on the login node and written into the templates. The **account name and username are
+deliberately absent**: they live in git-ignored `slurm/fir.env.local` (public repo, PROTOCOL §7 E-8).
+
+| What | Value | How it was found |
+|---|---|---|
+| GPU (full) | **NVIDIA H100 80GB HBM3**, 4 per node — this is D-1's timing GPU | `sinfo -o "%G"` → `gpu:h100:4(S:0-1)` |
+| GPU partitions | `gpubase_bynode_b4` (3-day limit), `gpubase_bynode_b5` (7-day) | `sinfo -o "%P %G %l"` |
+| MIG slices | `nvidia_h100_80gb_hbm3_{3g.40gb,2g.20gb,1g.10gb}` on `gpubase_interac` (3 h limit) | same |
+| `<GPU_SPEC>` | `h100` (full card, all templates) | — |
+| `<FIR_MODULES>` | `StdEnv/2023 python/3.11.5 cuda/12.6` | `module -t spider python` / `cuda` |
+| torch on Fir | 2.14.1, built against CUDA 13.2, from the Alliance wheelhouse (`pip install --no-index`) | `setup_env_fir.sh` |
+| Quota | `/project` 181/954 GiB · `/scratch` 96 GiB/19 TiB | `diskusage_report` |
+| Accounts | one `_cpu` and one `_gpu` association; pass the **base** name to `--account` | `sacctmgr show assoc`, `sshare` |
+
+torch ships its own CUDA runtime, so the `cuda/12.6` module is loaded for toolchain consistency
+rather than because torch needs it; the version torch reports (13.2) is the bundled one.
+
+MIG slices would suit these small MLPs and are worth revisiting for packing (see `docs/BUDGET.md`),
+but **all timing runs use the full `h100`** so that every method is timed on one GPU type (D-1).
+
+Remaining placeholders, filled per machine in `slurm/fir.env.local` (never committed):
 
 | Placeholder | Where | Example |
 |---|---|---|
 | `<FIR_ACCOUNT>` | `slurm/fir.env.local` (git-ignored; `submit.sh` passes `--account`) | find with `sacctmgr show assoc user=$USER format=account%30 -P` or `sshare -U -u $USER`; use the base name `def-<pi>` |
-| `<FIR_MODULES>` | `slurm/setup_env_fir.sh` | e.g. `StdEnv/2023 python/3.11 cuda/12.x` — check `module spider python` and `module spider cuda` on Fir |
-| `<GPU_SPEC>` | `--gpus-per-node` | confirm GPU name with `sinfo -o "%G" | sort -u` on Fir (Fir's GPUs are H100; smaller MIG slices may also exist and suit the small MLP models — check the Fir docs page) |
 | `<PROJECT_DIR>` | `slurm/fir.env` | `$HOME/projects/<FIR_ACCOUNT>/$USER/Latent-Flow-JEPA` |
 | `<SCRATCH_DIR>` | `slurm/fir.env` | `$SCRATCH/Latent-Flow-JEPA` (checkpoints, data) |
 
