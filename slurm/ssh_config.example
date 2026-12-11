@@ -1,0 +1,11 @@
+# Add to ~/.ssh/config on the M1 (fill <FIR_USER>; do not commit your filled copy).
+# One Duo approval per day: run `ssh -fN fir`, approve the push, and every later ssh/scp/rsync reuses it.
+Host fir
+    HostName fir.alliancecan.ca
+    User <FIR_USER>
+    IdentityFile ~/.ssh/id_ed25519
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%r@%h:%p
+    ControlPersist 12h
+    ServerAliveInterval 60
+    ServerAliveCountMax 5

@@ -251,3 +251,4 @@ paper/*.synctex.gz
 paper/*
 !paper/README.md
 !paper/tables/
+slurm/fir.env.local

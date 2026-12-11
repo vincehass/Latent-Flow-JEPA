@@ -1,0 +1,35 @@
+# E3 external proposal prior (decision D-3). Fixed BEFORE any E3 run; do not edit after.
+prior:
+  model: Qwen/Qwen3-8B            # Hugging Face id; open weights, Apache-2.0, ungated
+  revision: <PIN_COMMIT_SHA>      # BUILD pins the exact HF commit on first download (B0.3/M4.2) and never changes it
+  dtype: bfloat16
+  thinking: false                 # chat template with enable_thinking=False
+  decoding: none                  # no generation: the prior is read from log-probabilities (see scoring)
+  scoring: >
+    For each candidate action c (no-op plus every gene), score s(c) = sum of token log-probs of the answer
+    string "<c>" given the prompt (teacher forcing). P0(c) = softmax over candidates of s(c).
+  conditioning: >
+    P0 is computed once per episode from (o_0, x*) and used at every step: P0(u_k | u_<k) := P0(u_k | o_0, x*).
+    This is the special case of the paper's P0(u_k | u_<k) that makes caching possible.
+  cache: $SCRATCH/Latent-Flow-JEPA/prior_cache/<task>/<episode_hash>.npy
+  top_genes_in_prompt: 20         # genes with the largest |x* - x_0| shown in the prompt
+  use_in_planners: >
+    Identical for LF-GFN, LF-CEM and LF-Shoot: every planner maximises / samples the same tilted objective
+    log R~(u) = beta * log R_hat(u) + beta0 * sum_k log P0(u_k), beta0 in {0, 0.5, 1}.
+  prompts:
+    grn500: |
+      You are helping to plan gene knockouts in a simulated gene regulatory network with 500 genes named G1 to G500.
+      The current expression profile differs from the target profile most in these genes
+      (gene: current -> target):
+      {top_genes}
+      Exactly one gene can be knocked out at each step, or no gene ("NOOP").
+      Answer with the single gene name to knock out next, or NOOP.
+      Answer:
+    perturbseq: |
+      You are helping to choose CRISPR activation (CRISPRa) targets in K562 cells.
+      Compared with the target state, the unperturbed cells have these genes most different
+      (gene: log fold change needed to reach the target):
+      {top_genes}
+      Choose one gene to activate from this list of candidates: {candidates}
+      Answer with the single gene symbol, or NOOP.
+      Answer:

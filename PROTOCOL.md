@@ -93,7 +93,7 @@ ORCHESTRATOR forwards every new escalation to Vincent in the project chat within
 
 | # | Trigger | Raised by |
 |---|---|---|
-| E-1 | Credentials or access: SSH/MFA to Fir, GitHub auth, dataset download needing a login or licence | BUILD / VERIFY |
+| E-1 | Credentials or access: Fir SSH master connection down (standing entry ESC-FIR-SSH; never retry logins, each one sends a Duo push), GitHub auth, dataset download needing a login or licence | BUILD / VERIFY |
 | E-2 | Cluster allocation: account name unknown, quota exceeded, jobs pending > 24 h, storage quota | BUILD |
 | E-3 | Same item FAILs verification 3 times | VERIFY → ORCHESTRATOR |
 | E-4 | Budget: an item's measured GPU-hours > 125% of its budget, or projected total > the allocation in `docs/BUDGET.md` | BUILD / ORCHESTRATOR |
