@@ -10,6 +10,8 @@ protocol:
 results_root: results
 device: auto            # auto -> cuda (Fir) / mps (M1) / cpu
 train:
+  steps: 20000              # phase-1 steps. NOT in tab:hparams: a BUILD budget (D-21), the same
+                            # for every method and every seed; set from the M1.5 pilot.
   optimizer: adam
   lr: 3.0e-4
   schedule: cosine

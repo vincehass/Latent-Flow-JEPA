@@ -3,18 +3,123 @@
 
     python scripts/run.py --experiment main1 --task grn500 --method lf_gfn --seed 0 [key=value ...]
 
-Writes results/<experiment>/<task>/<method>/seed_<seed>.json via save_result.
-BUILD: wire training/evaluation in item M1.5 (pilot). Keep this interface; the Slurm templates call it.
+Writes `results/<experiment>/<task>/<method>/seed_<seed>.json` via `save_result`, so every number
+in the paper traces back to one file written by this script.
+
+One run is, in order (`alg:lf`):
+
+  1. the task's graph and its data shards for this seed (`scripts/gen_grn_data.py` writes them);
+  2. **phase 1** -- train the world model on end points (`latentflow/models/train.py`);
+  3. **phase 2** -- freeze it; for LF-GFN train the planner once over a pool of training start
+     latents (D-20); CEM and shooting have nothing to train;
+  4. the 100 test episodes from `eval_seed`, identical for every method (`app:common`), executed
+     in the **true** environment;
+  5. the planning-call timing of `prop:cost`/E11, on the device the run used.
+
+`--smoke` cuts every budget and writes under `results/_smoke/`, which is never aggregated
+(PROTOCOL.md: final runs come from a clean tree; smoke runs may be dirty but stay in `_smoke`).
 """
+from __future__ import annotations
+
 import argparse
+import json
+import os
 import time
 from pathlib import Path
 
+import numpy as np
+import torch
+
+from latentflow.data import load_grn_dataset
+from latentflow.envs.grn import sample_graph, start_state_pool
+from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
+from latentflow.eval.timing import TimingConfig, device_report, time_planning_calls
+from latentflow.models import WMTrainConfig, end_point_metrics, train_world_model
+from latentflow.models.world_model import WorldModel, WorldModelConfig
+from latentflow.planners import (
+    CEMConfig,
+    PlannerConfig,
+    ShootingConfig,
+    cem_plan_fn,
+    fit_amortised_gfn,
+    freeze,
+    gfn_plan_fn,
+    shoot_plan_fn,
+    start_latents,
+)
+from latentflow.planners.train import TBTrainConfig
 from latentflow.utils.config import load_config
 from latentflow.utils.device import describe_device, get_device
-from latentflow.utils.seed import seed_everything
+from latentflow.utils.results import save_result
+from latentflow.utils.seed import derive_seed, seed_everything
 
 ROOT = Path(__file__).resolve().parents[1]
+METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
+SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
+         "max_train": 2000, "max_val": 500, "pool": 256}
+
+
+def resolve_data_root(cfg: dict, override: str | None) -> Path:
+    """`--data-root`, else `$LF_DATA_ROOT`, else `$SCRATCH_DIR/data/grn500`, else `data/grn500`."""
+    if override:
+        return Path(override)
+    if cfg.get("data_root"):
+        return Path(cfg["data_root"])
+    if os.environ.get("LF_DATA_ROOT"):
+        return Path(os.environ["LF_DATA_ROOT"])
+    scratch = os.environ.get("SCRATCH_DIR")
+    return Path(scratch, "data/grn500") if scratch else ROOT / "data/grn500"
+
+
+def build_world_model(cfg: dict, n_genes: int, horizon: int) -> WorldModel:
+    wm = dict(cfg.get("world_model", {}))
+    pred = wm.pop("predictor", {}) or {}
+    kw = {k: v for k, v in wm.items() if k in WorldModelConfig.__dataclass_fields__}
+    kw.update(obs_dim=n_genes, action_sizes=(n_genes + 1,), horizon=horizon)
+    if "layers" in pred:
+        kw["predictor_layers"] = int(pred["layers"])
+    if "width" in pred:
+        kw["predictor_width"] = int(pred["width"])
+    return WorldModel(WorldModelConfig(**kw))
+
+
+def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
+                 n_genes: int, tb_steps: int, rule: str, generator):
+    """The method's planning call, plus whatever phase-2 history it produced."""
+    action_sizes = (n_genes + 1,)
+    if method in ("lf_gfn", "lf_gfn_product", "lf_joint"):
+        variant = {"lf_gfn": "centralised", "lf_gfn_product": "product",
+                   "lf_joint": "joint"}[method]
+        pcfg = PlannerConfig.from_dict({**cfg, "method": {**cfg.get("method", {}),
+                                                          "variant": variant}})
+        pcfg = type(pcfg)(**{**pcfg.__dict__, "action_sizes": action_sizes,
+                             "horizon": horizon, "latent_dim": model.cfg.latent_dim})
+        tb = TBTrainConfig(steps=tb_steps)
+        planner, history = fit_amortised_gfn(model, pool_z, x_star, pcfg, tb,
+                                             generator=generator)
+        return gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator), {
+            "phase2_steps": len(history),
+            "tb_loss_final": float(np.mean([h["tb_loss"] for h in history[-20:]])),
+            "log_z_final": float(np.mean([h["log_z"] for h in history[-20:]])),
+            "decomposition_error_max": float(max(h["decomposition_error"] for h in history)),
+        }, planner
+    m = cfg.get("method", {})
+    if method == "lf_cem":
+        ccfg = CEMConfig(horizon=horizon, n_agents=1, space="categorical",
+                         action_sizes=action_sizes,
+                         population=int(m.get("population", 128)),
+                         iterations=int(m.get("iterations", 5)),
+                         elite_fraction=float(m.get("elite_fraction", 0.1)),
+                         smoothing=float(m.get("smoothing", 0.1)),
+                         variance_floor=float(m.get("variance_floor", 1e-3)),
+                         execution="mean" if m.get("execute") == "mean" else "best_elite")
+        return cem_plan_fn(model, x_star, ccfg, generator=generator), {}, None
+    if method == "lf_shoot":
+        scfg = ShootingConfig(horizon=horizon, n_agents=1, space="categorical",
+                              action_sizes=action_sizes,
+                              n_shoots=int(m.get("n_shoots", 32)))
+        return shoot_plan_fn(model, x_star, scfg, generator=generator), {}, None
+    raise ValueError(f"unknown method {method!r}; expected one of {METHODS}")
 
 
 def main() -> None:
@@ -23,7 +128,13 @@ def main() -> None:
     ap.add_argument("--task", required=True)
     ap.add_argument("--method", required=True)
     ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--rule", default="S", choices=["S", "B"],
+                    help="execution rule for the GFlowNet planners (tab:hparams)")
+    ap.add_argument("--data-root", default=None)
+    ap.add_argument("--results-root", default=None)
     ap.add_argument("--extra-config", action="append", default=[])
+    ap.add_argument("--smoke", action="store_true",
+                    help="cut every budget and write under results/_smoke/")
     ap.add_argument("--dry-run", action="store_true", help="resolve config and exit")
     ap.add_argument("overrides", nargs="*")
     args = ap.parse_args()
@@ -33,11 +144,125 @@ def main() -> None:
     cfg = load_config(*files, overrides=[*args.overrides, f"seed={args.seed}"])
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
     seed_everything(args.seed)
-    print(f"[run] {args.experiment}/{args.task}/{args.method} seed={args.seed} device={describe_device(device)}")
+    print(f"[run] {args.experiment}/{args.task}/{args.method} seed={args.seed} "
+          f"device={describe_device(device)} rule={args.rule}"
+          + (" SMOKE" if args.smoke else ""))
     if args.dry_run:
         return
+    if args.task != "grn500":
+        raise NotImplementedError(f"task {args.task!r} lands with item M2.4")
+
     t0 = time.time()
-    raise NotImplementedError("BUILD item M1.5: train + evaluate, then save_result(..., wall_time_s=time.time()-t0)")
+
+    def stage(msg: str) -> None:
+        print(f"[run +{time.time() - t0:7.1f}s] {msg}", flush=True)
+
+    task = cfg["task"]
+    n_genes, horizon = int(task["n_genes"]), int(task["horizon"])
+    micro_steps, n_cells = int(task["micro_steps"]), int(task.get("n_cells", 32))
+    protocol = cfg["protocol"]
+    n_episodes = SMOKE["episodes"] if args.smoke else int(protocol["episodes_per_seed"])
+    wm_steps = SMOKE["wm_steps"] if args.smoke else int(cfg["train"].get("steps", 20000))
+    tb_steps = SMOKE["tb_steps"] if args.smoke else int(cfg.get("planner", {})
+                                                        .get("steps", 2000))
+    # Two streams, because a `torch.Generator` belongs to one device: data shuffling and the
+    # rho draws happen on CPU tensors, the planners sample on the run's device. Both are
+    # derived from this run's seed, so the run stays reproducible on either device.
+    gen = torch.Generator().manual_seed(derive_seed(args.seed, "data"))
+    gen_plan = torch.Generator(device=device).manual_seed(derive_seed(args.seed, "planner"))
+
+    # ------------------------------------------------------------------ data and graph
+    data_root = resolve_data_root(cfg, args.data_root)
+    stage(f"loading data from {data_root}")
+    train_data = load_grn_dataset(data_root, args.seed, "train",
+                                  max_examples=SMOKE["max_train"] if args.smoke else None)
+    val_data = load_grn_dataset(data_root, args.seed, "validation",
+                                max_examples=SMOKE["max_val"] if args.smoke else None)
+    stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
+    graph = sample_graph(args.seed, n_genes=n_genes,
+                         mean_in_degree=int(task["mean_in_degree"]),
+                         workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
+                         / f"scratch/grn_graph_run_{args.seed}")
+    stage(f"graph has {graph.n_edges} edges; integrating the start-state pool")
+    pool = start_state_pool(graph, args.seed, burn_in=micro_steps)
+
+    # --------------------------------------------------------- phase 1: the world model
+    model = build_world_model(cfg, n_genes, horizon).to(device)
+    wm_cfg = WMTrainConfig.from_dict(cfg)
+    wm_cfg = type(wm_cfg)(**{**wm_cfg.__dict__, "steps": wm_steps,
+                             "eval_every": max(wm_steps // 10, 1)})
+    stage(f"phase 1: {wm_steps} steps")
+    t_wm = time.time()
+    wm_out = train_world_model(model, train_data, wm_cfg, val_data=val_data, device=device,
+                               generator=gen)
+    wm_seconds = time.time() - t_wm
+    freeze(model)
+    val = end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+    train_ep = end_point_metrics(model, train_data, wm_cfg.batch_size, wm_cfg.eval_batches,
+                                 device)
+
+    # ------------------------------------------- phase 2 and the evaluation episodes
+    stage(f"phase 1 done in {wm_seconds:.1f}s; building the task target and episodes")
+    target = make_grn_target(graph, pool, int(cfg["eval_seed"]), horizon=horizon,
+                             n_cells=n_cells, micro_steps=micro_steps)
+    episodes = make_grn_episodes(pool, int(cfg["eval_seed"]), n_episodes=n_episodes,
+                                 n_cells=n_cells)
+    n_pool = min(SMOKE["pool"] if args.smoke else 4096, len(train_data))
+    pool_z = start_latents(model, train_data.o0[:n_pool].numpy(), device=device)
+    stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents")
+    t_p2 = time.time()
+    plan_fn, phase2, planner = make_plan_fn(args.method, model, cfg, target.x_star, pool_z,
+                                            horizon, n_genes, tb_steps, args.rule, gen_plan)
+    phase2_seconds = time.time() - t_p2
+
+    stage(f"phase 2 done in {phase2_seconds:.1f}s; evaluating {len(episodes)} episodes")
+    t_eval = time.time()
+    outcome = evaluate_grn(episodes, plan_fn, graph, target, micro_steps=micro_steps,
+                           n_cells=n_cells, replay_target=True)
+    eval_seconds = time.time() - t_eval
+
+    # --------------------------------------------------------------------------- timing
+    stage(f"evaluation done in {eval_seconds:.1f}s; timing the planning call")
+    tcfg = TimingConfig(n_warmup=int(cfg["timing"]["warmup_calls"]),
+                        n_calls=SMOKE["timed_calls"] if args.smoke
+                        else int(cfg["timing"]["timed_calls"]))
+    components = {"world_model": model}
+    if planner is not None:
+        components["planner"] = planner
+    timing = time_planning_calls(lambda: plan_fn(episodes[0]), tcfg, modules=components)
+
+    stage("writing the result")
+    metrics = {
+        **grn_metrics(outcome),
+        "val_end_point": val["end_point"], "val_end_point_relative": val["end_point_relative"],
+        "train_end_point": train_ep["end_point"],
+        "train_end_point_relative": train_ep["end_point_relative"],
+        "wm_train_seconds": wm_seconds, "wm_steps": wm_out["steps"],
+        "phase2_seconds": phase2_seconds, "eval_seconds": eval_seconds,
+        "plan_seconds_median": timing["median_s"], "plan_seconds_iqr": timing["iqr_s"],
+        "n_train_examples": len(train_data), "n_val_examples": len(val_data),
+        "rule": args.rule, **phase2,
+    }
+    extra = {
+        "timing": timing, "device_report": device_report(components),
+        "per_episode": {k: np.asarray(v).tolist() for k, v in outcome.items()
+                        if k not in ("x_T",)},
+        "target_plan": target.plan.reshape(-1).tolist(),
+        "wm_history_tail": wm_out["history"][-5:],
+        "data_root": str(data_root), "graph_n_edges": graph.n_edges,
+    }
+    results_root = Path(args.results_root) if args.results_root else Path(
+        cfg.get("results_root", "results"))
+    if args.smoke:
+        results_root = results_root / "_smoke"
+    path = save_result(results_root, args.experiment, f"GRN-{n_genes}",
+                       args.method + ("" if args.rule == "S" else "_ruleB"),
+                       args.seed, metrics, cfg, device=describe_device(device),
+                       wall_time_s=time.time() - t0, extra=extra)
+    print(json.dumps({"result": str(path),
+                      **{k: metrics[k] for k in
+                         ("distance_mean", "log_reward_mean", "distance_ratio_to_start",
+                          "val_end_point_relative", "plan_seconds_median")}}, indent=2))
 
 
 if __name__ == "__main__":

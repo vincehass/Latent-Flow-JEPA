@@ -68,7 +68,8 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
     for step in range(cfg.steps):
         beta = planner.beta_at(step, cfg.steps)
         if pool:
-            rows = torch.randint(0, z0.shape[0], (cfg.batch_size,), generator=generator)
+            rows = torch.randint(0, z0.shape[0], (cfg.batch_size,), device=z0.device,
+                                 generator=generator)
             z_batch = z0[rows]
         else:
             z_batch = z0.expand(cfg.batch_size, -1)

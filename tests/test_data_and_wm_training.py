@@ -268,3 +268,19 @@ def test_train_config_reads_the_base_yaml():
         WMTrainConfig.from_dict({"train": {"optimizer": "sgd"}})
     with pytest.raises(ValueError):
         WMTrainConfig.from_dict({"train": {"schedule": "step"}})
+
+
+def test_a_dataset_smaller_than_one_batch_still_trains():
+    """It used to hang: `drop_last` left the epoch empty, so the step counter never advanced.
+
+    A smoke run on a few hundred plans with the protocol's batch of 256 hits exactly this.
+    """
+    out = train_world_model(_tiny_model(), learnable(40, 0),
+                            WMTrainConfig(steps=5, batch_size=256),
+                            generator=torch.Generator().manual_seed(0))
+    assert out["steps"] == 5 and len(out["history"]) == 5
+
+
+def test_an_empty_dataset_is_an_error_not_a_hang():
+    with pytest.raises(ValueError, match="no batches"):
+        train_world_model(_tiny_model(), learnable(0, 0), WMTrainConfig(steps=2, batch_size=8))

@@ -108,9 +108,16 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
     sched = (torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=cfg.steps, eta_min=0.0)
              if cfg.cosine_to_zero else None)
     n_actions = max(model.cfg.action_sizes)
+    # A full batch is dropped only when there is more than one of them: on a dataset smaller
+    # than `batch_size` (a smoke run) dropping the remainder would leave the epoch empty and
+    # the step counter would never advance.
+    drop_last = len(train_data) >= 2 * cfg.batch_size
     history, step = [], 0
     while step < cfg.steps:
-        for batch in train_data.iter_batches(cfg.batch_size, generator=generator):
+        n_batches = 0
+        for batch in train_data.iter_batches(cfg.batch_size, generator=generator,
+                                             drop_last=drop_last):
+            n_batches += 1
             if step >= cfg.steps:
                 break
             b = batch.to(device)
@@ -139,8 +146,11 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             history.append(logs)
             if cfg.log_every and step % cfg.log_every == 0:
                 print(f"step {step:6d} total {logs['total']:.5f} "
-                      f"end_point {logs['end_point']:.5f}")
+                      f"end_point {logs['end_point']:.5f}", flush=True)
             step += 1
+        if n_batches == 0:
+            raise ValueError(f"no batches: {len(train_data)} examples, "
+                             f"batch_size {cfg.batch_size}")
     out = {"history": history, "steps": step}
     if val_data is not None:
         val = end_point_metrics(model, val_data, cfg.batch_size, cfg.eval_batches, device)
