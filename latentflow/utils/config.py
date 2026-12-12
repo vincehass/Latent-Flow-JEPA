@@ -5,14 +5,24 @@
 
 Later files and overrides win. `config_hash(cfg)` identifies a configuration (seed excluded)
 so that VERIFY can check that all 10 seeds of a cell used the same configuration.
+
+**An override must name a key some config file declares.** It used to be allowed to create one,
+and that cost us a tuning harness: `slurm/fir_tune_array.sbatch` passed
+`protocol.budget_fraction=0.5` -- the real key is `protocol.tuning_budget_fraction` -- and
+`tune.config_index=$J`, and both were silently added to a config nothing read. A `tune` array
+would have run 20 identical full-budget jobs and called the winner tuned. A typo in an override
+is now a crash, which is the only behaviour that makes a 60-GPU-hour mistake visible on the first
+job instead of the last. Pass `strict=False` for a genuinely new key, and say why at the call
+site.
 """
 from __future__ import annotations
 
 import copy
 import hashlib
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import yaml
 
@@ -37,12 +47,26 @@ def _parse_value(text: str) -> Any:
     return value
 
 
-def apply_override(cfg: dict, item: str) -> dict:
+def _declared(cfg: dict, parts: list[str]) -> bool:
+    node: Any = cfg
+    for p in parts:
+        if not isinstance(node, dict) or p not in node:
+            return False
+        node = node[p]
+    return True
+
+
+def apply_override(cfg: dict, item: str, strict: bool = True) -> dict:
     if "=" not in item:
         raise ValueError(f"override must be key=value, got {item!r}")
     key, value = item.split("=", 1)
-    node = cfg
     parts = key.split(".")
+    if strict and not _declared(cfg, parts):
+        raise KeyError(
+            f"override {key!r} names a key no config file declares. Overrides set existing "
+            f"settings; they do not create new ones, because a key nothing reads is silent. "
+            f"Check the spelling, or declare it in the config that owns it.")
+    node = cfg
     for p in parts[:-1]:
         node = node.setdefault(p, {})
         if not isinstance(node, dict):
@@ -51,13 +75,14 @@ def apply_override(cfg: dict, item: str) -> dict:
     return cfg
 
 
-def load_config(*paths: str | Path, overrides: Iterable[str] = ()) -> dict:
+def load_config(*paths: str | Path, overrides: Iterable[str] = (),
+                strict_overrides: bool = True) -> dict:
     cfg: dict = {}
     for p in paths:
         with open(p) as f:
             cfg = deep_merge(cfg, yaml.safe_load(f) or {})
     for item in overrides:
-        apply_override(cfg, item)
+        apply_override(cfg, item, strict=strict_overrides)
     return cfg
 
 

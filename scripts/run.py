@@ -56,10 +56,19 @@ from latentflow.planners import (
     start_latents,
 )
 from latentflow.planners.train import TBTrainConfig, train_tb
-from latentflow.utils.config import load_config
+from latentflow.utils.config import apply_override, load_config
 from latentflow.utils.device import describe_device, get_device
-from latentflow.utils.results import save_result
+from latentflow.utils.results import save_result, task_label
 from latentflow.utils.seed import derive_seed, seed_everything
+from latentflow.utils.tuning import (
+    SELECTION_METRIC,
+    config_overrides,
+    grid_size,
+    sample_configs,
+    sampler_seed,
+    scale_budget,
+    tuning_seed,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
@@ -206,6 +215,44 @@ def main() -> None:
     files = [ROOT / "configs/base.yaml", ROOT / f"configs/tasks/{args.task}.yaml",
              ROOT / f"configs/methods/{args.method}.yaml", *args.extra_config]
     cfg = load_config(*files, overrides=[*args.overrides, f"seed={args.seed}"])
+
+    # ----------------------------------------------------- the tuning protocol (`app:common`)
+    # 20 configurations per (method, task), config j at seed 100+j and half budget, selected on
+    # validation. `tune.config_index` is null for a final run. Until M2.2 this block did not
+    # exist and `slurm/fir_tune_array.sbatch` passed the index to nobody: see
+    # `latentflow/utils/tuning.py`.
+    tune_record = None
+    data_seed = args.seed          # a final run's data and graph are its own seed's
+    tune_index = cfg.get("tune", {}).get("config_index")
+    if tune_index is not None:
+        tune_index = int(tune_index)
+        n_configs = int(cfg["protocol"]["tuning_configs"])
+        space = cfg.get("search_space", {}) or {}
+        configs = sample_configs(space, n_configs, sampler_seed(args.method, args.task))
+        if not 0 <= tune_index < len(configs):
+            raise SystemExit(
+                f"tune.config_index={tune_index} but {args.method} on {args.task} has "
+                f"{len(configs)} configuration(s) (its search grid holds "
+                f"{grid_size(space)} points, and the protocol asks for {n_configs}). "
+                f"Run indices 0..{len(configs) - 1}.")
+        if args.seed != tuning_seed(tune_index):
+            raise SystemExit(
+                f"tuning configuration {tune_index} must run at seed "
+                f"{tuning_seed(tune_index)} (`app:common`: one tuning seed 100+j each), not "
+                f"{args.seed}. The submitter passes both; they have come apart.")
+        chosen = configs[tune_index]
+        data_seed = int(cfg["tune"]["data_seed"])
+        for item in config_overrides(chosen):
+            apply_override(cfg, item)
+        fraction = float(cfg["protocol"]["tuning_budget_fraction"])
+        tune_record = {"config_index": tune_index, "n_configs": len(configs),
+                       "grid_size": grid_size(space), "requested_configs": n_configs,
+                       "sampler_seed": sampler_seed(args.method, args.task),
+                       "budget_fraction": fraction, "chosen": chosen,
+                       "data_seed": data_seed, "run_seed": args.seed,
+                       "selection_metric": SELECTION_METRIC}
+        print(f"[run] tuning configuration {tune_index} of {len(configs)}: {chosen}")
+
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
     seed_everything(args.seed)
     print(f"[run] {args.experiment}/{args.task}/{args.method} seed={args.seed} "
@@ -231,6 +278,12 @@ def main() -> None:
                                  else int(cfg["train"].get("steps", 20000)))
     tb_steps = args.tb_steps or (SMOKE["tb_steps"] if args.smoke
                                  else int(cfg.get("planner", {}).get("steps", 2000)))
+    if tune_record is not None:
+        # "half budget" read in steps (D-21), applied to both phases, after any --wm-steps /
+        # --tb-steps override so that a pilot's budget is halved too rather than ignored.
+        f = tune_record["budget_fraction"]
+        wm_steps, tb_steps = scale_budget(wm_steps, f), scale_budget(tb_steps, f)
+        tune_record["wm_steps"], tune_record["tb_steps"] = wm_steps, tb_steps
     # Two streams, because a `torch.Generator` belongs to one device: data shuffling and the
     # rho draws happen on CPU tensors, the planners sample on the run's device. Both are
     # derived from this run's seed, so the run stays reproducible on either device.
@@ -245,10 +298,14 @@ def main() -> None:
     n_val = SMOKE["n_val"] if args.smoke else int(task["n_val_plans"])
     load_kw = ({"split_file": split_file, "n_train": n_train, "n_val": n_val}
                if split_file is not None else {})
-    train_data = load_grn_dataset(data_root, args.seed, "train",
+    # `data_seed` is the run seed for a final run, and the ONE tuning graph for every tuning
+    # configuration (D-37). Tuning on graph 100+j would evaluate configuration j on its own graph,
+    # so the selection would reward graph luck rather than the configuration -- and it would need
+    # 20 more generated graph seeds per task, which no budget line covers.
+    train_data = load_grn_dataset(data_root, data_seed, "train",
                                   max_examples=None if split_file is not None else n_train,
                                   **load_kw)
-    val_data = load_grn_dataset(data_root, args.seed, "validation",
+    val_data = load_grn_dataset(data_root, data_seed, "validation",
                                 max_examples=None if split_file is not None else n_val,
                                 **load_kw)
     stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
@@ -256,12 +313,12 @@ def main() -> None:
     # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
     # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
     tag = os.environ.get("SLURM_JOB_ID") or f"pid{os.getpid()}"
-    graph = sample_graph(args.seed, n_genes=n_genes,
+    graph = sample_graph(data_seed, n_genes=n_genes,
                          mean_in_degree=int(task["mean_in_degree"]),
                          workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
-                         / f"scratch/grn_graph_run_{args.seed}_{tag}")
+                         / f"scratch/grn_graph_run_{data_seed}_{tag}")
     stage(f"graph has {graph.n_edges} edges; integrating the start-state pool")
-    pool = start_state_pool(graph, args.seed, burn_in=micro_steps)
+    pool = start_state_pool(graph, data_seed, burn_in=micro_steps)
 
     # --------------------------------------------------------- phase 1: the world model
     model = build_world_model(cfg, n_genes, horizon).to(device)
@@ -371,6 +428,10 @@ def main() -> None:
         # not a metric: `scripts/aggregate.py` bootstraps every metric, so only numbers go there
         "rule": args.rule,
     }
+    if tune_record is not None:
+        # So that a tuning record says which configuration it is without re-deriving it, and
+        # `scripts/select_config.py` can rank the 20 from the files alone.
+        extra["tune"] = tune_record
     if flops is not None:
         metrics["plan_call_flops"] = flops["per_call"]
         if "phase2_total" in flops:
@@ -386,7 +447,7 @@ def main() -> None:
         cfg.get("results_root", "results"))
     if args.smoke:
         results_root = results_root / "_smoke"
-    path = save_result(results_root, args.experiment, f"GRN-{n_genes}",
+    path = save_result(results_root, args.experiment, task_label(cfg),
                        args.method + ("" if args.rule == "S" else "_ruleB"),
                        args.seed, metrics, cfg, device=describe_device(device),
                        wall_time_s=time.time() - t0, extra=extra)

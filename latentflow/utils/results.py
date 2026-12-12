@@ -30,6 +30,20 @@ def git_state(repo: str | Path = ".") -> tuple[str, bool]:
     return sha, dirty
 
 
+def task_label(cfg: dict) -> str:
+    """The directory a result is filed under: the task's **size**, not its config name.
+
+    `scripts/run.py` files GRN runs under `GRN-<n_genes>`, so a 40-gene smoke run and the real
+    500-gene task never share a directory. Anything that reads result files back -- aggregation,
+    tuning selection -- has to spell it the same way, so it is spelled here once.
+    """
+    task = cfg.get("task", {})
+    name = str(task.get("name", "task"))
+    if name == "grn500":
+        return f"GRN-{int(task['n_genes'])}"
+    return name
+
+
 def result_path(root: str | Path, experiment: str, task: str, method: str, seed: int,
                 stem: str = "seed") -> Path:
     """`<root>/<experiment>/<task>/<method>/seed_<k>.json`.

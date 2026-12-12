@@ -33,6 +33,14 @@ def sandbox(tmp_path: Path, account: str | None) -> tuple[Path, dict]:
         p = stub / name
         p.write_text(f'#!/bin/bash\necho "STUB-{name.upper()} $*"\n')
         p.chmod(0o755)
+    # `submit.sh tune` sizes the array by asking scripts/tuning_plan.py how many configurations
+    # the method has. The sandbox holds only slurm/, so the interpreter is stubbed to answer 7:
+    # what is tested here is that submit.sh passes the answer through to sbatch. That the answer
+    # is right for each real method is tests/test_tuning.py's job.
+    for name in ("python3", "python"):
+        p = stub / name
+        p.write_text('#!/bin/bash\necho 7\n')
+        p.chmod(0o755)
     env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}")
     return tmp_path, env
 
@@ -70,6 +78,29 @@ def test_each_kind_submits_its_template_with_the_account(tmp_path, kind, args, t
     line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
     assert "--account=test-account" in line
     assert template in line
+
+
+def test_the_tuning_array_is_sized_from_the_methods_configuration_count(tmp_path):
+    """`app:common` asks for 20 configurations per (method, task); a method whose grid holds
+    fewer has fewer, and a hard-coded `--array=0-19` would launch tasks that exit on an
+    out-of-range index while the sweep looked complete."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "tune", "main1", "grn500", "lf_cem")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=0-6" in line                      # the stub interpreter answers 7
+    assert "fir_tune_array.sbatch" in line
+
+
+def test_a_tuning_array_is_not_submitted_when_the_count_cannot_be_computed(tmp_path):
+    """Never fall back to 20: that is how a method gets a sweep it did not run."""
+    root, env = sandbox(tmp_path, account="test-account")
+    for name in ("python3", "python"):
+        (root / "bin" / name).write_text('#!/bin/bash\necho "ImportError" >&2\nexit 1\n')
+        (root / "bin" / name).chmod(0o755)
+    res = run(root, env, "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode != 0
+    assert "STUB-SBATCH" not in res.stdout
 
 
 def test_cpu_kind_submits_an_array_for_the_grn_data_pilot(tmp_path):

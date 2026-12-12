@@ -47,7 +47,28 @@ case $KIND in
       seeds) sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
                --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",OVR="$OVR" \
                slurm/fir_seeds_array.sbatch ;;
-      tune)  sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      tune)
+             # The array is sized from the method's own configuration count, not hard-coded at
+             # 20: `app:common` asks for 20 per (method, task), and a method whose search grid
+             # holds fewer points has fewer. SBATCH_EXTRA still wins if it sets --array itself.
+             # The venv's interpreter first, because a Fir login node has no `python` until a
+             # module is loaded. A count that cannot be computed is a hard failure, never a
+             # fallback to 20: a wrong array size is the mistake this whole path exists to stop.
+             PY=""
+             if [ -n "${VENV:-}" ] && [ -x "$VENV/bin/python" ]; then PY="$VENV/bin/python"
+             else PY=$(command -v python3 || command -v python || true); fi
+             [ -n "$PY" ] || { echo "no python interpreter to size the tuning array" >&2; exit 3; }
+             N_CONFIGS=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" --count)
+             case "$N_CONFIGS" in
+               ''|*[!0-9]*) echo "tuning_plan.py did not return a count: '$N_CONFIGS'" >&2; exit 3 ;;
+               0) echo "$METHOD on $TASK has no configurations to tune" >&2; exit 3 ;;
+             esac
+             case " ${EXTRA[*]-} " in
+               *" --array="*) ;;
+               *) EXTRA+=("--array=0-$((N_CONFIGS - 1))") ;;
+             esac
+             echo "tuning $METHOD on $TASK: $N_CONFIGS configuration(s)" >&2
+             sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
                --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD" \
                slurm/fir_tune_array.sbatch ;;
       one)   sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \

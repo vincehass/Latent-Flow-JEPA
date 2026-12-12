@@ -7,6 +7,18 @@ protocol:
   n_boot: 10000
   tuning_configs: 20
   tuning_budget_fraction: 0.5
+tune:
+  # Set to a number 0..tuning_configs-1 to run that configuration of the method's `search_space`
+  # at `tuning_budget_fraction` of the budget, with seed 100+j (`app:common`). null = a final run
+  # at full budget. `latentflow/utils/tuning.py` draws the configurations; the list is a function
+  # of (method, task) alone, so it is the same list everywhere.
+  config_index: null
+  # The ONE graph and dataset every tuning configuration trains on (D-37). It is NOT one of the
+  # ten evaluation seeds: tuning on an evaluation seed's graph would give that seed a special
+  # role, and tuning each configuration on its own graph (seed 100+j, which is what the loader
+  # would do by default) would select on graph luck and would need 20 more generated graph seeds
+  # per task. The run seed stays 100+j, so the 20 runs differ in initialisation and sampling.
+  data_seed: 100
 results_root: results
 device: auto            # auto -> cuda (Fir) / mps (M1) / cpu
 train:
