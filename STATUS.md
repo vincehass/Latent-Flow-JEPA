@@ -4,7 +4,7 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 
 | Phase | Dates | State |
 |---|---|---|
-| P0 Bootstrap | Dec 11–13 | B0.1 PR #1 open (CI green); B0.2 waiting on Fir job 9996790; B0.3 done (ESC-001 decided, D-10); M1.2 done early (D-11) |
+| P0 Bootstrap | Dec 11–13 | PRs #1 B0.1, #2 B0.3, #3 B0.2, #4 M1.2 open (stacked); B0.2 waits on Fir job 9996790; ESC-001 decided (D-10); M1.2 ahead of plan (D-11); VERIFY not started |
 | P1 Core method + GRN-500 + Fir pilot | Dec 14–20 | not started |
 | P2 Baselines + GRN main runs | Dec 21–27 | not started |
 | P3 Multi-agent + mechanisms | Dec 28–Jan 3 | not started |
@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-11_001_instruction.md
+Latest instruction: reports/orchestrator/2026-12-12_002_ruling-day01.md
