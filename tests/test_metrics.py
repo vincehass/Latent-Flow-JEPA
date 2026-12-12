@@ -1,0 +1,409 @@
+"""M1.4: metrics and timing. appendix section Metric definitions.
+
+The three statements `prompts/BUILD.md` section 6 assigns to this item:
+
+| Statement | Test |
+|---|---|
+| NashConv estimator <= exact value on the coordination game | `test_nashconv_*` (three tests) |
+| CJAS = 1 for a model equal to the simulator | `test_cjas_is_one_for_a_model_equal_to_the_simulator` |
+| effective rank of an identity batch = d | `test_effective_rank_of_an_identity_batch_is_d` |
+"""
+import itertools
+import math
+
+import numpy as np
+import pytest
+
+from latentflow.envs.coordination import CoordinationGame
+from latentflow.eval import (
+    amortised_cost,
+    break_even_calls,
+    cipe,
+    cjas,
+    count_flops,
+    effective_rank,
+    finite_difference_jacobian,
+    nashconv,
+    nashconv_from_samplers,
+    optimality_gap,
+    success_grn,
+    success_maze,
+    success_pusht,
+    success_rate,
+    time_planning_calls,
+    trajectory_diversity,
+)
+from latentflow.eval.timing import TimingConfig
+
+
+# ------------------------------------------------------------------------------ success rate
+def test_grn_success_is_the_tau_ball_around_the_target():
+    x_star = np.zeros(4)
+    x = np.stack([np.full(4, 0.1), np.full(4, 1.0)])
+    assert list(success_grn(x, x_star, tau=0.5)) == [True, False]      # 0.2 < 0.5 < 2.0
+    assert success_rate(success_grn(x, x_star, tau=0.5)) == 0.5
+
+
+def test_maze_success_needs_every_agent_home_and_no_collision():
+    pos = np.array([[[0.0, 0.0], [1.0, 1.0]], [[0.0, 0.0], [1.0, 1.0]],
+                    [[0.0, 0.0], [5.0, 5.0]]])
+    goals = np.array([[[0.0, 0.0], [1.0, 1.0]]] * 3)
+    assert list(success_maze(pos, goals, 0.5, [False, True, False])) == [True, False, False]
+
+
+def test_pusht_success_is_the_appendix_s_0_05():
+    block = np.array([[0.0, 0.04], [0.0, 0.06]])
+    goal = np.zeros((2, 2))
+    assert list(success_pusht(block, goal)) == [True, False]
+
+
+def test_success_rate_refuses_an_empty_episode_set():
+    with pytest.raises(ValueError):
+        success_rate([])
+
+
+# -------------------------------------------------------------------------- optimality gap
+def test_optimality_gap_is_the_reference_mean_minus_the_method_mean():
+    assert optimality_gap([0.4, 0.6], [1.0, 1.0]) == pytest.approx(0.5)
+    assert optimality_gap([1.0, 1.0], [1.0, 1.0]) == 0.0
+    # a method that beats the reference gives a negative gap: not clipped, because the appendix
+    # does not clip it and a negative gap is information
+    assert optimality_gap([1.0], [0.5]) == pytest.approx(-0.5)
+
+
+def test_optimality_gap_is_zero_on_the_grn_reward_scale():
+    """ESC-004 in one assertion: at the measured distances, every reward is 0 in float.
+
+    The pilot measured ||x_T-x*||^2 = 282 for the best achievable plan and 1021 for another, so
+    the gap between the best possible method and a random one is 0.000 - 0.000.
+    """
+    best, other = math.exp(-282.0), math.exp(-1021.0)
+    assert other == 0.0                                       # underflows float64 outright
+    assert np.float32(best) == np.float32(0.0)                # and float32 kills the other
+    assert optimality_gap([other] * 10, [best] * 10) == pytest.approx(3.6e-123, abs=1e-120)
+    # in log units the same comparison is a difference of 739 nats
+    assert optimality_gap([-1021.0] * 10, [-282.0] * 10) == pytest.approx(739.0)
+
+
+# -------------------------------------------------------------------------------- NashConv
+def _coordination_setup(game: CoordinationGame, q: np.ndarray):
+    """Candidate plans, the enumerated opponent set with exact weights, and a true-env reward."""
+    own = game.own_plans()
+    opponents = game.joint_plans                                 # enumerate every joint plan
+    idx = game._own_indices()
+    weights = np.prod(q[np.arange(game.n_agents), idx], axis=1)  # exact probability of each
+    return own, opponents, weights
+
+
+def test_nashconv_estimator_equals_the_exact_value_when_nothing_is_subsampled():
+    """With the opponent distribution exact and every candidate present, the estimator *is* the
+    definition, so it must reproduce the enumerated NashConv to machine precision."""
+    game = CoordinationGame()
+    for q in (np.full((2, 2), 0.5),
+              np.array([[0.8, 0.2], [0.3, 0.7]]),
+              np.array([[0.0, 1.0], [0.0, 1.0]])):
+        own, opponents, weights = _coordination_setup(game, q)
+        out = nashconv(game.n_agents, [own, own], opponents,
+                       lambda p: game.payoff(p), game.expected_payoff(q),
+                       opponent_weights=weights)
+        assert out["nashconv"] == pytest.approx(game.exact_nashconv(q), abs=1e-12)
+
+
+def test_nashconv_estimator_is_a_lower_bound_when_candidates_are_restricted():
+    """"This is a lower bound on the true value" -- because the max is over a subset of plans.
+
+    Restricting agent 0 to the single action B (its worse reply to a coin flip) can only lower its
+    best-response gain, never raise it.
+    """
+    game = CoordinationGame()
+    q = np.full((2, 2), 0.5)
+    own, opponents, weights = _coordination_setup(game, q)
+    restricted = own[1:]                                         # only "B"
+    out = nashconv(game.n_agents, [restricted, own], opponents, game.payoff,
+                   game.expected_payoff(q), opponent_weights=weights)
+    assert out["nashconv"] < game.exact_nashconv(q)
+    assert out["per_agent_gain"][0] == 0.0                       # floored at 0
+    assert out["per_agent_gain"][1] == pytest.approx(0.25)
+
+
+def _samplers(game, q):
+    own = game.own_plans()
+
+    def sample_own(i, n, rng):
+        return own[rng.choice(game.n_own_plans, size=n, p=q[i])]
+
+    def sample_uniform_own(i, n, rng):
+        return own[rng.integers(0, game.n_own_plans, size=n)]
+
+    def sample_joint(n, rng):
+        return np.stack([sample_own(i, n, rng) for i in range(game.n_agents)], axis=-1)
+
+    return sample_joint, sample_own, sample_uniform_own
+
+
+def test_the_sampled_estimator_is_below_the_exact_value_when_candidates_cannot_cover_the_space():
+    """"This is a lower bound on the true value" -- and here is the regime where that holds.
+
+    8 actions and T=3 give each agent 512 own plans against the appendix's 200 candidates, so the
+    restricted max is usually short of the true best response. Over 60 repetitions the estimate is
+    at or below the exact value 85% of the time and its mean is well under it.
+    """
+    game = CoordinationGame(n_agents=2, n_actions=8, horizon=3)
+    q = np.full((2, game.n_own_plans), 1.0 / game.n_own_plans)
+    exact = game.exact_nashconv(q)
+    sj, so, su = _samplers(game, q)
+    rng = np.random.default_rng(0)
+    est = np.asarray([nashconv_from_samplers(2, sj, so, su, game.payoff, rng)["nashconv"]
+                      for _ in range(60)])
+    assert est.mean() < exact
+    assert float((est <= exact).mean()) >= 0.75
+
+
+def test_the_opponent_sample_makes_the_estimator_upward_biased_when_candidates_do_cover():
+    """The appendix's protocol: 64 opponents, 200 candidates (100 from q^i, 100 uniform).
+
+    On the paper's own two-action game, 200 candidates cover both of each agent's plans, so the
+    candidate restriction does nothing and only the 64-opponent *sample* remains -- and a max of
+    sample means is biased upward. Measured over 200 repetitions the estimate lands at or below the
+    exact value only about half the time, so "this is a lower bound on the true value" holds for
+    the candidate restriction, not for the sampling protocol as a whole. Recorded as
+    `docs/PAPER_TODO.md` #8; it changes no decision rule, since NashConv is reported with
+    seed-bootstrap CIs and compared across methods measured the same way.
+    """
+    game = CoordinationGame()
+    q = np.array([[0.7, 0.3], [0.6, 0.4]])
+    exact = game.exact_nashconv(q)
+    sj, so, su = _samplers(game, q)
+    rng = np.random.default_rng(0)
+    estimates = []
+    for _ in range(200):
+        out = nashconv_from_samplers(game.n_agents, sj, so, su, game.payoff, rng)
+        assert out["n_opponents"] == 64 and out["n_candidates"] == 200
+        estimates.append(out["nashconv"])
+    estimates = np.asarray(estimates)
+    # the estimator is centred on the exact value, not below it
+    assert abs(estimates.mean() - exact) < 0.05, (estimates.mean(), exact)
+    assert 0.3 < float((estimates <= exact).mean()) < 0.7
+    assert estimates.max() <= exact + 0.5
+
+
+def test_nashconv_uses_the_true_environment_for_every_candidate_opponent_pair():
+    """200 candidates x 64 opponents x N agents true-environment evaluations, and no more."""
+    game = CoordinationGame()
+    calls = {"plans": 0}
+
+    def counting_reward(p):
+        calls["plans"] += len(p)
+        return game.payoff(p)
+
+    own = game.own_plans()
+    opponents = np.repeat(game.joint_plans, 16, axis=0)          # 64 opponents
+    cand = own[np.zeros(200, dtype=int)]
+    nashconv(2, [cand, cand], opponents, counting_reward, 0.0)
+    assert calls["plans"] == 2 * 200 * 64
+
+
+def test_nashconv_rejects_malformed_input():
+    game = CoordinationGame()
+    own = game.own_plans()
+    with pytest.raises(ValueError):
+        nashconv(2, [own, own], game.joint_plans[:, :, :1], game.payoff, 0.0)
+    with pytest.raises(ValueError):
+        nashconv(2, [own, own], game.joint_plans, game.payoff, 0.0,
+                 opponent_weights=np.full(4, 0.1))
+
+
+# ------------------------------------------------------------------------------------- CJAS
+def test_cjas_is_one_for_a_model_equal_to_the_simulator():
+    """`prompts/BUILD.md` section 6: "CJAS = 1 for a model equal to the simulator"."""
+    rng = np.random.default_rng(0)
+    jac = rng.normal(size=(7, 5, 500))                   # 7 start states, 5 slots, 500 genes
+    assert cjas(jac, jac) == pytest.approx(np.ones(7))
+    assert float(np.nanmean(cjas(jac, jac))) == pytest.approx(1.0)
+
+
+def test_cjas_is_minus_one_for_a_sign_flipped_model_and_zero_for_an_orthogonal_one():
+    rng = np.random.default_rng(1)
+    jac = rng.normal(size=(1, 4, 16))
+    assert cjas(jac, -jac) == pytest.approx([-1.0])
+    a = np.zeros((1, 2, 2)); a[0, 0, 0] = 1.0
+    b = np.zeros((1, 2, 2)); b[0, 1, 1] = 1.0
+    assert cjas(a, b) == pytest.approx([0.0])
+    assert -1.0 <= float(cjas(a, rng.normal(size=a.shape))[0]) <= 1.0
+
+
+def test_cjas_of_a_zero_jacobian_is_nan_not_zero():
+    """A zero Jacobian has no direction. Returning 0 would read as "orthogonal to the simulator",
+    which is a claim the data does not support."""
+    z = np.zeros((1, 2, 3))
+    o = np.ones((1, 2, 3))
+    assert np.isnan(cjas(z, o)[0])
+    assert np.isnan(cjas(z, z)[0])
+
+
+def test_cjas_refuses_mismatched_shapes():
+    with pytest.raises(ValueError):
+        cjas(np.zeros((1, 2, 3)), np.zeros((1, 2, 4)))
+
+
+def test_finite_difference_jacobian_uses_common_random_numbers():
+    """The environment is stochastic, so the base and every perturbation share one seed.
+
+    Without that, the difference would measure the noise rather than the action: here the noise is
+    10x the signal, and the test fails if the seed is not held fixed.
+    """
+    def rollout(plan, seed):
+        rng = np.random.default_rng(seed)
+        signal = np.array([float(plan.sum()), 0.0])
+        return signal + 10.0 * rng.normal(size=2)
+
+    plan = np.array([[0], [0], [0]])
+    alt = np.array([[1], [1], [1]])
+    jac = finite_difference_jacobian(rollout, plan, alt, common_seed=3)
+    assert jac.shape == (3, 2)
+    assert jac == pytest.approx(np.array([[1.0, 0.0]] * 3))      # pure signal, noise cancelled
+
+    # the same Jacobian with a different seed per call is noise-dominated
+    counter = itertools.count(1)
+
+    def rollout_varying(plan, seed):
+        return rollout(plan, seed + next(counter))
+
+    noisy = finite_difference_jacobian(rollout_varying, plan, alt, common_seed=3)
+    assert np.abs(noisy - 1.0).max() > 1.0
+
+
+def test_finite_difference_jacobian_rows_for_unchanged_slots_are_zero():
+    def rollout(plan, seed):
+        return np.array([float(plan.sum())])
+
+    plan = np.array([[2], [5]])
+    alt = np.array([[2], [7]])                                  # slot 0 is unchanged
+    jac = finite_difference_jacobian(rollout, plan, alt)
+    assert jac == pytest.approx(np.array([[0.0], [2.0]]))
+
+
+# ------------------------------------------------------------------------------------- CIPE
+def test_cipe_is_the_per_gene_error_averaged_over_pairs():
+    g = 100
+    x = np.zeros((4, g))
+    x_hat = np.full((4, g), 0.1)                     # ||.||_2 = 0.1*sqrt(100) = 1, /G = 0.01
+    assert cipe(x_hat, x) == pytest.approx(0.01)
+    assert cipe(x, x) == 0.0
+    with pytest.raises(ValueError):
+        cipe(np.zeros((2, 3)), np.zeros((2, 4)))
+
+
+# ------------------------------------------------------------- diversity and effective rank
+def test_trajectory_diversity_is_the_entropy_of_the_first_three_sub_actions():
+    # 8 equiprobable combinations of three binary sub-actions -> log 8
+    combos = np.array(list(itertools.product([0, 1], repeat=3)))
+    plans = np.concatenate([np.repeat(combos, 125, axis=0),
+                            np.zeros((1000, 1), dtype=int)], axis=1).reshape(1000, 2, 2)
+    assert trajectory_diversity(plans) == pytest.approx(math.log(8), abs=1e-9)
+    # a deterministic planner has zero diversity
+    assert trajectory_diversity(np.zeros((1000, 2, 2), dtype=int)) == pytest.approx(0.0)
+
+
+def test_trajectory_diversity_reads_sub_actions_time_major_agent_minor():
+    """The prefix tree is time-major, agent-minor, so sub-actions 1-3 are (t0,a0), (t0,a1), (t1,a0).
+
+    Varying only the *fourth* sub-action must leave the diversity at 0.
+    """
+    plans = np.zeros((1000, 2, 2), dtype=int)
+    plans[:500, 1, 1] = 1
+    assert trajectory_diversity(plans) == pytest.approx(0.0)
+    plans2 = np.zeros((1000, 2, 2), dtype=int)
+    plans2[:500, 1, 0] = 1                                      # the third sub-action
+    assert trajectory_diversity(plans2) == pytest.approx(math.log(2))
+
+
+def test_trajectory_diversity_refuses_plans_with_too_few_sub_actions():
+    with pytest.raises(ValueError):
+        trajectory_diversity(np.zeros((10, 2, 1), dtype=int))
+    with pytest.raises(ValueError):
+        trajectory_diversity(np.zeros((10, 2), dtype=int))
+
+
+def test_effective_rank_of_an_identity_batch_is_d():
+    """`prompts/BUILD.md` section 6: "effective rank of an identity batch = d"."""
+    for d in (4, 16, 128):
+        assert effective_rank(np.eye(d)) == pytest.approx(float(d))
+    # the appendix's shape: a 4096 x d batch of embeddings
+    rng = np.random.default_rng(0)
+    batch = rng.normal(size=(4096, 32))
+    assert 1.0 < effective_rank(batch) <= 32.0
+
+
+def test_effective_rank_of_a_collapsed_batch_is_one():
+    """The collapse check it exists for: every embedding identical means rank one."""
+    collapsed = np.tile(np.arange(1.0, 9.0), (4096, 1))
+    assert effective_rank(collapsed) == pytest.approx(1.0)
+    assert effective_rank(np.zeros((16, 8))) == 0.0
+    with pytest.raises(ValueError):
+        effective_rank(np.zeros(8))
+
+
+# ------------------------------------------------------------------------- timing and FLOPs
+def test_timing_runs_the_warm_ups_then_reports_median_and_iqr():
+    calls = {"n": 0}
+
+    def call():
+        calls["n"] += 1
+
+    out = time_planning_calls(call, TimingConfig(n_warmup=10, n_calls=50, synchronise=False))
+    assert calls["n"] == 60                                     # 10 warm-up + 50 measured
+    assert out["n_warmup"] == 10 and out["n_calls"] == 50
+    assert out["median_s"] > 0 and out["iqr_s"] >= 0
+    assert out["q25_s"] <= out["median_s"] <= out["q75_s"]
+    assert out["min_s"] <= out["median_s"] <= out["max_s"]
+    assert "device" in out and "torch" in out["device"]
+
+
+def test_timing_defaults_are_the_appendix_s_10_and_1000():
+    cfg = TimingConfig()
+    assert cfg.n_warmup == 10 and cfg.n_calls == 1000
+
+
+def test_timing_measures_a_known_duration():
+    import time as _t
+
+    out = time_planning_calls(lambda: _t.sleep(0.002),
+                              TimingConfig(n_warmup=2, n_calls=20, synchronise=False))
+    assert 0.002 <= out["median_s"] < 0.02
+
+
+def test_amortised_cost_and_break_even():
+    """appendix: "(training FLOPs of planner)/n + per-call FLOPs" at n in {1e2, 1e4, 1e6}."""
+    out = amortised_cost(1e9, 1e5)
+    assert set(out) == {"n_100", "n_10000", "n_1000000"}
+    assert out["n_100"] == pytest.approx(1e9 / 100 + 1e5)
+    assert out["n_1000000"] == pytest.approx(1e9 / 1e6 + 1e5)
+    # E11: where the trained planner overtakes an untrained one
+    assert break_even_calls(1e9, 1e5, 2e5) == pytest.approx(1e4)
+    assert break_even_calls(1e9, 2e5, 1e5) == float("inf")      # never cheaper per call
+    assert break_even_calls(1e9, 1e5, 1e5) == float("inf")
+
+
+def test_flop_counting_sees_a_matmul():
+    import torch
+
+    a, b = torch.randn(256, 256), torch.randn(256, 256)
+    out = count_flops(lambda: a @ b)
+    # 2*n^3 for a square matmul; the profiler counts matmuls, so this must be in the right order
+    assert out["flops"] >= 256 ** 3
+    assert out["counted_operators_only"] is True
+
+
+def test_flop_counting_is_a_profiler_count_not_an_analytic_one():
+    """Stated rather than hidden: the number is whatever `torch.profiler`'s `with_flops` counts.
+
+    In torch 2.15 that includes elementwise work (a 1,024-element add reports 1,024), so it is not
+    the matmul-only count the term "FLOPs" often means. Every method in E11 is measured with this
+    same function, which is what makes the comparison valid; the absolute value is reported as a
+    profiler count.
+    """
+    import torch
+
+    a = torch.randn(1024)
+    assert count_flops(lambda: a + a)["flops"] == 1024
