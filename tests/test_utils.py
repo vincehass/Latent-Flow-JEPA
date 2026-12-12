@@ -56,3 +56,43 @@ def test_save_result_roundtrip(tmp_path):
     assert rec["seed"] == 0 and rec["metrics"]["sr"] == 0.5
     problems = check_record(rec)
     assert all("missing" not in q for q in problems)
+
+
+def test_a_record_never_carries_the_cluster_account_in_a_path(monkeypatch):
+    """`prompts/BUILD.md`'s security rule: no username or account reaches this public repo.
+
+    `scripts/run.py` records the data root it loaded from. On Fir that resolves under `$SCRATCH`,
+    which is `/scratch/<user>`, so without this the first Fir run to write a record would have
+    committed the account name. The queued M1.5 pilot is that run.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "someuser")
+    monkeypatch.setenv("SCRATCH_DIR", "/scratch/someuser/Latent-Flow-JEPA")
+    monkeypatch.setenv("HOME", "/home/someuser")
+
+    out = anonymise_path("/scratch/someuser/Latent-Flow-JEPA/data/grn500")
+    assert out == "$SCRATCH_DIR/data/grn500"          # still says which dataset
+    assert "someuser" not in out
+
+    # a path under $HOME, and one the variables do not cover: the user name still goes
+    assert anonymise_path("/home/someuser/x") == "$HOME/x"
+    assert "someuser" not in anonymise_path("/project/1234567/someuser/Latent-Flow-JEPA/d")
+    assert anonymise_path(None) is None
+    assert anonymise_path("/tmp/local/data") == "/tmp/local/data"   # nothing to hide, nothing lost
+
+
+def test_anonymise_path_leaves_a_two_letter_user_name_alone(monkeypatch):
+    """A short name would match inside half the words in a path, so it is left as it is.
+
+    Dropping the substitution is the safe failure here: the prefix rules above still fire, and a
+    two-letter login is not a realistic account on this cluster. Pinned so the behaviour is a
+    decision rather than an accident of the `len > 2` test.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "ab")
+    monkeypatch.delenv("SCRATCH_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH", raising=False)
+    monkeypatch.setenv("HOME", "/home/ab")
+    assert anonymise_path("/home/ab/data/abalone") == "$HOME/data/abalone"

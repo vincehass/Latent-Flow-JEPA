@@ -44,6 +44,34 @@ def task_label(cfg: dict) -> str:
     return name
 
 
+def anonymise_path(path: str | Path | None) -> str | None:
+    """A filesystem path, fit to be committed to a **public** repository.
+
+    Every result record is committed, and on a shared cluster an absolute path carries the
+    account name: `$SCRATCH` resolves to `/scratch/<user>` and the project directory to
+    `/project/<id>/<user>`. `prompts/BUILD.md`'s security rule is that no username or account
+    reaches this repo, so the identifying prefix is replaced by the variable it came from, and
+    any remaining occurrence of the current user name by `$USER`. What survives is the part that
+    carries information -- which dataset, which shard -- and nothing that names a person.
+
+    Not hypothetical tidying: `scripts/run.py` records the data root it loaded from, so the first
+    Fir run to write a record would have put `/scratch/<user>/...` in a public repository. The
+    queued M1.5 pilot is that run.
+    """
+    if path is None:
+        return None
+    text = str(path)
+    for var in ("SCRATCH_DIR", "SCRATCH", "PROJECT_DIR", "HOME"):
+        prefix = os.environ.get(var)
+        if prefix and len(prefix) > 1 and text.startswith(prefix):
+            text = f"${var}" + text[len(prefix):]
+            break
+    user = os.environ.get("USER") or os.environ.get("LOGNAME")
+    if user and len(user) > 2:
+        text = text.replace(user, "$USER")
+    return text
+
+
 def result_path(root: str | Path, experiment: str, task: str, method: str, seed: int,
                 stem: str = "seed") -> Path:
     """`<root>/<experiment>/<task>/<method>/seed_<k>.json`.

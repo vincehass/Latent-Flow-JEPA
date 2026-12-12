@@ -1,0 +1,36 @@
+# LatDiff, after `ding2024diffusion` (Diffusion World Model, arXiv:2402.03570). Item M2.1.
+#
+# `app:impl` fixes the searched values itself: "LatDiff denoising steps in {10,30}". Those two
+# are inside the paper's own K sweep (App. E.3: K in {5,10,20,30,50,100}) but are not its default
+# (K=5 for training, N=3 at inference, Sec. 5). The appendix governs; the difference is noted in
+# docs/PAPER_TODO.md so the write-up says which is which.
+method:
+  name: latdiff
+  external: true
+  source: ding2024diffusion
+  execution: [S]
+world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  vc_gamma: 0.0             # the paper has no anti-collapse term
+  info_lambda: 0.0
+  ema: 0.996                # overridden to the paper's 0.995 (App. A) by the model
+  variance_head: false
+baseline:
+  k_train: 30               # app:impl's denoising steps
+  n_infer: 3                # Sec. 5: "a reduced number of diffusion steps N=3"
+  p_uncond: 0.25            # App. A
+  temperature: 0.5          # App. A: "sampling temperature alpha=0.5"
+  guidance: 1.0             # the paper's omega; its value is not stated, so it is searched
+  width: 256                # our predictor width, so the parameter count stays comparable
+  layers: 3
+search_space:
+  # app:impl's pre-registered pair.
+  baseline.k_train: [10, 30]
+  # App. E.3's inference ratio r in {0.2, 0.3, 0.5, 1.0}, as N = ceil(r K) at K = 30.
+  baseline.n_infer: [6, 9, 15, 30]
+  # Algorithm 2 lists omega as a hyperparameter without giving a value, so the grid is BUILD's
+  # (D-5) and covers no guidance through the usual range.
+  baseline.guidance: [1.0, 1.5, 3.0]

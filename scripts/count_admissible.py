@@ -10,6 +10,14 @@ the committed split file. The count sizes the D-22 top-up exactly (ORCHESTRATOR 
 
     python scripts/count_admissible.py --shards 20            # what is on disk now
     python scripts/count_admissible.py --shards 24            # with the top-up
+    python scripts/count_admissible.py --from-disk $SCRATCH/.../data/grn500   # the real shards
+
+The index model above assumes every shard holds a contiguous run of the plan stream, admissible or
+not. That was true of the first 20 shards per seed; the **D-22 top-up shards were generated with
+`--split-file`**, which skips an inadmissible plan *before* paying for its rollout, so their stored
+indices have gaps and the model would undercount them. `--from-disk` therefore counts the stored
+`plans` arrays instead, which assumes nothing about how a shard was generated. It reads only the
+`plans` array out of each npz, so it does not decompress `o_0` or `o_T`: 240 shards in about 20 s.
 
 Written under `results/_smoke/`: it is a property of the split and the stream, not an experiment.
 """
@@ -17,12 +25,13 @@ from __future__ import annotations
 
 import argparse
 import time
+from pathlib import Path
 
 import numpy as np
 
 from latentflow.envs.grn import sample_uniform_plan
 from latentflow.envs.grn_split import SPLIT_PATH, CompositionalSplit
-from latentflow.utils.results import save_result
+from latentflow.utils.results import anonymise_path, save_result
 from latentflow.utils.seed import make_rng
 
 NEEDED = 35_000           # 30,000 training + 5,000 validation, app:tasks
@@ -50,9 +59,56 @@ def admissible_count(comp: CompositionalSplit, graph_seed: int, n_indices: int,
     return kept, (reached or -1)
 
 
+def admissible_on_disk(comp: CompositionalSplit, data_root: str, seed: int) -> tuple[int, int, int]:
+    """(shards, plans stored, plans admissible) for one seed, from the files themselves."""
+    shards = sorted(Path(data_root).glob(f"seed_{seed}/shard_*.npz"))
+    stored = kept = 0
+    for shard in shards:
+        with np.load(shard) as z:
+            plans = z["plans"]
+        stored += len(plans)
+        kept += int(comp.plans_are_training(plans).sum())
+    return len(shards), stored, kept
+
+
+def report_from_disk(comp: CompositionalSplit, args: argparse.Namespace) -> None:
+    t0, metrics = time.time(), {}
+    print(f"split {comp.fingerprint()[:12]}, {comp.n_held_out} held-out pairs; counting the "
+          f"stored plans under {args.from_disk}; {NEEDED} admissible needed per seed")
+    print(f"{'seed':>5} {'shards':>7} {'stored':>8} {'admissible':>11} {'margin':>8}")
+    shortest = None
+    for seed in range(args.seeds):
+        n_shards, stored, kept = admissible_on_disk(comp, args.from_disk, seed)
+        if n_shards == 0:
+            raise SystemExit(f"no shards for seed {seed} under {args.from_disk}")
+        metrics[f"shards_seed{seed}"] = n_shards
+        metrics[f"stored_seed{seed}"] = stored
+        metrics[f"admissible_seed{seed}"] = kept
+        shortest = kept if shortest is None else min(shortest, kept)
+        print(f"{seed:5d} {n_shards:7d} {stored:8d} {kept:11d} {kept - NEEDED:+8d}", flush=True)
+    metrics["admissible_min_over_seeds"] = shortest
+    metrics["margin_min_over_seeds"] = shortest - NEEDED
+    enough = shortest >= NEEDED
+    metrics["every_seed_has_enough"] = float(enough)
+    print(f"\nthinnest seed: {shortest} admissible, {shortest - NEEDED:+d} against the "
+          f"{NEEDED} app:tasks asks for -- {'ENOUGH' if enough else 'NOT ENOUGH'}")
+    path = save_result(args.results_root, "grn500-admissible", "GRN-500",
+                       "compositional_split_on_disk", 0, metrics,
+                       {"split_file": anonymise_path(args.split_file),
+                        "split_sha256": comp.fingerprint(),
+                        "data_root": anonymise_path(args.from_disk), "seeds": args.seeds,
+                        "needed": NEEDED, "counted": "stored plans, not the index model"},
+                       device="cpu", wall_time_s=time.time() - t0)
+    print(f"-> {path}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--split-file", default=str(SPLIT_PATH))
+    ap.add_argument("--from-disk", default=None,
+                    help="count the stored `plans` arrays under this data root instead of "
+                         "modelling the plan stream from indices. The only correct count once "
+                         "any shard was generated with --split-file (D-22 top-up)")
     ap.add_argument("--shards", type=int, default=20, help="shards per seed already generated")
     ap.add_argument("--n-plans", type=int, default=N_PLANS_PER_SHARD)
     ap.add_argument("--n-genes", type=int, default=500)
@@ -62,6 +118,9 @@ def main() -> None:
     args = ap.parse_args()
 
     comp = CompositionalSplit.load(args.split_file)
+    if args.from_disk:
+        report_from_disk(comp, args)
+        return
     n_indices = args.shards * args.n_plans
     t0, metrics = time.time(), {}
     print(f"split {comp.fingerprint()[:12]}, {comp.n_held_out} held-out pairs; "
@@ -86,8 +145,8 @@ def main() -> None:
     # the shard count is in the method, so a 20-shard and a 24-shard record coexist
     path = save_result(args.results_root, "grn500-admissible", "GRN-500",
                        f"compositional_split_{args.shards}shards", 0, metrics,
-                       {"split_file": args.split_file, "split_sha256": comp.fingerprint(),
-                        "shards": args.shards, "n_plans": args.n_plans,
+                       {"split_file": anonymise_path(args.split_file),
+                        "split_sha256": comp.fingerprint(), "shards": args.shards, "n_plans": args.n_plans,
                         "n_genes": args.n_genes, "horizon": args.horizon,
                         "seeds": args.seeds, "needed": NEEDED},
                        device="cpu", wall_time_s=time.time() - t0)
