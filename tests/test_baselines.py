@@ -333,3 +333,58 @@ def test_latdiff_whitening_is_the_identity_round_trip():
     y = torch.randn(128, model.cfg.latent_dim) * 2.5 - 0.7
     model.update_statistics(y)
     assert torch.allclose(model.unwhiten(model.whiten(y)), y, atol=1e-4)
+
+
+# ----------------------------------------------------------------------------------- GEARS
+def test_a_plan_becomes_the_condition_string_gears_expects():
+    from latentflow.baselines.gears_adapter import plan_to_condition
+    names = ["g0", "g1", "g2", "g3"]
+    assert plan_to_condition(np.array([[0], [0]]), names) == "ctrl"
+    assert plan_to_condition(np.array([[2], [0]]), names) == "g1+ctrl"
+    assert plan_to_condition(np.array([[2], [2], [0]]), names) == "g1+ctrl"   # repeats collapse
+    assert plan_to_condition(np.array([[3], [1]]), names) == "g0+g2"
+    assert plan_to_condition(np.array([[1], [3]]), names) == "g0+g2"          # order is lost
+    # three distinct knockouts have no GEARS condition: the format has two slots
+    assert plan_to_condition(np.array([[1], [2], [3]]), names) is None
+
+
+def test_the_gears_adapter_counts_what_it_had_to_drop():
+    """`app:extra`'s Main-2 setup trains GEARS "on single-gene and seen-pair data", so plans with
+    three or more knockouts are out of GEARS' reach by its own interface. The count has to reach
+    the record rather than be reconstructed later."""
+    pytest.importorskip("anndata")
+    from latentflow.baselines.gears_adapter import to_anndata
+    from latentflow.data.grn import GRNEndPointDataset
+    n, g = 6, 4
+    plans = np.array([[[0], [0], [0]],      # ctrl
+                      [[1], [0], [0]],      # single
+                      [[2], [2], [0]],      # single, repeated
+                      [[1], [3], [0]],      # pair
+                      [[1], [2], [3]],      # three -> dropped
+                      [[4], [3], [2]]])     # three -> dropped
+    data = GRNEndPointDataset(o0=np.zeros((n, g), dtype="float32"), plans=plans,
+                              oT=np.ones((n, g), dtype="float32"),
+                              plan_index=np.arange(n))
+    adata, report = to_anndata(data)
+    assert report["n_plans_dropped_over_two_genes"] == 2
+    assert report["n_single_gene_conditions"] == 2
+    assert report["n_pair_conditions"] == 1
+    # the all-no-op plan is a control, not a one-gene perturbation
+    assert report["n_perturbed_cells"] == 3
+    assert report["n_control_cells"] == n + 1
+    assert report["n_cells"] == 4 + n          # the four expressible plans, plus every control
+    # the three columns new_data_process checks for by name
+    for col in ("condition", "cell_type"):
+        assert col in adata.obs.columns
+    assert "gene_name" in adata.var.columns
+
+
+def test_the_gears_naming_question_is_recorded_rather_than_answered():
+    """GEARS' perturbation graph is Gene Ontology, keyed by real human symbols, and
+    `utils.make_GO` raises KeyError on a gene it does not know. Simulated genes have no GO
+    annotation, so running GEARS on GRN-500 needs a ruling (D-34), and this module must offer
+    the options without picking one."""
+    from latentflow.baselines.gears_adapter import naming_strategies
+    options = naming_strategies()
+    assert set(options) == {"real-symbols", "co-express-pert-graph"}
+    assert all(len(v) > 80 for v in options.values())

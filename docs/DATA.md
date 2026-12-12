@@ -8,6 +8,9 @@ files; `filelist.txt` carries sizes only).
 |---|---|---|---|---|---|
 | Norman et al. 2019 Perturb-seq | GEO GSE133344, `ftp.ncbi.nlm.nih.gov/geo/series/GSE133nnn/GSE133344/suppl/` | files dated 2019-06-26 (filtered set) | public GEO, no login or click-through | see below | `data/raw/norman2019/` |
 | SERGIO | github.com/PayamDiba/SERGIO | `a6190b74425112834c8fa9b4b6157d9cb3d1ab88` (2020-07-29, "SERGIO v1.0.0") | **GPL-3.0** — see the warning below | — (git commit pins it) | `third_party/SERGIO/` (git-ignored) |
+| GEARS | pip `cell-gears` (github.com/snap-stanford/GEARS) | 0.1.2 | **MIT** (`cell_gears-0.1.2.dist-info/LICENSE`, "Copyright (c) 2022 Yusuf Roohani, Kexin Huang, Jure Leskovec") — so, unlike SERGIO, a normal dependency | — (pip version pins it) | site-packages |
+| torch-geometric (GEARS' requirement) | pip `torch_geometric` | 2.8.1 | MIT | — | site-packages |
+| GEARS `gene2go_all.pkl` | Harvard Dataverse datafile 6153417, downloaded by `gears.PertData.__init__` | — **not downloaded**; see the GEARS note below | CC0 (Dataverse) — to confirm before use | — | GEARS' `data_path` |
 | MuJoCo | pip `mujoco` | 4.1.0 | Apache-2.0 | — | site-packages |
 | gymnasium | pip `gymnasium` | installed with MuJoCo | MIT | — | site-packages |
 | SCANPY / anndata | pip | scanpy 1.11.5, anndata 0.12.19, pandas 2.3.3 | BSD-3-Clause | — | site-packages |
@@ -73,3 +76,28 @@ python scripts/bench_sergio.py --sampling-state 100 --cells 10
 
 A short run (fewer than ~500 micro-steps) is dominated by per-level setup and overstates the cost:
 the same graph at `--sampling-state 1` reported 12.82 s per 1,000 micro-steps from only 9 steps.
+
+
+## GEARS — two setup facts and one open decision (M2.1, used by M2.3)
+
+Read off the installed `cell-gears` 0.1.2 source, not from the paper, because they are facts
+about running it:
+
+1. **`PertData.__init__` downloads `gene2go_all.pkl` from Harvard Dataverse unconditionally**, and
+   `gears/utils.py:dataverse_download` skips the download when the file is already at `data_path`
+   ("Found local copy..."). Fir's compute nodes have no internet, so the file must be fetched on a
+   **login node** into the shared `data_path` before any array job starts. Nothing in our code
+   needs to change; it is a setup step, and `slurm/setup_env_fir.sh` is where it belongs.
+   The download has not been made: it was declined locally and is not needed until M2.3.
+2. **GEARS' perturbation graph is Gene Ontology, keyed by real human gene symbols.**
+   `PertData.set_pert_genes` keeps `{i: gene2go[i] for i in essential_genes if i in gene2go}`,
+   and `utils.make_GO` does `{i: gene2go[i] for i in pert_list}`, which raises `KeyError` for a
+   gene it does not know rather than dropping it.
+
+GRN-500's genes are **simulated** and have no GO annotation, so GEARS cannot be run on them as
+published. `latentflow/baselines/gears_adapter.py:naming_strategies()` holds the two options --
+relabel the simulated genes with real symbols (GEARS unchanged, its prior uninformative), or give
+it a co-expression perturbation graph (informative prior, but the method is modified). Choosing is
+**D-34**, ORCHESTRATOR's, because each option changes what `tab:grn`'s and `tab:cipe`'s GEARS rows
+mean. The condition format itself is no obstacle: it takes one or two genes, and the appendix
+already trains GEARS on "single-gene and seen-pair data".

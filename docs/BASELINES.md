@@ -179,8 +179,10 @@ before any result that depends on them is used.
 
 ## Still open
 
-* **GEARS** (`roohani2024gears`) is prediction-only and runs through its own official package.
-  It belongs with Main-2's prediction split rather than here, and it is not yet installed; the
-  package pin and its licence need the same treatment SERGIO got.
+* **GEARS** (`roohani2024gears`) is installed -- `cell-gears` 0.1.2, **MIT**, so an ordinary
+  dependency rather than a git-ignored clone; pin and licence are in `docs/DATA.md`. Its data
+  adapter is `latentflow/baselines/gears_adapter.py`. What is open is **D-34**: GEARS builds its
+  perturbation graph from Gene Ontology, keyed by real human gene symbols, and GRN-500's genes
+  are simulated, so it cannot run on them as published. The run itself is M2.3's.
 * The **table values marked unverified** above should be checked against the PDFs before any of
   them reaches `paper/`.
