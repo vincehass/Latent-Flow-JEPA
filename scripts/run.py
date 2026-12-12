@@ -304,7 +304,7 @@ def main() -> None:
         "phase2_seconds": phase2_seconds, "eval_seconds": eval_seconds,
         "plan_seconds_median": timing["median_s"], "plan_seconds_iqr": timing["iqr_s"],
         "n_train_examples": len(train_data), "n_val_examples": len(val_data),
-        "rule": args.rule, **phase2,
+        **phase2,
     }
     extra = {
         "timing": timing, "device_report": device_report(components),
@@ -313,6 +313,8 @@ def main() -> None:
         "target_plan": target.plan.reshape(-1).tolist(),
         "wm_history_tail": wm_out["history"][-5:],
         "data_root": str(data_root), "graph_n_edges": graph.n_edges,
+        # not a metric: `scripts/aggregate.py` bootstraps every metric, so only numbers go there
+        "rule": args.rule,
     }
     if oracle is not None:
         metrics["diagnostic_oracle_shoot_distance_mean"] = float(oracle["distance"].mean())
