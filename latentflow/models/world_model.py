@@ -207,6 +207,16 @@ class WorldModel(nn.Module):
         """sg[f_target(o_T)]. `no_grad` makes the stop-gradient of eq. (wmloss) structural."""
         return self.target_encoder(obs)
 
+    def prediction_target(self, obs: torch.Tensor) -> torch.Tensor:
+        """The embedding the end-point prediction is compared against, for metrics.
+
+        For eq. (wmloss) this is `sg[f_target(o_T)]`, so it is `target_encode`. An external
+        baseline whose paper has no target network overrides it with its own target (item M2.1),
+        so that `end_point_metrics` measures each system against the target it was trained on
+        rather than against an encoder it never uses.
+        """
+        return self.target_encode(obs)
+
     def split(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """z -> (z_static, z_int). With `partition: false` the whole latent plays both roles."""
         if not self.cfg.partition:

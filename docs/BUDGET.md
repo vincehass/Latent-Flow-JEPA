@@ -31,6 +31,7 @@ The appendix figures are *upper bounds* from the preliminary per-run budgets (5 
 | GRN-500 **tuning** dataset, graph seed 100 (D-37) | The tuning runs need a graph and dataset of their own: all 20 configurations must train on **one** graph, or the selection compares configurations across different problem instances. At the measured 3.6054 CPU-s per plan, one seed is **35.3 CPU-h**, plus its share of the D-22 top-up (4 shards, 7.05), = **≈42.4 CPU-h** for the full 30,000/5,000 admissible split. One seed, not ten: the same tuning dataset serves every method and both execution rules. | **≈42.4 CPU-h** | 0 | **not submitted, and needed before Mon 21 Dec**, when M2.2 tuning starts. Two open questions for ORCHESTRATOR, both in D-37: whether to pay this for a clean seed 100, or set `tune.data_seed=0` and tune on evaluation seed 0 for nothing, accepting that one of the ten final seeds is the one its configuration was selected on. Inside ruling 002 §3's 2,000 CPU-h either way. The Fir clone is pinned to `build/M1.5-pilot` for the queued pilot, so submitting it has the same branch hazard as the Main-2 evaluation set below. |
 | GRN-500 expert plans + τ calibration | greedy simulator oracle, 5 × 501 segments ≈ 0.72 CPU-h per episode (same measurement) | ≈ **2,200 CPU-h**, *not approved* | 0 | **blocked on ESC-003**: the appendix's exact DP is intractable. Nothing is run until it is answered |
 | M1.5 local pilot (M1, 60 genes) | the whole `scripts/run.py` path on a reduced task: 2,300 plans generated, three methods trained and evaluated | ≈0.5 CPU-h | 0.5 | **used**, on the M1, not on the allocation. Under `results/_smoke/`, never aggregated |
+| **GRN-500 Main-2 evaluation set (NEW — was not budgeted at all)** | at the measured 3.6054 CPU-s per plan: **21.6 CPU-h**. 1,650 held-out pairs x 10 seeds = 16,500 plans = 16.52 CPU-h; 500 single genes x 10 seeds = 5,000 plans = 5.01 CPU-h; 10 start-state pools + graphs = 0.11 CPU-h. Generated with `--save-cells`, so 1.38 GB of cell populations uncompressed. At 330 plans a shard: 50 CPU tasks of about 20 min each. | 21.6 | 0 | **not submitted** — needed by M2.3 (Sat 26); see the branch note below |
 | Maze2D-N data (5k+1k per N, 6 values of N) | not yet measured (M2.4) | | 0 | |
 | Perturb-seq preprocessing | not yet measured (M3.5) | | 0 | |
 
@@ -56,3 +57,36 @@ GRN-500 is no longer a planning risk; the expert half (ESC-003) is 4× larger th
 here and is the number to watch.
 
 Rule (PROTOCOL §7 E-4): item > 125% of plan, or projected total > allocation → escalate.
+
+
+## The Main-2 evaluation set was missing from this file (found 2026-12-12, M2.1)
+
+`tab:cipe` is evaluated on the compositional split's **held-out pairs**, which by construction
+never appear in training (D-22). They therefore cannot come from the training stream, and until
+now nothing generated them: `scripts/gen_grn_data.py` sampled uniform plans only, and the 240
+committed shards hold **mean profiles**, averaged over 32 cells by `envs/grn.profile`.
+
+Two consequences, both of which would have surfaced on Sat 26 rather than today:
+
+* `tab:cipe`'s **CIPE column had no evaluation data**, because the conditions it averages over
+  are exactly the ones the training generator skips.
+* `tab:cipe`'s **DE-gene F1 column was not computable at all**. `app:metrics` finds DE genes by
+  "Wilcoxon rank-sum test with Benjamini--Hochberg FDR 0.05", which is a test over *cells*; a
+  mean profile cannot supply one. The `--save-cells` flag existed and was unused.
+
+`--source held_out_pairs` and `--source singles` now enumerate those conditions from the split
+file, and the row above costs them. 21.6 CPU-h is 6 % of the 352.7 CPU-h already spent on the
+training stream, so the fix is cheap -- it was the omission that was expensive.
+
+
+### Why the Main-2 evaluation set is not submitted yet (a scheduling constraint, not a blocker)
+
+`slurm/submit.sh` runs `git pull --ff-only` in the Fir clone, and a queued job runs whatever code
+that clone holds **when the job starts**, not when it was submitted. The clone is on
+`build/M1.5-pilot` at `51327b5`, which is the code the queued LF-GFN pilot (job 10189796) will
+run. Checking out `build/M2.1-baselines` to get `--source held_out_pairs` would silently change
+the pilot's code and its recorded commit.
+
+So the evaluation set waits for one of: the pilot having started, `build/M2.1-baselines` being
+merged to `main`, or a second clone. Nothing is lost -- it is 21.6 CPU-h of CPU-only work due
+Sat 26 -- but it must not be started by switching the clone's branch underneath a queued GPU job.
