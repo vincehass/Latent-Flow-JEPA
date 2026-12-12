@@ -41,6 +41,8 @@ from latentflow.envs.grn import (
     MICRO_STEPS,
     N_CELLS,
     N_GENES,
+    initial_cells,
+    integrate,
     log_reward,
     profile,
     rollout_plan,
@@ -82,26 +84,75 @@ def target_profile(graph, graph_seed: int, micro_steps: int, horizon: int,
 
 
 def convergence_curve(traces: np.ndarray) -> dict:
-    """How far each recorded step is from the end of its own 1,000-step segment.
+    """Does a 1,000-micro-step segment finish relaxing, and is 1,000 steps enough?
 
-    `traces` is (n_plans, n_segments, n_records, n_genes). For record r of a segment,
-    d(r) = ||x_r - x_last|| / ||x_last||; the curve is the median over plans and segments. The
-    dynamics are stochastic, so d never reaches 0: the floor is estimated from the last fifth of
-    the records, and `steps_to_within_2x_floor` is the first record at twice that floor. If that
-    is well below the end, fewer micro-steps would change no appendix value except the stated
-    1,000 -- which would be a deviation, so it is only ever *proposed* here.
+    `traces` is (n_plans, n_segments, n_records, n_genes) of *profiles*. Three numbers, because
+    the obvious one is misleading: the chemical Langevin equation has a stationary **distribution**,
+    not a fixed point, so a profile never stops moving and distance-to-the-endpoint can never
+    reach 0.
+
+    * `start_to_end_rel`: ||x_first - x_last|| / ||x_last|| within a segment -- how far the
+      profile travels over the whole segment.
+    * `half_to_half_rel`: ||mean(first half) - mean(second half)|| / ||mean(second half)|| --
+      whether the profile's *level* is still moving. Small means the segment has relaxed and the
+      rest is fluctuation; large means 1,000 micro-steps is not enough.
+    * the curve of distance-to-the-endpoint, for the record, with its floor estimated from the
+      records before the last (which is identically 0 and would drag the floor down).
     """
     flat = traces.reshape(-1, traces.shape[-2], traces.shape[-1])
     last = flat[:, -1:, :]
     d = np.linalg.norm(flat - last, axis=-1) / np.maximum(np.linalg.norm(last, axis=-1), 1e-12)
     curve = np.median(d, axis=0)
-    floor = float(np.mean(curve[max(1, len(curve) * 4 // 5):]))
-    within = np.flatnonzero(curve <= 2.0 * floor)
+    n_rec = flat.shape[1]
+    half = n_rec // 2
+    m1, m2 = flat[:, :half].mean(axis=1), flat[:, half:].mean(axis=1)
+    half_to_half = np.linalg.norm(m1 - m2, axis=-1) / np.maximum(np.linalg.norm(m2, axis=-1), 1e-12)
+    start_to_end = d[:, 0]
+    tail = curve[max(1, n_rec * 4 // 5):max(2, n_rec - 1)]
+    floor = float(np.mean(tail)) if tail.size else float("nan")
     return {
         "curve_median_rel_distance_to_segment_end": [float(v) for v in curve],
-        "curve_q90_rel_distance_to_segment_end": [float(v) for v in np.quantile(d, 0.9, axis=0)],
         "noise_floor_rel": floor,
-        "first_record_within_2x_floor": int(within[0]) if within.size else -1,
+        "start_to_end_rel_median": float(np.median(start_to_end)),
+        "half_to_half_rel_median": float(np.median(half_to_half)),
+        "half_to_half_rel_q90": float(np.quantile(half_to_half, 0.9)),
+    }
+
+
+def convergence_probe(graph, graph_seed: int, micro_steps: int, n_cells: int,
+                      n_plans: int, windows: int = 3) -> dict:
+    """Is 1,000 micro-steps enough for a knockout to finish taking effect?
+
+    Apply one knockout and integrate `windows` consecutive segments of `micro_steps` without any
+    further intervention, then compare each window's mean profile with the last window's. If the
+    relaxation finished inside the first window, window 1 already agrees with window 3 to within
+    the fluctuation that separates window 2 from window 3 -- the latter is the noise yardstick,
+    since nothing happens between them. If it did not, window 1 sits further away.
+    """
+    rng = make_rng(graph_seed, "grn-convergence-probe")
+    rel = []
+    for _ in range(n_plans):
+        gene = int(rng.integers(0, graph.n_genes))
+        knocked = np.zeros(graph.n_genes, dtype=bool)
+        knocked[gene] = True
+        x = initial_cells(graph, n_cells)
+        means = []
+        for _w in range(windows):
+            x, tr = integrate(x, graph, micro_steps, rng, knocked,
+                              record_every=max(1, micro_steps // 20))
+            means.append(tr.mean(axis=0))
+        means = np.asarray(means)
+        ref = means[-1]
+        rel.append(np.linalg.norm(means - ref, axis=-1) / np.linalg.norm(ref))
+    rel = np.asarray(rel)                                  # (n_plans, windows)
+    med = np.median(rel, axis=0)
+    return {
+        "probe_windows": windows,
+        "probe_window_rel_distance_to_last_median": [float(v) for v in med],
+        # window-to-window fluctuation with nothing happening: the yardstick
+        "probe_noise_yardstick_rel": float(med[-2]) if windows >= 2 else float("nan"),
+        "probe_first_window_rel": float(med[0]),
+        "probe_relaxed_within_one_window": bool(windows >= 2 and med[0] <= 2.0 * med[-2]),
     }
 
 
@@ -117,6 +168,8 @@ def main() -> int:
     ap.add_argument("--horizon", type=int, default=HORIZON)
     ap.add_argument("--micro-steps", type=int, default=MICRO_STEPS)
     ap.add_argument("--n-cells", type=int, default=N_CELLS, help="cells per condition (D-14)")
+    ap.add_argument("--convergence-probe", type=int, default=0,
+                    help="pilot: also run this many 3-window knockout probes (is 1,000 enough?)")
     ap.add_argument("--record-every", type=int, default=0,
                     help="pilot: record the state every N micro-steps for the convergence curve")
     ap.add_argument("--results-root", default="results/_smoke")
@@ -184,6 +237,9 @@ def main() -> int:
     }
     if traces:
         metrics.update(convergence_curve(np.asarray(traces)))
+    if args.convergence_probe:
+        metrics.update(convergence_probe(graph, args.graph_seed, args.micro_steps,
+                                         args.n_cells, args.convergence_probe))
 
     config = {
         "mode": args.mode, "source": args.source, "graph_seed": args.graph_seed,
