@@ -1,0 +1,31 @@
+{
+  "config": {
+    "candidates": 128,
+    "draws": 4,
+    "episodes": 200,
+    "horizon": 15,
+    "note": "ESC-005 evidence; a property of the environment, not a result",
+    "search_episodes": 12
+  },
+  "config_hash": "a1b32c0731ad",
+  "created": "2026-12-12T17:45:00+0200",
+  "device": "cpu",
+  "experiment": "maze-noise-diagnostic",
+  "git_dirty": false,
+  "git_sha": "3a102769eb12e61440b10352b53da84f94da1f72",
+  "host": "MacBookPro",
+  "method": "open_loop_drift_h15",
+  "metrics": {
+    "drift_sd_damping0.8": 0.6088459509724512,
+    "drift_sd_damping0.9": 0.8370174563264008,
+    "drift_sd_damping1.0": 1.1656044967876416,
+    "drift_var_damping0.8": 1.4483360466539803,
+    "drift_var_damping0.9": 1.6402015599453799,
+    "drift_var_damping1.0": 1.7965711120393868
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "maze2d",
+  "wall_time_s": 0.1878199577331543
+}

@@ -1,0 +1,53 @@
+{
+  "config": {
+    "best_of": 64,
+    "block_damping": 20.0,
+    "block_frictionloss": 4.3,
+    "block_mass": 1.8,
+    "dampings": [
+      20.0,
+      40.0,
+      80.0
+    ],
+    "episodes": 40,
+    "forces": [
+      2.0,
+      3.0,
+      4.0,
+      5.0
+    ],
+    "frictionlosses": [
+      0.0,
+      2.0,
+      4.3,
+      6.0
+    ],
+    "goal_max": 0.17,
+    "goal_min": 0.13,
+    "horizon": 16,
+    "mode": "reach",
+    "note": "D-27 calibration of app:tasks' 'one pusher cannot succeed'",
+    "pusher_force": 4.0,
+    "success_radius": 0.05
+  },
+  "config_hash": "81efdbdbea77",
+  "created": "2026-12-12T18:59:55+0200",
+  "device": "cpu",
+  "experiment": "pusht-calibration",
+  "git_dirty": true,
+  "git_sha": "d689852ff525b98a361b3bb044ceeecd3a1d5448",
+  "host": "MacBookPro",
+  "method": "straight_push_reach_T16_f4_d20_k4.3_g0.13-0.17",
+  "metrics": {
+    "reach_1_pusher_f4_d20_k4.3_T16": 0.009292994763258471,
+    "reach_2_pusher_f4_d20_k4.3_T16": 0.2686150390131123,
+    "reach_ratio_f4_d20_k4.3_T16": 28.905110339148177,
+    "spin_1_pusher_f4_d20_k4.3_T16": 0.002066750030281111,
+    "spin_2_pusher_f4_d20_k4.3_T16": 0.005818790886956332
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "PushT-2",
+  "wall_time_s": 0.06052803993225098
+}

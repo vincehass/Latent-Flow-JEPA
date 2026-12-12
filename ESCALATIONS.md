@@ -96,6 +96,80 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   do not depend on the sampler (phase-1 time per step, FLOPs, evaluation time) can still be made.
 - Answer (Vincent/ORCHESTRATOR, date):
 
+## ESC-005 — Maze2D-N's stated velocity noise makes the task uncontrollable open-loop, so every Maze2D metric is vacuous  [OPEN]
+- Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_011_M2.4.md`
+- Trigger: E-5 (a pre-registered **dynamics constant** — one the appendix itself marks
+  "(prelim.)" — determines whether a pre-registered prediction can be tested at all)
+- What is blocked: nothing yet. The environment, its tests and the data generator are written and
+  work under **any** of the readings below; only the choice of constant is open. It must be
+  answered before the 36,000 Maze2D episodes are generated (M2.4, Sun 27) and before any run of
+  **Main-3 / E4** (Maze2D-2), **E6** (Maze2D-N, P5) or **E7** (plan-dependent noise).
+- The sentence: "N point masses on an 8x8 walled grid ... impulse 0.2 cell widths, wall
+  restitution 0.4, velocity noise N(0,0.05 I) (prelim.) ... Goals are in a room different from all
+  starts ... horizon 50 (prelim.)", with success "within one cell width of its goal".
+- Why it is a problem. Plans are open-loop (`lem:openloop`), so the noise injected into the
+  velocity is never corrected, and with no damping term in the stated dynamics a velocity
+  perturbation at step `k` displaces the agent for all `T-k` remaining steps. Free-space drift
+  after `T` steps is `sigma * sqrt(sum_k (T-k)^2)`, i.e. `0.19 * sigma * T^1.5`. Measured, 300
+  episodes of 50 no-ops on the medium maze, mean `||x_T - x_0||` in cell widths:
+
+  | reading | damping 1.0 (as stated: only the stated constants act) | 0.9 | 0.8 |
+  |---|---|---|---|
+  | `0.05` is the **variance** (sd 0.2236) | **2.89** | 2.50 | 2.27 |
+  | `0.05` is the **sd** | 1.94 | 1.50 | 1.07 |
+
+  The free interior of the maze is 6 cells across and the success tolerance is **1 cell**, so
+  under the literal reading an agent that does nothing for 50 steps ends up nearly uniformly
+  placed: the end state carries almost no information about the plan. Shortening the horizon does
+  not rescue it — drift is already 1.11 cells at `T=5` and 1.80 at `T=15`
+  (`--mode drift --horizon 5`) — and neither does
+  reading the noise as *action* noise (E7's phrasing), because without damping the noise injected
+  by the first few impulses persists to the end, and those are the steps with the largest `T-k`.
+- Measured consequence, 200 episodes per cell, one open-loop goal-directed plan per episode
+  (breadth-first waypoints, staggered departures; `scripts/diagnose_maze_noise.py --mode all`,
+  written to `results/_smoke/maze-noise-diagnostic/maze2d/open_loop_all_h50/seed_0.json`):
+
+  | sigma per step | N=1 | N=2 | N=4 | N=8 |
+  |---|---|---|---|---|
+  | 0 (no noise) | 0.445 | 0.185 | 0.015 | 0.000 |
+  | 0.010 | 0.200 | 0.040 | 0.000 | 0.000 |
+  | 0.050 (sd reading) | 0.105 | 0.000 | 0.000 | 0.000 |
+  | 0.2236 (variance reading, **as stated**) | 0.065 | 0.000 | 0.000 | 0.000 |
+
+  A best-of-128 search (the appendix's own `R*` recipe in miniature: 128 candidates scored on 4
+  noise draws each, winner re-evaluated on a fresh draw, 12 episodes) does not change the
+  picture: with no noise it reaches SR **1.000** at N=1 and 0.250 at N=2, and at the stated noise
+  **0.167** at N=1 and **0.000** at N=2. So this is not a weak baseline —
+  it is the task. Under the stated constants `tab:twoagent`'s Maze2D-2 column, E4's
+  steps-to-90%-of-final-SR and E6's SR-vs-N would read 0.000 for **every** method, and NashConv
+  and the optimality gap would be 0 because no deviation can change the outcome. P5's claim about
+  `C(N)` (planning cost against the number of agents) would still be measurable, since it is a
+  cost, not a reward.
+- What is needed, exactly: which of the four constants to change, and to what. All are marked
+  "(prelim.)" in the appendix except the impulse and the restitution.
+- Recommended answer: **read `N(0,0.05 I)` as a standard deviation of 0.05 and add a velocity
+  damping of 0.8 per step** (`MazeConfig(noise_is_variance=False, damping=0.8)`, both switches
+  already in the code and already covered by tests). Drift then falls to 1.07 cells, just inside
+  the tolerance, and SR becomes a quantity methods can differ on. Cost: one DEVIATIONS entry, one
+  paper sentence (a damped point mass is what D4RL's maze2d actually simulates), and the fourth
+  constant, which is the honest price of a horizon of 50 open-loop steps. No metric, seed count,
+  tuning budget or prediction changes.
+- Alternatives, with their costs:
+  1. *Keep the stated constants exactly.* Costs nothing to implement and is defensible as
+     pre-registration, but three table columns and one experiment then report 0.000 everywhere and
+     test nothing. The paper would have to say so.
+  2. *sd reading alone, no damping* (drift 1.94 cells): halves the problem without fixing it —
+     N=2 and above still read 0.000.
+  3. *Shorten the horizon.* Does not work (drift 1.11 cells at T=5), and T is what E6's cost
+     scaling is measured over.
+  4. *Make the task closed-loop.* Contradicts `lem:openloop` and the whole method. Not proposed.
+- Work continuing meanwhile: yes. `MazeConfig` carries `velocity_noise`, `noise_is_variance` and
+  `damping` as parameters, every number above is reproducible from
+  `scripts/diagnose_maze_noise.py`, and the committed default stays the **literal** reading
+  (variance, no damping) so that nothing is silently changed. Data generation for the 36,000
+  episodes is held until this is answered, because the answer changes every stored `o_T`.
+- Answer (Vincent/ORCHESTRATOR, date):
+
 ## ESC-004 — the GRN-500 reward is numerically 0, so the "Opt. gap" column cannot be computed as specified  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_006_M1.1.md`
 - Trigger: E-5 (a pre-registered **metric** cannot be produced as written)
