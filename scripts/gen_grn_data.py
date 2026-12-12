@@ -178,7 +178,11 @@ def main() -> int:
     ap.add_argument("--record-every", type=int, default=0,
                     help="pilot: record the state every N micro-steps for the convergence curve")
     ap.add_argument("--results-root", default="results/_smoke")
-    ap.add_argument("--out", default=None, help="--mode data: .npz path for this shard")
+    ap.add_argument("--data-root", default="data/grn500",
+                    help="--mode data: the shard path is <root>/seed_<k>/shard_<s>.npz, so the "
+                         "array index can decide the file name (use $SCRATCH on Fir)")
+    ap.add_argument("--out", default=None,
+                    help="--mode data: an explicit .npz path, overriding --data-root")
     ap.add_argument("--save-cells", action="store_true",
                     help="also store the final cell population; the DE-gene F1 column needs it, "
                          "so the compositional eval set is generated with this on")
@@ -255,13 +259,14 @@ def main() -> int:
         "n_genes": args.n_genes, "horizon": args.horizon, "micro_steps": args.micro_steps,
         "n_cells": args.n_cells,
         "n_plans": args.n_plans, "n_shards": args.n_shards, "shard": args.shard,
-        "record_every": args.record_every,
+        "record_every": args.record_every, "data_root": args.data_root,
         "n_edges": graph.n_edges, "mean_in_degree": graph.mean_in_degree,
         "graph_fingerprint": graph_fingerprint(graph),
     }
 
     if args.mode == "data":
-        out = Path(args.out or f"data/grn500/seed_{args.graph_seed}/shard_{args.shard}.npz")
+        out = Path(args.out or (Path(args.data_root) / f"seed_{args.graph_seed}"
+                                / f"shard_{args.shard}.npz"))
         out.parent.mkdir(parents=True, exist_ok=True)
         first = args.shard * args.n_plans
         indices = np.arange(first, first + args.n_plans)
