@@ -24,6 +24,7 @@ include = ["latentflow*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = ["slow: long tests, skipped in CI", "gpu: needs CUDA"]
 addopts = "-m 'not slow and not gpu'"
 
