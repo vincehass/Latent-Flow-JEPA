@@ -194,6 +194,11 @@ def main() -> int:
                     help="also store the final cell population; the DE-gene F1 column needs it, "
                          "so the compositional eval set is generated with this on")
     ap.add_argument("--shard", type=int, default=0, help="appended by fir_cpu_array.sbatch")
+    ap.add_argument("--split-file", default=None,
+                    help="data/splits/grn500_compositional.npz: skip any plan whose knockouts "
+                         "contain a held-out gene pair, so the shard holds only plans admissible "
+                         "in training (app:tasks, D-22). About 12.5%% of uniform plans are "
+                         "skipped, and skipping them before the rollout is what makes it cheap")
     ap.add_argument("--split", choices=["stream", "train", "validation"], default="stream",
                     help="'stream' writes whatever plan indices this shard owns and records which "
                          "of them are training (index < 30,000); the other two are for re-running "
@@ -217,11 +222,20 @@ def main() -> int:
 
     t0 = time.process_time()
     w0 = time.perf_counter()
+    comp = None
+    if args.split_file:
+        from latentflow.envs.grn_split import CompositionalSplit
+        comp = CompositionalSplit.load(args.split_file)
     plans, ends, traces, log_rewards, populations, starts = [], [], [], [], [], []
+    kept_indices, n_skipped = [], 0
     for i in range(args.n_plans):
         idx = args.shard * args.n_plans + i      # disjoint slices of one plan stream
         rng = make_rng(args.graph_seed, "grn-plan", idx)
         plan = sample_uniform_plan(rng, n_genes=args.n_genes, horizon=args.horizon)
+        if comp is not None and not comp.plans_are_training(plan.reshape(1, -1))[0]:
+            n_skipped += 1                        # a held-out pair: not admissible in training
+            continue
+        kept_indices.append(idx)
         start = draw_start_cells(pool, rng, args.n_cells)       # this episode's o_0 (D-17)
         starts.append(profile(start).astype(np.float32))
         cells, tr = rollout_plan(graph, plan, rng, x0=start, micro_steps=args.micro_steps,
@@ -239,27 +253,31 @@ def main() -> int:
 
     plans_arr = np.asarray(plans, dtype=np.int16)
     ends_arr = np.asarray(ends, dtype=np.float32)
-    micro_steps_total = args.n_plans * args.horizon * args.micro_steps
 
+    n_rolled = len(plans)                     # args.n_plans, less any skipped by the split
     metrics = {
         "n_plans": args.n_plans,
-        "cpu_s_per_plan": cpu_plans_s / max(args.n_plans, 1),
-        "cpu_s_per_micro_step": cpu_plans_s / max(micro_steps_total, 1),
+        "n_plans_rolled_out": n_rolled,
+        "n_plans_skipped_held_out_pair": n_skipped,
+        "cpu_s_per_plan": cpu_plans_s / max(n_rolled, 1),
+        "cpu_s_per_micro_step": cpu_plans_s / max(n_rolled * args.horizon * args.micro_steps, 1),
         "cpu_s_per_graph_incl_steady_state": cpu_graph_s,
         "cpu_s_per_start_state_pool": cpu_pool_s,
         "wall_s_per_graph_incl_steady_state": wall_graph_s,
-        "wall_s_per_plan": wall_plans_s / max(args.n_plans, 1),
+        "wall_s_per_plan": wall_plans_s / max(n_rolled, 1),
         "peak_rss_mb": peak_rss_mb(),
         "log_reward_median": float(np.median(log_rewards)),
         "log_reward_max": float(np.max(log_rewards)),
         "bytes_per_plan_stored": float(plans_arr.itemsize * args.horizon
                                        + 2 * ends_arr.itemsize * args.n_genes),
+        # a seed needs 35,000 *admissible* plans, so the raw stream must be longer (D-22)
+        "admissible_fraction": n_rolled / max(args.n_plans, 1) if comp is not None else 1.0,
         "n_cells": args.n_cells,
         # projections: one graph per seed, 30,000 train + 5,000 validation plans, 10 seeds
         "projected_cpu_h_per_seed": (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
-                                     * cpu_plans_s / max(args.n_plans, 1)) / 3600.0,
+                                     * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
         "projected_cpu_h_all_10_seeds": 10 * (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
-                                              * cpu_plans_s / max(args.n_plans, 1)) / 3600.0,
+                                              * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
     }
     if traces:
         metrics.update(convergence_curve(np.asarray(traces)))
@@ -273,6 +291,7 @@ def main() -> int:
         "n_cells": args.n_cells,
         "n_plans": args.n_plans, "n_shards": args.n_shards, "shard": args.shard,
         "record_every": args.record_every, "data_root": args.data_root,
+        "split_file": args.split_file,
         "n_edges": graph.n_edges, "mean_in_degree": graph.mean_in_degree,
         "graph_fingerprint": graph_fingerprint(graph),
     }
@@ -281,8 +300,9 @@ def main() -> int:
         out = Path(args.out or (Path(args.data_root) / f"seed_{args.graph_seed}"
                                 / f"shard_{args.shard}.npz"))
         out.parent.mkdir(parents=True, exist_ok=True)
-        first = args.shard * args.n_plans
-        indices = np.arange(first, first + args.n_plans)
+        indices = (np.asarray(kept_indices, dtype=np.int64) if comp is not None
+                   else np.arange(args.shard * args.n_plans,
+                                  args.shard * args.n_plans + args.n_plans))
         # app:tasks: "Only (o_0, a_{0:4}, o_5) is stored for end-point training."
         payload = {"o_0": np.asarray(starts), "plans": plans_arr, "o_T": ends_arr,
                    "unperturbed_profile": graph.steady_state.astype(np.float32),

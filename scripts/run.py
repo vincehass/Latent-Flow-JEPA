@@ -56,7 +56,7 @@ from latentflow.utils.seed import derive_seed, seed_everything
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
 SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
-         "max_train": 2000, "max_val": 500, "pool": 256}
+         "n_train": 1500, "n_val": 300, "pool": 256, "timed_calls_warmup": 5}
 
 
 def resolve_data_root(cfg: dict, override: str | None) -> Path:
@@ -122,6 +122,37 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
     raise ValueError(f"unknown method {method!r}; expected one of {METHODS}")
 
 
+def _oracle_plan_fn(graph, target, k: int, eval_seed: int, horizon: int, n_genes: int,
+                    micro_steps: int, n_cells: int):
+    """Diagnostic only: the best of `k` random plans **scored in the true environment**.
+
+    This is not a method -- it reads the simulator, which no method may do -- and it never goes
+    in a table. It answers one question the pre-registered metrics cannot: when a planner does
+    badly, is that the world model or the search? Selection and execution use different noise
+    draws, exactly as a real planner's would, so the number is achievable, not an upper bound.
+    """
+    from latentflow.envs.grn import profile, rollout_plan, sample_uniform_plan
+    from latentflow.utils.seed import make_rng
+
+    x_star = np.asarray(target.x_star)
+
+    def plan_fn(episode) -> np.ndarray:
+        rng = make_rng(eval_seed, "oracle-plans", episode.index)
+        best, best_d = None, np.inf
+        for j in range(k):
+            plan = sample_uniform_plan(rng, n_genes=n_genes, horizon=horizon)
+            cells, _ = rollout_plan(graph, plan,
+                                    make_rng(eval_seed, "oracle-exec", episode.index, j),
+                                    x0=episode.start_cells, micro_steps=micro_steps,
+                                    n_cells=n_cells)
+            d = float(np.linalg.norm(profile(cells) - x_star))
+            if d < best_d:
+                best, best_d = plan, d
+        return best
+
+    return plan_fn
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--experiment", required=True)
@@ -133,6 +164,11 @@ def main() -> None:
     ap.add_argument("--data-root", default=None)
     ap.add_argument("--results-root", default=None)
     ap.add_argument("--extra-config", action="append", default=[])
+    ap.add_argument("--oracle-shoot", type=int, default=0,
+                    help="diagnostic: also score K random plans per episode in the TRUE "
+                         "environment and report the best. Not a method and never a table row; "
+                         "it separates world-model error from search error. Costs K extra "
+                         "rollouts per episode")
     ap.add_argument("--smoke", action="store_true",
                     help="cut every budget and write under results/_smoke/")
     ap.add_argument("--dry-run", action="store_true", help="resolve config and exit")
@@ -174,10 +210,17 @@ def main() -> None:
     # ------------------------------------------------------------------ data and graph
     data_root = resolve_data_root(cfg, args.data_root)
     stage(f"loading data from {data_root}")
+    split_file = ROOT / task["split_file"] if task.get("split_file") else None
+    n_train = SMOKE["n_train"] if args.smoke else int(task["n_train_plans"])
+    n_val = SMOKE["n_val"] if args.smoke else int(task["n_val_plans"])
+    load_kw = ({"split_file": split_file, "n_train": n_train, "n_val": n_val}
+               if split_file is not None else {})
     train_data = load_grn_dataset(data_root, args.seed, "train",
-                                  max_examples=SMOKE["max_train"] if args.smoke else None)
+                                  max_examples=None if split_file is not None else n_train,
+                                  **load_kw)
     val_data = load_grn_dataset(data_root, args.seed, "validation",
-                                max_examples=SMOKE["max_val"] if args.smoke else None)
+                                max_examples=None if split_file is not None else n_val,
+                                **load_kw)
     stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
     graph = sample_graph(args.seed, n_genes=n_genes,
                          mean_in_degree=int(task["mean_in_degree"]),
@@ -221,6 +264,14 @@ def main() -> None:
                            n_cells=n_cells, replay_target=True)
     eval_seconds = time.time() - t_eval
 
+    oracle = None
+    if args.oracle_shoot:
+        stage(f"diagnostic: oracle shooting over {args.oracle_shoot} plans per episode")
+        oracle = evaluate_grn(episodes, _oracle_plan_fn(graph, target, args.oracle_shoot,
+                                                        int(cfg["eval_seed"]), horizon,
+                                                        n_genes, micro_steps, n_cells),
+                              graph, target, micro_steps=micro_steps, n_cells=n_cells)
+
     # --------------------------------------------------------------------------- timing
     stage(f"evaluation done in {eval_seconds:.1f}s; timing the planning call")
     tcfg = TimingConfig(n_warmup=int(cfg["timing"]["warmup_calls"]),
@@ -251,6 +302,12 @@ def main() -> None:
         "wm_history_tail": wm_out["history"][-5:],
         "data_root": str(data_root), "graph_n_edges": graph.n_edges,
     }
+    if oracle is not None:
+        metrics["diagnostic_oracle_shoot_distance_mean"] = float(oracle["distance"].mean())
+        metrics["diagnostic_oracle_shoot_log_reward_mean"] = float(oracle["log_reward"].mean())
+        metrics["diagnostic_oracle_shoot_k"] = args.oracle_shoot
+        extra["diagnostic_oracle_shoot"] = {k: np.asarray(v).tolist()
+                                            for k, v in oracle.items() if k != "x_T"}
     results_root = Path(args.results_root) if args.results_root else Path(
         cfg.get("results_root", "results"))
     if args.smoke:

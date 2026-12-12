@@ -62,8 +62,37 @@ class CompositionalSplit:
         return mask
 
     def is_held_out(self, i, j) -> np.ndarray:
-        mask = self.held_out_mask()
-        return mask[pair_index(i, j, self.n_genes)]
+        return self._mask()[pair_index(i, j, self.n_genes)]
+
+    def _mask(self) -> np.ndarray:
+        """`held_out_mask`, built once: filtering 40,000 plans asks for it 400,000 times."""
+        if getattr(self, "_mask_cache", None) is None:
+            self._mask_cache = self.held_out_mask()
+        return self._mask_cache
+
+    def plans_are_training(self, plans, noop: int = 0) -> np.ndarray:
+        """(n,) bool: which of these plans may appear in training data.
+
+        `plans` is (n, T) or (n, T, 1) of **actions** -- `noop` or gene+1, as `rollout_plan`
+        takes them. A plan is admissible exactly when no two genes it knocks out form a held-out
+        pair, which is `app:tasks`'s "1,650 ... pairs never appear together in training" read at
+        the level of the plan (D-22). Vectorised over the C(T,2) pairs of each plan.
+        """
+        actions = np.asarray(plans)
+        if actions.ndim == 3:
+            actions = actions.reshape(actions.shape[0], -1)
+        genes = actions.astype(np.int64) - 1          # -1 for the no-op
+        n, t = genes.shape
+        if t < 2:
+            return np.ones(n, dtype=bool)
+        a, b = np.triu_indices(t, k=1)
+        g1, g2 = genes[:, a], genes[:, b]
+        real = (g1 >= 0) & (g2 >= 0) & (g1 != g2)     # a no-op or a repeat forms no pair
+        lo = np.minimum(g1, g2)
+        hi = np.maximum(g1, g2)
+        idx = pair_index(np.where(real, lo, 0), np.where(real, hi, 1), self.n_genes)
+        bad = np.where(real, self._mask()[idx], False)
+        return ~bad.any(axis=1)
 
     def plan_is_training(self, genes) -> bool:
         """True if no two of these genes form a held-out pair (no-ops already removed)."""

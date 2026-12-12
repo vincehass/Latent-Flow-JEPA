@@ -10,6 +10,10 @@ So this loads exactly that tuple and nothing else. The shards come from
 of how the generation happened to be sharded, so re-sharding cannot move an example from training
 to validation.
 
+The **compositional** split of `app:tasks` ("1,650 of the 124,750 gene pairs never appear
+together in training") is applied here too, when a split file is passed: see `load_grn_dataset`
+and D-22.
+
 `x_T` (the decoder's target in eq. (wmloss)) is `o_T` for this task: the observation *is* the
 expression profile. They are returned as separate fields anyway, because for Pixel Push-T they
 differ and the world model's `loss` takes both.
@@ -23,6 +27,8 @@ import numpy as np
 import torch
 
 EXPECTED_KEYS = ("o_0", "plans", "o_T", "plan_index", "is_train")
+N_TRAIN_PLANS = 30_000           # app:tasks: "30,000 training and 5,000 validation plans"
+N_VAL_PLANS = 5_000
 
 
 @dataclass
@@ -114,12 +120,21 @@ class GRNEndPointDataset:
 
 
 def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train",
-                     max_examples: int | None = None) -> GRNEndPointDataset:
+                     max_examples: int | None = None, split_file=None,
+                     n_train: int = N_TRAIN_PLANS,
+                     n_val: int = N_VAL_PLANS) -> GRNEndPointDataset:
     """Read every shard of one seed and keep the requested split.
 
     `split` is "train", "validation" or "all". `max_examples` keeps the first N by plan index,
     which is how a reduced-budget smoke run shrinks the data without changing which examples are
     training examples.
+
+    `split_file` applies the **compositional** split (D-22): a plan whose knockouts contain one of
+    the 1,650 held-out gene pairs is dropped, because `app:tasks` says those pairs "never appear
+    together in training". The surviving plans, in plan-index order, are then the first `n_train`
+    training plans and the next `n_val` validation plans -- so the counts the appendix fixes
+    (30,000 and 5,000) are counts of *admissible* plans, and the shards must hold enough raw
+    plans to supply them (about 12.5% are rejected). A shard set that is too small raises.
     """
     root = Path(data_root) / f"seed_{graph_seed}"
     shards = sorted(root.glob("shard_*.npz"))
@@ -140,6 +155,26 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
             if unperturbed is None and "unperturbed_profile" in z.files:
                 unperturbed = z["unperturbed_profile"]
     joined = {k: np.concatenate(v) for k, v in parts.items()}
+    order = np.argsort(joined["plan_index"], kind="stable")
+    joined = {k: v[order] for k, v in joined.items()}
+    if split_file is not None:
+        from ..envs.grn_split import CompositionalSplit
+
+        comp = (split_file if isinstance(split_file, CompositionalSplit)
+                else CompositionalSplit.load(split_file))
+        admissible = comp.plans_are_training(joined["plans"])
+        joined = {k: v[admissible] for k, v in joined.items()}
+        if len(joined["plan_index"]) < n_train + n_val:
+            raise ValueError(
+                f"seed {graph_seed}: only {len(joined['plan_index'])} of the shards' plans are "
+                f"admissible under the compositional split, {n_train + n_val} are needed. "
+                f"Generate more shards (about 12.5% of uniform plans are rejected).")
+        is_train = np.zeros(len(joined["plan_index"]), dtype=bool)
+        is_train[:n_train] = True
+        keep_all = np.zeros_like(is_train)
+        keep_all[: n_train + n_val] = True
+        joined["is_train"] = is_train
+        joined = {k: v[keep_all] for k, v in joined.items()}
     if split == "train":
         keep = joined["is_train"]
     elif split == "validation":
@@ -150,8 +185,7 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
         raise ValueError("split must be 'train', 'validation' or 'all'")
     sel = {k: joined[k][keep] for k in ("o_0", "plans", "o_T", "plan_index")}
     if max_examples is not None:
-        order = np.argsort(sel["plan_index"], kind="stable")[:max_examples]
-        sel = {k: v[order] for k, v in sel.items()}
+        sel = {k: v[:max_examples] for k, v in sel.items()}
     return GRNEndPointDataset(sel["o_0"], sel["plans"], sel["o_T"], sel["plan_index"],
                               unperturbed_profile=unperturbed, graph_seed=graph_seed,
                               split=split)

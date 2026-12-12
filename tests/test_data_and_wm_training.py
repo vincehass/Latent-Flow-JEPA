@@ -113,6 +113,70 @@ def test_mismatched_lengths_are_refused():
         GRNEndPointDataset(np.zeros((3, 2)), np.zeros((2, 5)), np.zeros((3, 2)), np.arange(3))
 
 
+# ------------------------------------------------------------- the compositional split
+def write_action_shards(root, n=400, n_genes=8, horizon=5, seed=0):
+    """Shards whose plans are uniform over actions 0..n_genes, as the generator writes them."""
+    rng = np.random.default_rng(seed)
+    root = root / "seed_0"
+    root.mkdir(parents=True, exist_ok=True)
+    idx = np.arange(n)
+    np.savez(root / "shard_0.npz",
+             o_0=rng.normal(size=(n, n_genes)).astype(np.float32),
+             plans=rng.integers(0, n_genes + 1, size=(n, horizon)).astype(np.int16),
+             o_T=rng.normal(size=(n, n_genes)).astype(np.float32),
+             plan_index=idx, is_train=idx < n // 2)
+    return root.parent
+
+
+def test_no_held_out_pair_appears_in_the_training_data(tmp_path):
+    """`app:tasks`: "1,650 of the 124,750 gene pairs never appear together in training" (D-22).
+
+    The check is at the level of the plan: a plan is admissible only if no two genes it knocks
+    out form a held-out pair. It applies to the validation plans too -- they select the model.
+    """
+    from latentflow.envs.grn_split import CompositionalSplit, make_compositional_split
+
+    root = write_action_shards(tmp_path, n=400, n_genes=8)
+    split = make_compositional_split(n_genes=8, n_held_out=6, seed=1)
+    for which, n_train, n_val in (("train", 100, 20), ("validation", 100, 20)):
+        d = load_grn_dataset(root, 0, which, split_file=split, n_train=n_train, n_val=n_val)
+        plans = d.plans.numpy().reshape(len(d), -1)
+        assert split.plans_are_training(plans).all()
+        assert len(d) == (n_train if which == "train" else n_val)
+    # and the unfiltered load does contain some: the filter is not vacuous here
+    everything = load_grn_dataset(root, 0, "all")
+    plans = everything.plans.numpy().reshape(len(everything), -1)
+    assert not split.plans_are_training(plans).all()
+    assert isinstance(split, CompositionalSplit)
+
+
+def test_too_few_admissible_plans_is_an_error_not_a_short_dataset(tmp_path):
+    """The appendix fixes the *counts* (30,000 / 5,000), so a short shard set must not silently
+    train on fewer plans -- about 12.5% of uniform 500-gene plans are rejected, so the raw stream
+    has to be longer than 35,000."""
+    from latentflow.envs.grn_split import make_compositional_split
+
+    root = write_action_shards(tmp_path, n=50, n_genes=8)
+    with pytest.raises(ValueError, match="admissible"):
+        load_grn_dataset(root, 0, "train",
+                         split_file=make_compositional_split(n_genes=8, n_held_out=6, seed=1),
+                         n_train=100, n_val=20)
+
+
+def test_the_filtered_split_is_still_a_prefix_of_the_plan_stream(tmp_path):
+    """Dropping plans must not reshuffle: training is the first `n_train` admissible plans by
+    index, validation the next `n_val`, so the two never overlap."""
+    from latentflow.envs.grn_split import make_compositional_split
+
+    root = write_action_shards(tmp_path, n=400, n_genes=8)
+    split = make_compositional_split(n_genes=8, n_held_out=6, seed=1)
+    tr = load_grn_dataset(root, 0, "train", split_file=split, n_train=100, n_val=20)
+    va = load_grn_dataset(root, 0, "validation", split_file=split, n_train=100, n_val=20)
+    assert tr.plan_index.max() < va.plan_index.min()
+    assert set(tr.plan_index.tolist()).isdisjoint(va.plan_index.tolist())
+    assert (np.diff(tr.plan_index.numpy()) > 0).all()
+
+
 # -------------------------------------------------------------------- world-model training
 G_SHIFT = np.random.default_rng(99).normal(size=(4, 6)).astype(np.float32)
 
