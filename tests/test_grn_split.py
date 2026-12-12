@@ -135,3 +135,84 @@ def test_generated_shards_carry_the_split_and_hold_no_held_out_pair(tmp_path):
     assert kept == 24 - metrics["n_plans_skipped_held_out_pair"]
     assert kept > 0
     assert metrics["admissible_fraction"] == kept / 24
+
+
+def test_the_held_out_pair_evaluation_set_is_the_split_and_is_never_training_data(tmp_path):
+    """Main-2's evaluation conditions (`app:extra`, `app:metrics` CIPE).
+
+    Three things have to hold, and each would be silent if it did not. The shard's plans are
+    exactly the split's held-out pairs, in order, as double knockouts; `is_train` is false for
+    every one of them, because their indices start at 0 and the uniform stream's
+    `index < 30,000` rule would otherwise mark the held-out pairs as *training* data and destroy
+    P2; and the cell populations are stored, because `app:metrics`' DE-gene F1 needs a Wilcoxon
+    rank-sum test over cells and a mean profile cannot supply one.
+    """
+    import subprocess
+    import sys
+
+    split = make_compositional_split(n_genes=30, n_held_out=12, seed=5)
+    split_file = split.save(tmp_path / "split.npz")
+    out = subprocess.run(
+        [sys.executable, "scripts/gen_grn_data.py", "--mode", "data", "--graph-seed", "0",
+         "--n-genes", "30", "--n-plans", "12", "--n-shards", "1", "--shard", "0",
+         "--source", "held_out_pairs", "--save-cells",
+         "--micro-steps", "20", "--n-cells", "4", "--split-file", str(split_file),
+         "--data-root", str(tmp_path / "data"), "--results-root", str(tmp_path / "res")],
+        check=False, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr[-2000:]
+    with np.load(tmp_path / "data" / "seed_0" / "shard_0.npz") as z:
+        plans, is_train = z["plans"], z["is_train"]
+        assert str(z["plan_source"]) == "held_out_pairs"
+        assert plans.shape[0] == split.n_held_out
+        assert not is_train.any(), "a held-out pair was marked a training plan"
+        # every stored plan is one of the split's pairs, knocked out at steps 0 and 1
+        for row, (g, h) in zip(plans.reshape(plans.shape[0], -1), split.held_out_pairs):
+            assert row[0] == g + 1 and row[1] == h + 1
+            assert (row[2:] == 0).all(), "the rest of the horizon must be no-ops"
+        # and none of them is admissible in training, which is what makes it an evaluation set
+        assert not split.plans_are_training(plans).any()
+        assert z["cells_T"].shape == (split.n_held_out, 4, 30)
+
+
+def test_the_single_gene_evaluation_set_covers_every_gene_once(tmp_path):
+    """Main-2 "Report the single-gene marginal difference between splits", and GEARS' single-gene
+    training data (`app:extra`). One condition per gene, in gene order, so a shard's index alone
+    says which genes it holds."""
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "scripts/gen_grn_data.py", "--mode", "data", "--graph-seed", "0",
+         "--n-genes", "25", "--n-plans", "25", "--n-shards", "1", "--shard", "0",
+         "--source", "singles", "--micro-steps", "20", "--n-cells", "3",
+         "--data-root", str(tmp_path / "data"), "--results-root", str(tmp_path / "res")],
+        check=False, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr[-2000:]
+    with np.load(tmp_path / "data" / "seed_0" / "shard_0.npz") as z:
+        plans = z["plans"].reshape(z["plans"].shape[0], -1)
+        assert plans.shape[0] == 25
+        assert not z["is_train"].any()
+        assert sorted(plans[:, 0].tolist()) == list(range(1, 26))   # every gene exactly once
+        assert (plans[:, 1:] == 0).all()
+
+
+def test_a_shard_past_the_end_of_the_enumeration_is_empty_rather_than_wrong(tmp_path):
+    """A shard whose index runs past the list stops; it must not wrap around and duplicate
+    conditions, which would double-count pairs in the CIPE average."""
+    import subprocess
+    import sys
+
+    split = make_compositional_split(n_genes=30, n_held_out=10, seed=6)
+    split_file = split.save(tmp_path / "split.npz")
+    out = subprocess.run(
+        [sys.executable, "scripts/gen_grn_data.py", "--mode", "data", "--graph-seed", "0",
+         "--n-genes", "30", "--n-plans", "8", "--n-shards", "2", "--shard", "1",
+         "--source", "held_out_pairs", "--micro-steps", "20", "--n-cells", "3",
+         "--split-file", str(split_file), "--data-root", str(tmp_path / "data"),
+         "--results-root", str(tmp_path / "res")],
+        check=False, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr[-2000:]
+    with np.load(tmp_path / "data" / "seed_0" / "shard_1.npz") as z:
+        # shard 1 owns indices 8..15, but only 8 and 9 exist
+        assert z["plans"].shape[0] == 2
+        assert z["plan_index"].tolist() == [8, 9]

@@ -166,14 +166,56 @@ def convergence_probe(graph, graph_seed: int, micro_steps: int, n_cells: int,
     }
 
 
+def enumerated_plan(source: str, idx: int, comp, n_genes: int, horizon: int):
+    """Main-2's evaluation conditions, by index: deterministic, not sampled.
+
+    `app:extra`'s Main-2 is evaluated on the compositional split's **held-out pairs** -- plans
+    that by construction never appear in training (D-22), so they cannot come from the training
+    stream and have to be enumerated. `app:metrics` CIPE: "For a held-out gene pair (g,h):
+    (1/G)||x_hat_T - x_T||_2 for the double knockout".
+
+    The two knockouts go at **steps 0 and 1**, the rest of the horizon being no-ops. The appendix
+    says "the double knockout" without placing it, and the placement is not free: `rollout_plan`
+    integrates `micro_steps` after every action, no-ops included, so a knockout at step 0 has four
+    more integration windows to settle than one at step 4. Earliest is the choice that makes
+    `x_T` closest to the pair's settled state, which is what the end-point metric is about.
+    Recorded as D-35. `singles` is the same with one knockout, for Main-2's "single-gene marginal
+    difference between splits" and for GEARS' single-gene training data.
+
+    Returns `None` once `idx` runs past the list, which is how a shard knows it is done.
+    """
+    plan = np.zeros((horizon, 1), dtype=np.int64)
+    if source == "singles":
+        if idx >= n_genes:
+            return None
+        plan[0, 0] = idx + 1                       # action g+1 knocks out gene g
+        return plan
+    if source == "held_out_pairs":
+        if comp is None:
+            raise ValueError("--source held_out_pairs needs --split-file: the pairs are the "
+                             "split's, and a different split is a different evaluation set")
+        if idx >= comp.n_held_out:
+            return None
+        g, h = (int(v) for v in comp.held_out_pairs[idx])
+        if horizon < 2:
+            raise ValueError(f"a double knockout needs horizon >= 2, got {horizon}")
+        plan[0, 0], plan[1, 0] = g + 1, h + 1
+        return plan
+    raise ValueError(f"unknown source {source!r}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mode", choices=["pilot", "data"], default="pilot")
     ap.add_argument("--graph-seed", type=int, default=0, help="seed k: one fixed graph per seed")
     ap.add_argument("--n-plans", type=int, default=60, help="plans this shard rolls out")
     ap.add_argument("--n-shards", type=int, default=1)
-    ap.add_argument("--source", choices=["uniform"], default="uniform",
-                    help="expert plans are blocked on the DP expert (ESCALATIONS.md)")
+    ap.add_argument("--source", choices=["uniform", "held_out_pairs", "singles"],
+                    default="uniform",
+                    help="uniform: the training stream. held_out_pairs / singles: Main-2's "
+                         "evaluation conditions, enumerated from --split-file rather than "
+                         "sampled, so every shard is reproducible from its index alone. Expert "
+                         "plans are blocked on the DP expert (ESCALATIONS.md)")
     ap.add_argument("--n-genes", type=int, default=N_GENES)
     ap.add_argument("--horizon", type=int, default=HORIZON)
     ap.add_argument("--micro-steps", type=int, default=MICRO_STEPS)
@@ -187,7 +229,11 @@ def main() -> int:
     ap.add_argument("--results-root", default="results/_smoke")
     ap.add_argument("--data-root", default="data/grn500",
                     help="--mode data: the shard path is <root>/seed_<k>/shard_<s>.npz, so the "
-                         "array index can decide the file name (use $SCRATCH on Fir)")
+                         "array index can decide the file name (use $SCRATCH on Fir). An "
+                         "enumerated --source must be written to its OWN root (e.g. "
+                         "data/grn500_main2): the loader reads every shard under a seed, so "
+                         "evaluation conditions sitting beside the training stream would join "
+                         "the same validation split")
     ap.add_argument("--out", default=None,
                     help="--mode data: an explicit .npz path, overriding --data-root")
     ap.add_argument("--save-cells", action="store_true",
@@ -231,10 +277,15 @@ def main() -> int:
     for i in range(args.n_plans):
         idx = args.shard * args.n_plans + i      # disjoint slices of one plan stream
         rng = make_rng(args.graph_seed, "grn-plan", idx)
-        plan = sample_uniform_plan(rng, n_genes=args.n_genes, horizon=args.horizon)
-        if comp is not None and not comp.plans_are_training(plan.reshape(1, -1))[0]:
-            n_skipped += 1                        # a held-out pair: not admissible in training
-            continue
+        if args.source == "uniform":
+            plan = sample_uniform_plan(rng, n_genes=args.n_genes, horizon=args.horizon)
+            if comp is not None and not comp.plans_are_training(plan.reshape(1, -1))[0]:
+                n_skipped += 1                    # a held-out pair: not admissible in training
+                continue
+        else:
+            plan = enumerated_plan(args.source, idx, comp, args.n_genes, args.horizon)
+            if plan is None:                      # this shard runs past the end of the list
+                break
         kept_indices.append(idx)
         start = draw_start_cells(pool, rng, args.n_cells)       # this episode's o_0 (D-17)
         starts.append(profile(start).astype(np.float32))
@@ -312,7 +363,14 @@ def main() -> int:
                    "x_star_diagnostic": x_star.astype(np.float32),
                    "log_reward_diagnostic": np.asarray(log_rewards),
                    "plan_index": indices,
-                   "is_train": indices < TRAIN_PLAN_INDEX_BELOW,
+                   # An enumerated source is an *evaluation* set: `held_out_pairs` are the plans
+                   # D-22 keeps out of training by construction, and `singles` measure the
+                   # single-gene marginal. Their indices start at 0, so the uniform stream's
+                   # `index < 30,000` rule would mark every one of them a training plan and the
+                   # loader would train on the held-out pairs -- silently, and fatally for P2.
+                   "is_train": (indices < TRAIN_PLAN_INDEX_BELOW if args.source == "uniform"
+                                else np.zeros(len(indices), dtype=bool)),
+                   "plan_source": np.array(args.source),
                    "split_sha256": np.array("" if comp is None else comp.fingerprint())}
         if populations:
             payload["cells_T"] = np.asarray(populations)
