@@ -30,16 +30,26 @@ def git_state(repo: str | Path = ".") -> tuple[str, bool]:
     return sha, dirty
 
 
-def result_path(root: str | Path, experiment: str, task: str, method: str, seed: int) -> Path:
-    return Path(root) / experiment / task / method / f"seed_{seed}.json"
+def result_path(root: str | Path, experiment: str, task: str, method: str, seed: int,
+                stem: str = "seed") -> Path:
+    """`<root>/<experiment>/<task>/<method>/seed_<k>.json`.
+
+    `stem` exists so that a record indexed by something that is **not** a run seed -- a data
+    shard, say -- cannot be picked up by `latentflow/stats/aggregate.py`, which globs
+    `seed_*.json` (VERIFY report 006, note 4).
+    """
+    if stem not in ("seed", "shard"):
+        raise ValueError(f"stem must be 'seed' or 'shard', not {stem!r}")
+    return Path(root) / experiment / task / method / f"{stem}_{seed}.json"
 
 
 def save_result(root: str | Path, experiment: str, task: str, method: str, seed: int,
                 metrics: dict[str, Any], config: dict, device: str, wall_time_s: float,
-                extra: dict | None = None) -> Path:
+                extra: dict | None = None, stem: str = "seed") -> Path:
     sha, dirty = git_state()
     record = {
         "experiment": experiment, "task": task, "method": method, "seed": int(seed),
+        "index_kind": stem,
         "metrics": metrics, "config": config, "config_hash": config_hash(config),
         "git_sha": sha, "git_dirty": dirty, "device": device,
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
@@ -49,7 +59,7 @@ def save_result(root: str | Path, experiment: str, task: str, method: str, seed:
     }
     if extra:
         record["extra"] = extra
-    path = result_path(root, experiment, task, method, seed)
+    path = result_path(root, experiment, task, method, seed, stem=stem)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(record, indent=2, sort_keys=True, default=float))

@@ -80,3 +80,42 @@ def test_the_committed_split_matches_the_generator():
     """`data/splits/grn500_compositional.npz` is committed; it must be the reproducible one."""
     committed = CompositionalSplit.load()
     assert np.array_equal(committed.held_out_pairs, make_compositional_split().held_out_pairs)
+
+
+def test_fingerprint_is_stable_and_split_dependent(tmp_path):
+    """instruction 007 2: the split's SHA-256 goes in every shard, so it must be canonical."""
+    split = CompositionalSplit.load()
+    assert split.fingerprint() == CompositionalSplit.load().fingerprint()
+    # written out and read back through a different file: same split, same fingerprint
+    path = split.save(tmp_path / "copy.npz")
+    assert CompositionalSplit.load(path).fingerprint() == split.fingerprint()
+    other = make_compositional_split(n_genes=60, n_held_out=20, seed=1)
+    assert other.fingerprint() != split.fingerprint()
+    # the order the pairs are listed in must not matter
+    shuffled = CompositionalSplit(n_genes=split.n_genes,
+                                  held_out_pairs=split.held_out_pairs[::-1].copy())
+    assert shuffled.fingerprint() == split.fingerprint()
+
+
+def test_generated_shards_carry_the_split_and_hold_no_held_out_pair(tmp_path):
+    """VERIFY report 006's blocking issue, at the generator: with `--split-file`, every plan a
+    shard stores is admissible, and the shard says which split it was filtered against."""
+    import subprocess
+    import sys
+
+    split = CompositionalSplit.load()
+    out = subprocess.run(
+        [sys.executable, "scripts/gen_grn_data.py", "--mode", "data", "--graph-seed", "0",
+         "--n-genes", "60", "--n-plans", "12", "--n-shards", "1", "--shard", "0",
+         "--micro-steps", "40", "--n-cells", "4",
+         "--split-file", "data/splits/grn500_compositional.npz",
+         "--data-root", str(tmp_path / "data"), "--results-root", str(tmp_path / "res")],
+        check=False, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr[-2000:]
+    with np.load(tmp_path / "data" / "seed_0" / "shard_0.npz") as z:
+        assert str(z["split_sha256"]) == split.fingerprint()
+        assert split.plans_are_training(z["plans"]).all()
+        assert len(z["plans"]) <= 12                      # inadmissible plans are skipped
+    # the cost record is a shard, not a seed, so aggregation cannot pick it up
+    assert (tmp_path / "res/pilot-grn-cost/GRN-60/uniform/shard_0.json").exists()
+    assert not list((tmp_path / "res/pilot-grn-cost/GRN-60/uniform").glob("seed_*.json"))

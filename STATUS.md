@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-12_002_ruling-day01.md
+Latest instruction: reports/orchestrator/2026-12-12_007_instruction.md (M1.1 D-22 merge, log Z init, hold Fir full run)

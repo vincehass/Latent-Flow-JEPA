@@ -48,6 +48,15 @@ independent CLE noise, and the cell matrix is kept where the DE test needs it. T
 `x_0` (SERGIO's mean over cells) and `x_T` the same kind of object. The appendix does not state a
 cell count; `N_CELLS = 32` is a BUILD choice, recorded as D-14.
 
+Start states (D-17)
+-------------------
+`o_0` varies across episodes. The appendix stores `(o_0, a_{0:4}, o_5)` per plan, says the expert
+"depends only on `o_0` and the fixed graph", and averages CJAS over "1,000 test start states" --
+all of which require a distribution over start states, not one fixed profile. The unperturbed
+system has a stationary distribution, so `start_state_pool` draws one: `N_POOL_CELLS` cells
+integrated from `x_0` for one burn-in segment, with each episode's start population a random
+subsample of `N_CELLS` of them.
+
 Reward scale: with 500 genes the stationary CLE fluctuation gives `||x_T - x*||^2` of order
 `10^4 / N_CELLS`, so `R = exp(-||x_T - x*||^2)` is 0 in float32 for *every* plan. All reward
 arithmetic therefore runs in log space (`log_reward`). SR is unaffected: it thresholds
@@ -72,6 +81,7 @@ HILL_RANGE = (2.0, 4.0)
 MICRO_STEPS = 1000
 HORIZON = 5
 N_CELLS = 32                   # cells per condition; D-14, needed by the DE-gene F1 column
+N_POOL_CELLS = 1024            # start-state pool per graph seed; D-17
 DT = 0.01
 NOOP = 0                       # action 0 = no-op; action g in 1..n_genes knocks out gene g-1
 
@@ -319,13 +329,43 @@ def action_to_gene(action: int) -> int | None:
 
 
 def initial_cells(graph: GRNGraph, n_cells: int = N_CELLS) -> np.ndarray:
-    """The unperturbed population: every cell starts at x_0, SERGIO's mean profile.
+    """A population with every cell at x_0, SERGIO's mean profile: the *seed* of a burn-in.
 
-    The cells decorrelate during the first 1,000 micro-steps (1/lambda = 1.25 time units, 125
-    micro-steps), so no separate burn-in is needed -- `test_population_reaches_stationarity`
-    checks that the spread after one segment matches the spread after two.
+    Not a start state on its own -- it has no spread. The cells decorrelate during the following
+    1,000 micro-steps (1/lambda = 1.25 time units, 125 micro-steps), which is what
+    `test_population_reaches_stationarity_within_one_segment` checks and what `start_state_pool`
+    uses to build start states.
     """
     return np.tile(np.asarray(graph.steady_state, dtype=float), (n_cells, 1))
+
+
+def start_state_pool(graph: GRNGraph, graph_seed: int, n_pool: int = N_POOL_CELLS,
+                     burn_in: int = MICRO_STEPS, dt: float = DT) -> np.ndarray:
+    """A pool of unperturbed cells at stationarity, from which each episode's `o_0` is drawn.
+
+    The appendix stores `(o_0, a_{0:4}, o_5)` per plan and says the expert "depends only on `o_0`
+    and the fixed graph", so **`o_0` varies across episodes** (D-17); `app:metrics` likewise
+    averages CJAS over "1,000 test start states". The unperturbed system has a stationary
+    *distribution*, so a start state is a draw from it: integrate `n_pool` cells from `x_0` for
+    one burn-in segment, then each episode's start population is a random `n_cells` subsample.
+
+    One pool per graph seed costs `n_pool / n_cells` plan-segments (32 at the defaults, ~21
+    CPU-s), and gives C(1024, 32) distinct start populations -- far more than the 35,000 training
+    plans and 100 test episodes need, with no per-episode burn-in.
+    """
+    rng = make_rng(graph_seed, "grn-start-pool", n_pool, burn_in)
+    x = np.tile(np.asarray(graph.steady_state, dtype=float), (n_pool, 1))
+    x, _ = integrate(x, graph, burn_in, rng, dt=dt)
+    return x
+
+
+def draw_start_cells(pool: np.ndarray, rng: np.random.Generator,
+                     n_cells: int = N_CELLS) -> np.ndarray:
+    """One episode's start population: `n_cells` cells drawn without replacement from the pool."""
+    pool = np.asarray(pool)
+    if n_cells > pool.shape[0]:
+        raise ValueError(f"pool has {pool.shape[0]} cells, asked for {n_cells}")
+    return pool[rng.choice(pool.shape[0], size=n_cells, replace=False)].copy()
 
 
 def rollout_plan(graph: GRNGraph, plan, rng: np.random.Generator, x0: np.ndarray | None = None,
@@ -338,6 +378,8 @@ def rollout_plan(graph: GRNGraph, plan, rng: np.random.Generator, x0: np.ndarray
     of the plan, so a plan is a *set* of interventions applied in order.
     """
     x = initial_cells(graph, n_cells) if x0 is None else np.asarray(x0, dtype=float).copy()
+    if x.shape[-1] != graph.n_genes:
+        raise ValueError(f"x0 has {x.shape[-1]} genes, graph has {graph.n_genes}")
     knocked = np.zeros(graph.n_genes, dtype=bool)
     traces = []
     for action in np.asarray(plan).reshape(-1):

@@ -260,3 +260,6 @@ third_party/
 
 # per-run scratch (SERGIO input files, graph caches)
 scratch/
+
+# generated GRN-500 datasets: ~70 MB per seed, written to $SCRATCH on Fir, never committed
+data/grn500/
