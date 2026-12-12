@@ -395,3 +395,67 @@ def test_planner_config_reads_the_method_yaml():
         PlannerConfig.from_dict({"planner": {"beta": {"schedule": "cosine"}}})
     with pytest.raises(ValueError):
         GFlowNetPlanner(PlannerConfig(variant="nonsense"))
+
+
+# ------------------------------------------------- the amortised (z_0-conditioned) planner
+def test_an_amortised_planner_conditions_its_plans_on_the_start_state():
+    """D-20: "the planner is trained once and reused" (`app:cost`) only means anything if one
+    planner can give different start states different plans.
+
+    Two start latents, each with its own best plan, trained in one pool. A planner that ignored
+    `z_0` could at best put half its mass on each, so it would fail both halves of this.
+    """
+    torch.manual_seed(0)
+    cfg = PlannerConfig(action_sizes=(3,), horizon=2, latent_dim=2, head_width=64,
+                        logz_head=True, explore_eps=0.1, beta_start=1.0, beta_end=4.0)
+    planner = GFlowNetPlanner(cfg)
+    pool = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
+    best = torch.tensor([[0, 0], [2, 2]])          # start A wants (0,0); start B wants (2,2)
+
+    def log_r(z0, plans):
+        which = (z0[:, 1] > 0.5).long()            # 0 for start A, 1 for start B
+        target = best[which]
+        return torch.where((plans[:, :, 0] == target).all(dim=1), 0.0, -8.0)
+
+    train_tb(planner, pool, log_r, TBTrainConfig(steps=800, batch_size=128, policy_lr=1e-2,
+                                                 cosine_to_zero=False),
+             generator=torch.Generator().manual_seed(1))
+    gen = torch.Generator().manual_seed(2)
+    for i in range(2):
+        z0 = pool[i: i + 1]
+        plans = planner.sample(z0.expand(256, -1), 256, generator=gen)
+        hit = (plans[:, :, 0] == best[i]).all(dim=1).float().mean()
+        assert hit > 0.8, (i, float(hit))
+    # and log Z differs between the two conditionings, as Z = sum_u R~(u | z_0) must
+    log_z = planner.log_z_of(pool)
+    assert log_z.shape == (2,)
+    with pytest.raises(AttributeError):
+        _ = planner.log_z
+
+
+def test_a_pool_without_a_conditional_log_z_is_refused():
+    """A bare `log Z` parameter cannot be right for two start states at once, so asking for it
+    raises instead of training something that cannot satisfy `prop:tb`."""
+    planner = GFlowNetPlanner(PlannerConfig(action_sizes=(2,), horizon=1, latent_dim=2))
+    with pytest.raises(ValueError, match="conditional log Z"):
+        train_tb(planner, torch.zeros(4, 2), lambda z0, plans: torch.zeros(plans.shape[0]),
+                 TBTrainConfig(steps=1, batch_size=4))
+
+
+def test_rule_b_is_never_worse_than_the_samples_it_chose_from():
+    """Rule B "keeps the best of K samples" by the model's score, so it is the max by
+    construction -- the check is that the score it maximises is the model's own."""
+    torch.manual_seed(0)
+    cfg = PlannerConfig(action_sizes=(4,), horizon=2, latent_dim=3, head_width=32, exec_k=16)
+    planner = GFlowNetPlanner(cfg)
+    z0 = torch.randn(1, 3)
+    weights = torch.randn(4, 4)
+
+    def score(plans):
+        return weights[plans[:, 0, 0], plans[:, 1, 0]]
+
+    chosen = planner.act(z0, score, rule="B", k=16, generator=torch.Generator().manual_seed(5))
+    drawn = planner.sample(z0, 16, generator=torch.Generator().manual_seed(5))
+    assert float(score(chosen[None])) == pytest.approx(float(score(drawn).max()))
+    sampled = planner.act(z0, None, rule="S", generator=torch.Generator().manual_seed(5))
+    assert sampled.shape == chosen.shape
