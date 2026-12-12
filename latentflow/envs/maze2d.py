@@ -34,6 +34,7 @@ not a mesh, and `_resolve` does the two one-dimensional tests rather than a gene
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 
@@ -309,6 +310,94 @@ def _uniform_in_cells(cells: np.ndarray, rng: np.random.Generator, n: int,
 def sample_uniform_plan(rng: np.random.Generator, n_agents: int = 2,
                         horizon: int = HORIZON) -> np.ndarray:
     return rng.integers(0, N_ACTIONS, size=(horizon, n_agents))
+
+
+def cell_path(maze: Maze, start_cell, goal_cell) -> list:
+    """Shortest path of free cells from `start_cell` to `goal_cell`, inclusive, by breadth-first
+    search over the 4-neighbourhood. `[]` if the goal is unreachable (it never is in this maze,
+    whose free cells are one connected component, but a caller may pass a wall)."""
+    start, goal = tuple(int(v) for v in start_cell), tuple(int(v) for v in goal_cell)
+    if maze.is_wall(*start) or maze.is_wall(*goal):
+        return []
+    if start == goal:
+        return [start]
+    frontier, came = [start], {start: None}
+    while frontier:
+        nxt = []
+        for cell in frontier:
+            for nb in _neighbours(cell):
+                if nb in came or maze.is_wall(*nb):
+                    continue
+                came[nb] = cell
+                if nb == goal:
+                    path = [nb]
+                    while came[path[-1]] is not None:
+                        path.append(came[path[-1]])
+                    return path[::-1]
+                nxt.append(nb)
+        frontier = nxt
+    return []
+
+
+def _direction_index(step_rc) -> int:
+    """The action index whose `MOVES` row points along a one-cell (row, col) step."""
+    dr, dc = int(step_rc[0]), int(step_rc[1])
+    if dr == -1:
+        return 1        # N: row decreases, and MOVES[1] is (0, -1) in (x, y)
+    if dr == 1:
+        return 2        # S
+    if dc == 1:
+        return 3        # E
+    if dc == -1:
+        return 4        # W
+    return NOOP
+
+
+def goal_directed_plan(maze: Maze, state: MazeState, goals, rng: np.random.Generator,
+                       epsilon: float = 0.1, horizon: int = HORIZON,
+                       impulses_per_cell: int = 2, max_stagger: int = 6) -> np.ndarray:
+    """An open-loop plan per agent that aims at its goal, for data generation only (D-26).
+
+    It is **not** an optimality oracle and no metric uses it: `R^star` on this task is the
+    best-known reward of a 10x-budget search over methods (appendix, Optimality gap), not an
+    expert. Its only job is to put goal-reaching end states in the training set, which uniform
+    random plans almost never produce.
+
+    It depends on `state` and `goals` alone -- never on anything observed after the start -- so
+    `ass:unconf` holds for the data it generates, exactly as the appendix's GRN expert "depends
+    only on o_0 and the fixed graph".
+
+    Construction: breadth-first path over free cells from each agent's start cell to its goal
+    cell, then `impulses_per_cell` impulses along each one-cell step followed by the same number
+    against it. With no damping, `k` impulses of size `a` followed by `k` braking impulses move
+    the agent `a k^2` and leave it at rest, i.e. 0.8 of a cell for `a = 0.2, k = 2`, so one cell
+    step costs four actions. The tail is no-ops; with `epsilon > 0` each action is replaced by a
+    uniform one with that probability, which keeps the plan distribution supported everywhere.
+
+    Each agent waits a uniform `0..max_stagger` no-ops before it sets off. Without that, agents
+    whose shortest paths cross arrive at the crossing together and the collision freezes the
+    episode (measured: it is what holds N >= 4 at a success rate of 0 even with no noise at all),
+    so a staggered start is what makes multi-agent episodes reachable at all.
+    """
+    n = state.pos.shape[0]
+    goals = np.asarray(goals, dtype=float).reshape(n, 2)
+    plan = np.full((horizon, n), NOOP, dtype=int)
+    for i in range(n):
+        start_cell = maze.cell_of(state.pos[i])[0]
+        goal_cell = maze.cell_of(goals[i])[0]
+        path = cell_path(maze, start_cell, goal_cell)
+        wait = int(rng.integers(0, max_stagger + 1)) if (n > 1 and max_stagger > 0) else 0
+        actions = [NOOP] * wait
+        for a, b in pairwise(path):
+            move = _direction_index((b[0] - a[0], b[1] - a[1]))
+            back = {1: 2, 2: 1, 3: 4, 4: 3}.get(move, NOOP)
+            actions += [move] * impulses_per_cell + [back] * impulses_per_cell
+        actions = actions[:horizon]
+        plan[:len(actions), i] = actions
+    if epsilon > 0:
+        noisy = rng.random(plan.shape) < epsilon
+        plan[noisy] = rng.integers(0, N_ACTIONS, size=int(noisy.sum()))
+    return plan
 
 
 # -------------------------------------------------------------------------------- scoring
