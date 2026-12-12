@@ -32,7 +32,7 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   every method equally -- it cannot favour LF-GFN over a baseline. No prediction's direction
   changes. The oracle is reported as such wherever `R*` appears.
 - Approved by: Vincent (2026-12-12, "agree all"), relayed in ORCHESTRATOR instruction 006 1.
-- Paper text to update: `docs/PAPER_TODO.md` #8.
+- Paper text to update: `docs/PAPER_TODO.md` #9.
 
 ## DEV-002 — the GRN-500 optimality gap (and GRN-500-2A NashConv) are reported in log-reward units
 - Item / experiment: M1.4; Main-1 (`tab:grn` Opt. gap), Main-3 (`tab:twoagent` Opt. gap and
@@ -51,5 +51,5 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   under the true reward, and is reported in log-reward units for the same reason.
 - Approved by: Vincent (2026-12-12, "agree all"), relayed in ORCHESTRATOR instruction 006 2;
   extended to NashConv by instruction 007 4.
-- Paper text to update: `docs/PAPER_TODO.md` #7 and #9.
+- Paper text to update: `docs/PAPER_TODO.md` #7 and #10.
 
