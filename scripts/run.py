@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from latentflow.baselines import BASELINES, baseline_plan_fn, build_baseline
 from latentflow.data import load_grn_dataset
 from latentflow.envs.grn import sample_graph, start_state_pool
 from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
@@ -62,7 +63,8 @@ from latentflow.utils.results import save_result
 from latentflow.utils.seed import derive_seed, seed_everything
 
 ROOT = Path(__file__).resolve().parents[1]
-METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
+LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
+METHODS = LF_METHODS + BASELINES
 SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
          "n_train": 1500, "n_val": 300, "pool": 256, "timed_calls_warmup": 5}
 
@@ -79,7 +81,8 @@ def resolve_data_root(cfg: dict, override: str | None) -> Path:
     return Path(scratch, "data/grn500") if scratch else ROOT / "data/grn500"
 
 
-def build_world_model(cfg: dict, n_genes: int, horizon: int) -> WorldModel:
+def world_model_kwargs(cfg: dict, n_genes: int, horizon: int) -> dict:
+    """The shared architecture, identical for every method -- that is the equal-treatment rule."""
     wm = dict(cfg.get("world_model", {}))
     pred = wm.pop("predictor", {}) or {}
     kw = {k: v for k, v in wm.items() if k in WorldModelConfig.__dataclass_fields__}
@@ -88,6 +91,15 @@ def build_world_model(cfg: dict, n_genes: int, horizon: int) -> WorldModel:
         kw["predictor_layers"] = int(pred["layers"])
     if "width" in pred:
         kw["predictor_width"] = int(pred["width"])
+    return kw
+
+
+def build_world_model(cfg: dict, n_genes: int, horizon: int,
+                      method: str = "lf_gfn") -> WorldModel:
+    """Ours, or an external baseline's -- both at the same encoder size (`app:impl`, M2.1)."""
+    kw = world_model_kwargs(cfg, n_genes, horizon)
+    if method in BASELINES:
+        return build_baseline(method, {**cfg, "world_model": kw})
     return WorldModel(WorldModelConfig(**kw))
 
 
@@ -167,6 +179,13 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                               action_sizes=action_sizes,
                               n_shoots=int(m.get("n_shoots", 32)))
         return shoot_plan_fn(model, x_star, scfg, generator=generator), {}, None, {}
+    if method in BASELINES:
+        # The external baselines have no phase 2: each paper's planner reads the frozen world
+        # model directly, so there is no amortised policy to train and no history to record.
+        # `app:cost`'s per-step time is still measured the same way, by the timing harness.
+        plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, n_genes,
+                                   generator=generator)
+        return plan_fn, {"phase2_steps": 0.0}, None, {}
     raise ValueError(f"unknown method {method!r}; expected one of {METHODS}")
 
 
@@ -298,17 +317,24 @@ def main() -> None:
     pool = start_state_pool(graph, args.seed, burn_in=micro_steps)
 
     # --------------------------------------------------------- phase 1: the world model
-    model = build_world_model(cfg, n_genes, horizon).to(device)
+    model = build_world_model(cfg, n_genes, horizon, args.method).to(device)
     wm_cfg = WMTrainConfig.from_dict(cfg)
     wm_cfg = type(wm_cfg)(**{**wm_cfg.__dict__, "steps": wm_steps,
                              "eval_every": max(wm_steps // 10, 1)})
     stage(f"phase 1: {wm_steps} steps")
     t_wm = time.time()
-    wm_out = train_world_model(model, train_data, wm_cfg, val_data=val_data, device=device,
+    # An empty validation split is not a zero: `end_point_metrics` refuses to score one, because
+    # D-18 selects a tuning configuration on `val_end_point_relative` and a zero would read as a
+    # perfect fit. A smoke dataset small enough that the generator marked every plan a training
+    # plan therefore trains without validation, and says so in the record.
+    has_val = len(val_data) > 0
+    wm_out = train_world_model(model, train_data, wm_cfg,
+                               val_data=val_data if has_val else None, device=device,
                                generator=gen)
     wm_seconds = time.time() - t_wm
     freeze(model)
-    val = end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+    val = (end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+           if has_val else None)
     train_ep = end_point_metrics(model, train_data, wm_cfg.batch_size, wm_cfg.eval_batches,
                                  device)
 
@@ -383,7 +409,8 @@ def main() -> None:
     stage("writing the result")
     metrics = {
         **grn_metrics(outcome),
-        "val_end_point": val["end_point"], "val_end_point_relative": val["end_point_relative"],
+        **({"val_end_point": val["end_point"],
+            "val_end_point_relative": val["end_point_relative"]} if val else {}),
         "train_end_point": train_ep["end_point"],
         "train_end_point_relative": train_ep["end_point_relative"],
         "wm_train_seconds": wm_seconds, "wm_steps": wm_out["steps"],
@@ -433,7 +460,8 @@ def main() -> None:
     print(json.dumps({"result": str(path),
                       **{k: metrics[k] for k in
                          ("distance_mean", "log_reward_mean", "distance_ratio_to_start",
-                          "val_end_point_relative", "plan_seconds_median")}}, indent=2))
+                          "val_end_point_relative", "plan_seconds_median")
+                         if k in metrics}}, indent=2))
 
 
 if __name__ == "__main__":

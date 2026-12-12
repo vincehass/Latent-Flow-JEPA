@@ -1,0 +1,169 @@
+"""External baselines, re-implemented at our encoder size (item M2.1).
+
+`app:impl`: "External baselines are re-implemented with our encoder size and the same search
+budget. Their method-specific settings (HWM hierarchy depth and macro-action length, SIGReg
+weight and number of projections, PLDM planner, LatDiff denoising steps) are tuned in ranges
+taken from the respective papers."
+
+Four systems, one module each, with the published settings and their provenance in that module's
+docstring:
+
+| name        | source                | what differs from LF                                  |
+|-------------|-----------------------|-------------------------------------------------------|
+| `hwm`       | `zhang2026hwm`        | two levels, L1 losses, macro-actions, hierarchical CEM |
+| `sigreg_wm` | `maes2026lewm`        | isotropy penalty, no EMA target, no InfoNCE, CEM       |
+| `pldm`      | `sobal2025pldm`       | VICReg + time terms + inverse dynamics, MPPI           |
+| `latdiff`   | `ding2024diffusion`   | one-query diffusion over `z_T`, CEM                    |
+
+Each is a `WorldModel` subclass, so the encoder, the action embedding, the linear read-out `D`,
+the dataset, the optimiser and the training loop are **identical** to every other method's. That
+is what makes the comparison a comparison: the only thing that changes is the objective and the
+planner the paper specifies. Equal treatment is a protocol rule, not a courtesy
+(`prompts/BUILD.md` 4), so anything a baseline needs that the paper does not give -- the decoder
+read-out, a discrete-action planner -- is given to all of them on the same terms and recorded in
+`docs/DEVIATIONS.md`.
+
+GEARS (`roohani2024gears`) is not here: it is prediction-only (`tab:grn`'s GEARS row has no
+planning columns) and runs through its own official package, so it lives with Main-2's prediction
+split instead.
+"""
+from __future__ import annotations
+
+import numpy as np
+import torch
+
+from latentflow.baselines.hwm import (
+    HierarchicalPlanner,
+    HWMPlanConfig,
+    HWMWorldModel,
+    n_macro_steps,
+)
+from latentflow.baselines.latdiff import LatDiffConfig, LatDiffWorldModel
+from latentflow.baselines.pldm import MPPIConfig, MPPIPlanner, PLDMWorldModel
+from latentflow.baselines.sigreg import SIGRegWorldModel, epps_pulley, sigreg
+from latentflow.models.world_model import WorldModel, WorldModelConfig
+
+BASELINES = ("hwm", "sigreg_wm", "pldm", "latdiff")
+
+__all__ = [
+    "BASELINES",
+    "HWMPlanConfig",
+    "HWMWorldModel",
+    "HierarchicalPlanner",
+    "LatDiffConfig",
+    "LatDiffWorldModel",
+    "MPPIConfig",
+    "MPPIPlanner",
+    "PLDMWorldModel",
+    "SIGRegWorldModel",
+    "baseline_plan_fn",
+    "build_baseline",
+    "epps_pulley",
+    "n_macro_steps",
+    "sigreg",
+]
+
+
+def build_baseline(name: str, cfg: dict) -> WorldModel:
+    """The baseline's world model, from a loaded method config.
+
+    `cfg` is the whole config: `world_model:` gives the shared architecture (identical for every
+    method) and `baseline:` the method-specific settings of `app:impl`.
+    """
+    wm = WorldModelConfig.from_dict(cfg.get("world_model", {}))
+    b = cfg.get("baseline", {})
+    if name == "sigreg_wm":
+        return SIGRegWorldModel(wm, n_projections=int(b.get("n_projections", 1024)),
+                                sigreg_weight=float(b.get("sigreg_weight", 0.1)),
+                                bandwidth=float(b.get("bandwidth", 0.1)),
+                                n_nodes=int(b.get("n_nodes", 32)))
+    if name == "pldm":
+        return PLDMWorldModel(wm, alpha=float(b.get("alpha", 4.0)),
+                              beta=float(b.get("beta", 6.9)),
+                              lambda_time_var=float(b.get("lambda_time_var", 0.25)),
+                              delta=float(b.get("delta", 0.75)),
+                              omega=float(b.get("omega", 1.0)))
+    if name == "hwm":
+        return HWMWorldModel(wm, macro_dim=int(b.get("macro_dim", 8)),
+                             macro_length=int(b.get("macro_length", 2)),
+                             gamma_tf=float(b.get("gamma_tf", 1.0)),
+                             gamma_roll=float(b.get("gamma_roll", 0.0)))
+    if name == "latdiff":
+        return LatDiffWorldModel(wm, LatDiffConfig.from_dict(b))
+    raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")
+
+
+def latent_log_reward(model: WorldModel, x_star, device=None):
+    """`log R_hat(z) = -|| D z - x* ||^2` as a function of a **latent**, not of a plan.
+
+    HWM's high level proposes macro-actions and rolls them out in latent space, so it needs to
+    score a latent directly; `planners/interface.model_log_reward` scores plans.
+    """
+    device = device or next(model.parameters()).device
+    x = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
+
+    def log_r(z: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            return model.log_reward(z, x)
+
+    return log_r
+
+
+def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: int,
+                     n_genes: int, generator: torch.Generator | None = None):
+    """The planner each paper specifies, as the `plan_fn` the evaluation loop calls.
+
+    * `hwm`: App. B's two-level CEM (`HierarchicalPlanner`).
+    * `pldm`: Sec. 3.3's MPPI (`MPPIPlanner`).
+    * `sigreg_wm`: Sec. 3.2's CEM, at the paper's 300 samples / 30 iterations / 30 elites.
+    * `latdiff`: the paper has no planner, so LF-CEM's, at `tab:hparams`'s settings. See the
+      module docstring of `latdiff.py`.
+    """
+    # imported here, not at module scope, because `planners.interface` imports the world model
+    # and the planners, and a top-level import would make the two packages circular
+    from latentflow.planners.cem import CEMConfig
+    from latentflow.planners.interface import cem_plan_fn, encode_profile, freeze
+
+    freeze(model)
+    b = cfg.get("baseline", {})
+    action_sizes = (n_genes + 1,)
+
+    if name == "hwm":
+        pcfg = HWMPlanConfig.from_dict({**b, "horizon": horizon,
+                                        "action_sizes": action_sizes})
+        planner = HierarchicalPlanner(model, pcfg)
+        log_r = latent_log_reward(model, x_star)
+
+        def plan_fn(episode) -> np.ndarray:
+            z0 = encode_profile(model, episode.o_0)
+            return planner.plan(z0, log_r, generator=generator)["plan"].cpu().numpy()
+
+        return plan_fn
+
+    if name == "pldm":
+        from latentflow.planners.interface import model_log_reward
+        mcfg = MPPIConfig.from_dict({**b, "horizon": horizon, "action_sizes": action_sizes})
+        planner = MPPIPlanner(mcfg)
+        log_r = model_log_reward(model, x_star)
+
+        def plan_fn(episode) -> np.ndarray:
+            z0 = encode_profile(model, episode.o_0)
+            out = planner.plan(lambda plans: log_r(z0, plans), device=z0.device,
+                               generator=generator)
+            return out["plan"].cpu().numpy()
+
+        return plan_fn
+
+    if name in ("sigreg_wm", "latdiff"):
+        if name == "latdiff" and hasattr(model, "set_generator"):
+            model.set_generator(generator)
+        # `maes2026lewm` App. B: "a CEM solver with 300 sampled action sequences per iteration
+        # and perform 30 optimization steps. At each step, the top 30 candidates are selected as
+        # elites." For LatDiff the paper gives no planner, so LF-CEM's settings apply.
+        defaults = ({"population": 300, "iterations": 30, "elite_fraction": 0.1}
+                    if name == "sigreg_wm" else {})
+        ccfg = CEMConfig.from_dict({**defaults, **b, "horizon": horizon, "n_agents": 1,
+                                    "space": "categorical", "action_sizes": action_sizes})
+        return cem_plan_fn(model, x_star, ccfg, generator=generator)
+
+    raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")

@@ -76,14 +76,18 @@ def end_point_metrics(model: WorldModel, data: GRNEndPointDataset, batch_size: i
             break
         b = batch.to(device)
         z_hat = model.rollout(model.encode(b.o0), b.plan)
-        y = model.target_encode(b.oT)
+        y = model.prediction_target(b.oT)
         sq_err += float(((z_hat - y) ** 2).sum(dim=-1).sum())
         sq_target += float((y ** 2).sum(dim=-1).sum())
         seen += b.o0.shape[0]
     model.train(was_training)
-    n = max(seen, 1)
-    return {"end_point": sq_err / n, "end_point_relative": sq_err / max(sq_target, 1e-12),
-            "target_sq_norm": sq_target / n, "n": seen}
+    if seen == 0:
+        # Never return 0.0 here. D-18 selects a tuning configuration on
+        # `val_end_point_relative`, and a zero would read as a perfect fit, so an empty
+        # evaluation set has to stop the run rather than win the search.
+        raise ValueError("end_point_metrics saw no examples: the dataset passed to it is empty")
+    return {"end_point": sq_err / seen, "end_point_relative": sq_err / max(sq_target, 1e-12),
+            "target_sq_norm": sq_target / seen, "n": seen}
 
 
 def end_point_loss(model: WorldModel, data: GRNEndPointDataset, batch_size: int = 256,

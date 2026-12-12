@@ -1,0 +1,47 @@
+# PLDM, after `sobal2025pldm` (arXiv:2502.14819). Item M2.1.
+#
+# `app:impl` names "PLDM planner" as the method-specific setting to tune. The paper's planner is
+# MPPI (Sec. 3.3, verbatim: "In all our experiments with PLDM, we use MPPI for planning"), so the
+# searched values are its, plus the objective's coefficients, which the paper reports per dataset
+# (Tables 10 and 12) rather than as a single default.
+method:
+  name: pldm
+  external: true
+  source: sobal2025pldm
+  execution: [S]
+world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  vc_gamma: 0.0             # PLDM carries its own VICReg terms, with its own coefficients
+  info_lambda: 0.0
+  ema: 0.996                # unused: Sec. 3.3 has one encoder and no target network
+  variance_head: false
+baseline:
+  # Table 10's length-91 row, the paper's most-used Two-Rooms setting.
+  alpha: 4.0                # L_var
+  beta: 6.9                 # L_cov
+  lambda_time_var: 0.25     # L_time-var
+  delta: 0.75               # L_time-sim
+  omega: 1.0                # L_IDM
+  # Tables 9 and 11: 500 samples, noise sigma 5, MPPI lambda 0.0025 (PointMaze) / 0.005
+  # (Two-Rooms), horizon 16, replanning interval k=4.
+  n_samples: 500
+  iterations: 4
+  temperature: 0.0025
+  sigma: 5.0
+  explore_mix: 0.1          # BUILD's categorical stand-in for sigma; see latentflow/baselines/pldm.py
+search_space:
+  # The published coefficients span these intervals across Tables 10 and 12; the paper states no
+  # search range, so the grids are BUILD's (D-5) and are the published spans' end points and
+  # mid-points.
+  baseline.alpha: [2.2, 4.0, 35.0, 54.5]
+  baseline.beta: [6.5, 6.9, 12.0, 15.5]
+  baseline.lambda_time_var: [0.19, 0.25, 3.0]
+  baseline.delta: [0.1, 0.5, 0.75]
+  baseline.omega: [0.5, 1.0, 5.4]
+  # Tables 9 and 11 give both MPPI temperatures.
+  baseline.temperature: [0.0025, 0.005]
+  # No paper value exists for a categorical proposal's width; this is the proposed range.
+  baseline.explore_mix: [0.0, 0.1, 0.3]
