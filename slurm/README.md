@@ -7,7 +7,7 @@ deliberately absent**: they live in git-ignored `slurm/fir.env.local` (public re
 
 | What | Value | How it was found |
 |---|---|---|
-| GPU (full) | **NVIDIA H100 80GB HBM3**, 4 per node — this is D-1's timing GPU | `sinfo -o "%G"` → `gpu:h100:4(S:0-1)` |
+| GPU (full) | **NVIDIA H100 80GB HBM3**, 81,559 MiB, driver 620.70.06, capability 9.0; 4 per node — this is D-1's timing GPU | `sinfo -o "%G"`, then confirmed in job 9996790 (`nvidia-smi` + torch) |
 | GPU partitions | `gpubase_bynode_b4` (3-day limit), `gpubase_bynode_b5` (7-day) | `sinfo -o "%P %G %l"` |
 | MIG slices | `nvidia_h100_80gb_hbm3_{3g.40gb,2g.20gb,1g.10gb}` on `gpubase_interac` (3 h limit) | same |
 | `<GPU_SPEC>` | `h100` (full card, all templates) | — |
