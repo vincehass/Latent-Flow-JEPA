@@ -170,6 +170,10 @@ def main() -> None:
                     help="override the phase-2 step budget (D-21); for pilots")
     ap.add_argument("--episodes", type=int, default=None,
                     help="override the number of test episodes; the protocol's 100 otherwise")
+    ap.add_argument("--replay-target", action="store_true",
+                    help="diagnostic: also re-execute the task's own target plan from every "
+                         "start state, giving the noise floor. Identical for every method by "
+                         "construction, so run it once per (task, seed), not once per method")
     ap.add_argument("--oracle-shoot", type=int, default=0,
                     help="diagnostic: also score K random plans per episode in the TRUE "
                          "environment and report the best. Not a method and never a table row; "
@@ -269,7 +273,7 @@ def main() -> None:
     stage(f"phase 2 done in {phase2_seconds:.1f}s; evaluating {len(episodes)} episodes")
     t_eval = time.time()
     outcome = evaluate_grn(episodes, plan_fn, graph, target, micro_steps=micro_steps,
-                           n_cells=n_cells, replay_target=True)
+                           n_cells=n_cells, replay_target=args.replay_target)
     eval_seconds = time.time() - t_eval
 
     oracle = None
