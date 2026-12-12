@@ -1,0 +1,62 @@
+# PLDM, after `sobal2025pldm` (arXiv:2502.14819). Item M2.1.
+#
+# `app:impl` names "PLDM planner" as the method-specific setting to tune. The paper's planner is
+# MPPI (v2 Sec. 3.3, verbatim: "In all our experiments with PLDM, we use MPPI for planning"), so
+# the searched values are its, plus the objective's five coefficients, which the paper reports
+# per dataset in App. J.2 Tables 13-18 rather than as a single default.
+#
+# PROVENANCE, and it is the whole point of this block: neither BUILD nor VERIFY has read
+# Tables 13-18 as source text. Both read them through an extracted summary of the PDF, which is
+# how an earlier version of this file came to cite "Tables 10 and 12" and a value of omega that
+# is not in them. So **every coefficient below is a BUILD proposal**, not a published quotation,
+# until someone checks it against the PDF: DEV-003 and `docs/PAPER_TODO.md` row 19 carry that,
+# and `docs/BASELINES.md` marks the rows. The MPPI settings and the four structural values
+# (500 samples, sigma 5, horizon 16, k=4) do have verbatim support in v2 Sec. 3.3 / App. C.1.4
+# and are marked as such.
+method:
+  name: pldm
+  external: true
+  source: sobal2025pldm
+  execution: [S]
+world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  vc_gamma: 0.0             # PLDM carries its own VICReg terms, with its own coefficients
+  info_lambda: 0.0
+  ema: 0.996                # unused: Sec. 3.3 has one encoder and no target network
+  variance_head: false
+baseline:
+  # The Two-Rooms column of Tables 13-14, which is the setting this config copies. Read through
+  # an extracted summary, not source text -- see the PROVENANCE note above. Five terms, matching
+  # v2 App. C.1.1's verbatim
+  #   L_JEPA = L_sim + alpha L_var + beta L_cov + delta L_time-sim + omega L_IDM
+  # There is no sixth coefficient. An earlier version of this file had `lambda_time_var: 0.25`,
+  # a term no version of the paper has; it is gone (VERIFY report 012, blocking issue 1).
+  alpha: 4.0                # L_var
+  beta: 6.9                 # L_cov
+  delta: 0.75               # L_time-sim
+  omega: 0.0                # L_IDM -- Two-Rooms' value. Switches the IDM term off, as published.
+  # MPPI. 500 samples, noise sigma 5 and horizon 16 are the settings all three environments
+  # share; the temperature is per environment, 0.005 on Two-Rooms and 0.0025 on PointMaze and
+  # Ant; k=4 is v2 App. C.1.4's PointMaze planning frequency, verbatim.
+  n_samples: 500
+  iterations: 4
+  temperature: 0.0025
+  sigma: 5.0
+  explore_mix: 0.1          # BUILD's categorical stand-in for sigma; see latentflow/baselines/pldm.py
+search_space:
+  # The paper states no search range, so every grid here is BUILD's (D-5). Each coefficient grid
+  # is the span of the values Tables 13-18 report across their three environments -- Two-Rooms,
+  # PointMaze, Ant -- with an interior value, so the range covers the published spread instead of
+  # one environment's setting. Those spans come from the same extracted summary as the defaults
+  # and inherit its caveat.
+  baseline.alpha: [2.2, 4.0, 26.2, 54.5]
+  baseline.beta: [0.5, 6.9, 12.0, 15.5]
+  baseline.delta: [0.1, 0.24, 0.75, 8.1]
+  baseline.omega: [0.0, 0.58, 5.4]
+  # Both published MPPI temperatures.
+  baseline.temperature: [0.0025, 0.005]
+  # No paper value exists for a categorical proposal's width; this is the proposed range.
+  baseline.explore_mix: [0.0, 0.1, 0.3]

@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from latentflow.baselines import BASELINES, baseline_plan_fn, build_baseline
 from latentflow.data import load_grn_dataset
 from latentflow.envs.grn import sample_graph, start_state_pool
 from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
@@ -62,7 +63,8 @@ from latentflow.utils.results import save_result
 from latentflow.utils.seed import derive_seed, seed_everything
 
 ROOT = Path(__file__).resolve().parents[1]
-METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
+LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
+METHODS = LF_METHODS + BASELINES
 SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
          "n_train": 1500, "n_val": 300, "pool": 256, "timed_calls_warmup": 5}
 
@@ -79,7 +81,8 @@ def resolve_data_root(cfg: dict, override: str | None) -> Path:
     return Path(scratch, "data/grn500") if scratch else ROOT / "data/grn500"
 
 
-def build_world_model(cfg: dict, n_genes: int, horizon: int) -> WorldModel:
+def world_model_kwargs(cfg: dict, n_genes: int, horizon: int) -> dict:
+    """The shared architecture, identical for every method -- that is the equal-treatment rule."""
     wm = dict(cfg.get("world_model", {}))
     pred = wm.pop("predictor", {}) or {}
     kw = {k: v for k, v in wm.items() if k in WorldModelConfig.__dataclass_fields__}
@@ -88,12 +91,26 @@ def build_world_model(cfg: dict, n_genes: int, horizon: int) -> WorldModel:
         kw["predictor_layers"] = int(pred["layers"])
     if "width" in pred:
         kw["predictor_width"] = int(pred["width"])
+    return kw
+
+
+def build_world_model(cfg: dict, n_genes: int, horizon: int,
+                      method: str = "lf_gfn") -> WorldModel:
+    """Ours, or an external baseline's -- both at the same encoder size (`app:impl`, M2.1)."""
+    kw = world_model_kwargs(cfg, n_genes, horizon)
+    if method in BASELINES:
+        return build_baseline(method, {**cfg, "world_model": kw})
     return WorldModel(WorldModelConfig(**kw))
 
 
 def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
                  n_genes: int, tb_steps: int, rule: str, generator):
-    """The method's planning call, plus whatever phase-2 history it produced."""
+    """The method's planning call, plus whatever phase-2 history it produced.
+
+    Returns `(plan_fn, diag, planner, curves)`. `diag` holds only numbers, because every metric is
+    bootstrapped by `latentflow/stats/aggregate.py`; `curves` holds the per-step phase-2 series
+    that VERIFY report 011 note 2 asks for and goes into the record's `extra`.
+    """
     action_sizes = (n_genes + 1,)
     if method in ("lf_gfn", "lf_gfn_product", "lf_joint"):
         variant = {"lf_gfn": "centralised", "lf_gfn_product": "product",
@@ -115,8 +132,37 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                 "log_z_final": float(np.mean([h["log_z"] for h in tail])),
                 "decomposition_error_max": float(max(h["decomposition_error"]
                                                      for h in history)),
+                # VERIFY report 011 note 2: the uniform-batch baseline may sit far from the true
+                # log Z on GRN-500, where a uniform batch of 256 cannot cover 501^5 plans. If the
+                # mean residual does not settle near 0, the baseline is not doing its job and an
+                # on-policy re-centre is needed. These two summarise the curves below.
+                "residual_mean_final": float(np.mean([h["residual_mean"] for h in tail])),
+                "residual_mean_settled": float(
+                    abs(np.mean([h["residual_mean"] for h in tail]))
+                    <= abs(np.mean([h["residual_mean"] for h in history[:20]]))),
+                "logz_baseline_final": float(np.mean([h["logz_baseline"] for h in tail])),
+                # The signed residual carries a factor `beta`, because `log R~ = beta log R_hat`
+                # (plus the prior) while `log pi` does not, so a residual that is a fixed number
+                # of nats of *untempered* reward grows 16x as `beta` anneals 1 -> 16 and the raw
+                # curve can never settle. `residual_mean / beta` is the beta-free version, and it
+                # is the one to read: it is a mismatch in `log R_hat` units.
+                "residual_per_beta_final": float(np.mean([h["residual_mean"] / h["beta"]
+                                                          for h in tail])),
+                "residual_per_beta_settled": float(
+                    abs(np.mean([h["residual_mean"] / h["beta"] for h in tail]))
+                    <= abs(np.mean([h["residual_mean"] / h["beta"] for h in history[:20]]))),
             })
-        return gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator), diag, planner
+        # the per-step series themselves, for the curves VERIFY reads in report 010's review
+        # D-32 asks for both log Z estimates, so both are recorded, not just the one in use.
+        # A key absent from any step is dropped whole: `logz_onpolicy_estimate` is missing when
+        # the on-policy re-centre is switched off.
+        curve_keys = ("beta", "tb_loss", "log_z", "logz_baseline", "residual_mean",
+                      "logz_uniform_estimate", "logz_onpolicy_estimate",
+                      "logz_onpolicy_gap_per_beta")
+        curves = {k: [float(h[k]) for h in history]
+                  for k in curve_keys if all(k in h for h in history)}
+        return (gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator),
+                diag, planner, curves)
     m = cfg.get("method", {})
     if method == "lf_cem":
         ccfg = CEMConfig(horizon=horizon, n_agents=1, space="categorical",
@@ -127,12 +173,19 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                          smoothing=float(m.get("smoothing", 0.1)),
                          variance_floor=float(m.get("variance_floor", 1e-3)),
                          execution="mean" if m.get("execute") == "mean" else "best_elite")
-        return cem_plan_fn(model, x_star, ccfg, generator=generator), {}, None
+        return cem_plan_fn(model, x_star, ccfg, generator=generator), {}, None, {}
     if method == "lf_shoot":
         scfg = ShootingConfig(horizon=horizon, n_agents=1, space="categorical",
                               action_sizes=action_sizes,
                               n_shoots=int(m.get("n_shoots", 32)))
-        return shoot_plan_fn(model, x_star, scfg, generator=generator), {}, None
+        return shoot_plan_fn(model, x_star, scfg, generator=generator), {}, None, {}
+    if method in BASELINES:
+        # The external baselines have no phase 2: each paper's planner reads the frozen world
+        # model directly, so there is no amortised policy to train and no history to record.
+        # `app:cost`'s per-step time is still measured the same way, by the timing harness.
+        plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, n_genes,
+                                   generator=generator)
+        return plan_fn, {"phase2_steps": 0.0}, None, {}
     raise ValueError(f"unknown method {method!r}; expected one of {METHODS}")
 
 
@@ -264,17 +317,24 @@ def main() -> None:
     pool = start_state_pool(graph, args.seed, burn_in=micro_steps)
 
     # --------------------------------------------------------- phase 1: the world model
-    model = build_world_model(cfg, n_genes, horizon).to(device)
+    model = build_world_model(cfg, n_genes, horizon, args.method).to(device)
     wm_cfg = WMTrainConfig.from_dict(cfg)
     wm_cfg = type(wm_cfg)(**{**wm_cfg.__dict__, "steps": wm_steps,
                              "eval_every": max(wm_steps // 10, 1)})
     stage(f"phase 1: {wm_steps} steps")
     t_wm = time.time()
-    wm_out = train_world_model(model, train_data, wm_cfg, val_data=val_data, device=device,
+    # An empty validation split is not a zero: `end_point_metrics` refuses to score one, because
+    # D-18 selects a tuning configuration on `val_end_point_relative` and a zero would read as a
+    # perfect fit. A smoke dataset small enough that the generator marked every plan a training
+    # plan therefore trains without validation, and says so in the record.
+    has_val = len(val_data) > 0
+    wm_out = train_world_model(model, train_data, wm_cfg,
+                               val_data=val_data if has_val else None, device=device,
                                generator=gen)
     wm_seconds = time.time() - t_wm
     freeze(model)
-    val = end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+    val = (end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+           if has_val else None)
     train_ep = end_point_metrics(model, train_data, wm_cfg.batch_size, wm_cfg.eval_batches,
                                  device)
 
@@ -288,7 +348,8 @@ def main() -> None:
     pool_z = start_latents(model, train_data.o0[:n_pool].numpy(), device=device)
     stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents")
     t_p2 = time.time()
-    plan_fn, phase2, planner = make_plan_fn(args.method, model, cfg, target.x_star, pool_z,
+    plan_fn, phase2, planner, phase2_curves = make_plan_fn(
+        args.method, model, cfg, target.x_star, pool_z,
                                             horizon, n_genes, tb_steps, args.rule, gen_plan)
     phase2_seconds = time.time() - t_p2
 
@@ -326,7 +387,8 @@ def main() -> None:
         model_cpu = copy.deepcopy(model).to(cpu)
         pool_cpu = pool_z.to(cpu)
         gen_cpu = torch.Generator().manual_seed(derive_seed(args.seed, "flops"))
-        plan_cpu, _, planner_cpu = make_plan_fn(args.method, model_cpu, cfg, target.x_star,
+        plan_cpu, _, planner_cpu, _ = make_plan_fn(args.method, model_cpu, cfg,
+                                                   target.x_star,
                                                 pool_cpu, horizon, n_genes, 0, args.rule,
                                                 gen_cpu)
         per_call = count_flops(lambda: plan_cpu(episodes[0]), {"world_model": model_cpu})
@@ -347,7 +409,8 @@ def main() -> None:
     stage("writing the result")
     metrics = {
         **grn_metrics(outcome),
-        "val_end_point": val["end_point"], "val_end_point_relative": val["end_point_relative"],
+        **({"val_end_point": val["end_point"],
+            "val_end_point_relative": val["end_point_relative"]} if val else {}),
         "train_end_point": train_ep["end_point"],
         "train_end_point_relative": train_ep["end_point_relative"],
         "wm_train_seconds": wm_seconds, "wm_steps": wm_out["steps"],
@@ -368,6 +431,10 @@ def main() -> None:
         # time and is just as valid, but the record has to say so rather than leave it to be
         # inferred from the generation date.
         "data_provenance": train_data.provenance,
+        # Per-step phase-2 series, required for the Fir pilot by VERIFY report 011 note 2 and
+        # ORCHESTRATOR instruction 008 §2: beta, TB loss, log Z, the baseline, and the mean
+        # residual, so the review can see whether the residual settles.
+        "phase2_curves": phase2_curves,
         # not a metric: `scripts/aggregate.py` bootstraps every metric, so only numbers go there
         "rule": args.rule,
     }
@@ -393,7 +460,8 @@ def main() -> None:
     print(json.dumps({"result": str(path),
                       **{k: metrics[k] for k in
                          ("distance_mean", "log_reward_mean", "distance_ratio_to_start",
-                          "val_end_point_relative", "plan_seconds_median")}}, indent=2))
+                          "val_end_point_relative", "plan_seconds_median")
+                         if k in metrics}}, indent=2))
 
 
 if __name__ == "__main__":
