@@ -1,0 +1,64 @@
+{
+  "config": {
+    "best_of": 96,
+    "block_damping": 20.0,
+    "block_frictionloss": 0.0,
+    "block_mass": 1.8,
+    "dampings": [
+      20.0,
+      40.0,
+      80.0
+    ],
+    "episodes": 40,
+    "forces": [
+      2.0,
+      3.0,
+      4.0,
+      5.0
+    ],
+    "frictionlosses": [
+      0.0,
+      2.0,
+      4.3,
+      6.0
+    ],
+    "goal_max": 0.17,
+    "goal_min": 0.13,
+    "horizon": 18,
+    "mode": "window",
+    "note": "D-27 calibration of app:tasks' 'one pusher cannot succeed'",
+    "pusher_force": 2.0,
+    "success_radius": 0.05
+  },
+  "config_hash": "8249da765ac1",
+  "created": "2026-12-12T18:59:03+0200",
+  "device": "cpu",
+  "experiment": "pusht-calibration",
+  "git_dirty": true,
+  "git_sha": "d689852ff525b98a361b3bb044ceeecd3a1d5448",
+  "host": "MacBookPro",
+  "method": "straight_push_window_T18_f2_d20_k0_g0.13-0.17",
+  "metrics": {
+    "displacement_max_1_pusher": 0.19985024563222759,
+    "displacement_max_1_pusher_no_detour": 0.20701702550535334,
+    "displacement_max_2_pusher": 0.3400213083854763,
+    "displacement_max_2_pusher_no_detour": 0.35750215654749173,
+    "displacement_median_1_pusher": 0.14806105942198736,
+    "displacement_median_1_pusher_no_detour": 0.14511379656885443,
+    "displacement_median_2_pusher": 0.23115118171839244,
+    "displacement_median_2_pusher_no_detour": 0.18501264247864943,
+    "displacement_min_1_pusher": 0.07318426418606995,
+    "displacement_min_1_pusher_no_detour": 0.0,
+    "displacement_min_2_pusher": 0.10801554486920537,
+    "displacement_min_2_pusher_no_detour": 0.0,
+    "window_high_detour": 0.23115118171839244,
+    "window_high_no_detour": 0.18501264247864943,
+    "window_low_detour": 0.24985024563222757,
+    "window_low_no_detour": 0.2570170255053533
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "PushT-2",
+  "wall_time_s": 60.80476689338684
+}
