@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "latentflow"
 version = "0.1.0"
-description = "Latent Flow: end-point world models and factored GFlowNet planning"
+description = "Research code: latent world models and amortised combinatorial planning"
 requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.26",
