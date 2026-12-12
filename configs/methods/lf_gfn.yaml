@@ -10,7 +10,7 @@ world_model:
   decoder_weight_eta: 1.0
   vc_gamma: 1.0
   info_lambda: 0.1
-  info_negatives: 64
+  info_k: 64                # total candidates: 1 positive + 63 negatives from rho
   info_sigma: 0.1
   ema: 0.996
   variance_head: false

@@ -1,14 +1,372 @@
-"""Latent Flow world model (item M1.2). main.tex §'A world model trained on start-end pairs', eq. (wmloss).
+"""Latent Flow world model (item M1.2). main.tex eq. (wmloss), Table `tab:hparams`.
 
-Encoder E_theta (MLP for state, 4-block ConvNet for pixels), EMA target encoder, predictor P_phi
-(3-layer MLP, width 256, GELU), linear decoder D, latent z=[z_s, z_int] (64+64; 128+128 Perturb-seq),
-loss = end-point prediction + eta*decoder + gamma*VC (whole latent) - lambda*InfoNCE (intervention block,
-gradients reach the encoder only through z_int; K=64 negatives from rho; noise sigma), variance head
-Sigma_omega (2-layer MLP, diagonal, Gaussian NLL). Rollout z_{t+1}=P(z_t,a_t), t=0..T-1.
+    L_WM =   E|| z_T_hat - sg[f_target(o_T)] ||^2          end-point prediction
+           + eta   * E|| D sg[f_target(o_T)] - x_T ||^2    decoder
+           + gamma * L_VC(z)                               anti-collapse, WHOLE latent
+           - lambda * I_NCE                                intervention info
 
-Public API: WorldModel(cfg).encode(o), .rollout(z0, plan) -> z_T, .decode(z), .reward(z_T, x_star, beta=1,
-variance_aware=False), .loss(batch) -> (loss, logs), .ema_update().
+Four details of that equation are easy to get wrong, so each has a test in
+`tests/test_world_model.py`:
+
+* **The target encoder never receives gradient.** It is an EMA copy of the encoder and every use
+  of it is wrapped in `sg[.]`.
+* **The decoder is trained on the target embedding, not on the rollout.** The second term is
+  `D sg[f_target(o_T)]` against `x_T`, so the decoder learns to read out the measured quantity
+  from a *real* end embedding. It gets no gradient from the end-point term.
+* **The VC penalty covers the whole latent**, "so that neither block can collapse"
+  (main.tex §4). It is computed on the concatenated `[z_s, z_int]`, never per block. eq. (wmloss)
+  writes `L_VC(z)` without saying which `z`; it is taken on `z_0 = f(o_0)`, the online encoder's
+  output in the batch (the end observation is only ever seen through the stop-gradded target
+  encoder, so it carries no gradient to regularise). Recorded as D-12.
+* **InfoNCE reaches the encoder only through `z_int`** (main.tex §5, after `def:info`). This is
+  not automatic: `z_tilde_int = Pi g(z, A)` is a function of the *whole* `z`, so without care
+  gradients would flow back into `z_s` through the predictor. The static block is therefore
+  detached before the predictor call in that term, which makes d(I_NCE)/d(z_s) exactly zero.
+
+Partition variants, used by Main-2 and the ablations:
+
+* `partition: true`  — `z = [z_s(64), z_int(64)]`, InfoNCE on `z_int` (the method).
+* `partition: false` — "LF, no partition (same d)": one unstructured latent of the same total
+  size, with InfoNCE applied to all of it (`Pi = identity`), so action information is not
+  concentrated in a block. This is what makes it differ from the `lambda = 0` ablation, which
+  keeps the partition but stops training the block. The appendix lists the two as separate rows
+  (`tab:cipe`, `hyp:partition`), so they must not collapse to the same model; see build report 004.
+
+Reward (main.tex §4, `prop:endpoint`(c)). Everything is in **log space**: on GRN-500,
+`exp(-||.||^2)` over 500 genes underflows float32, and the planner needs `log R~` anyway.
+
+    log R_hat     = -|| D z_T_hat - x* ||^2
+    log R_hat_var = -|| D z_T_hat - x* ||^2 - tr(D Sigma_omega D^T)
+    log R~        = beta * log R_hat                       (prior tilting is the planner's job)
 """
 from __future__ import annotations
 
-# BUILD: implement in the item named above. Keep the public names below.
+import copy
+import math
+from dataclasses import dataclass
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+
+# --------------------------------------------------------------------------------------- config
+@dataclass
+class WorldModelConfig:
+    """Defaults are the `prelim.` column of Table `tab:hparams`; the rest are tuned."""
+
+    obs_dim: int = 500
+    measure_dim: int | None = None          # dim of x_T; defaults to obs_dim
+    dim_static: int = 64
+    dim_int: int = 64
+    partition: bool = True
+    encoder: str = "mlp"                    # mlp (state) | conv (pixels)
+    encoder_layers: int = 2                 # not fixed by tab:hparams; see build report 004
+    encoder_width: int = 256
+    predictor_layers: int = 3               # tab:hparams: 3-layer MLP, width 256, GELU
+    predictor_width: int = 256
+    decoder_weight_eta: float = 1.0         # search {0.1, 1}
+    vc_gamma: float = 1.0                   # search {0.1, 1, 10}
+    vc_std_target: float = 1.0              # VICReg hinge target
+    info_lambda: float = 0.1                # search {1e-3, 1e-2, 1e-1, 1}; prelim. 1e-1
+    info_k: int = 64                        # K = total candidates: 1 positive + K-1
+                                            # negatives from rho. The InfoNCE ceiling is
+                                            # log K. tab:hparams says "K=64 negatives",
+                                            # main.tex says K-1 negatives; we follow
+                                            # main.tex (docs/PAPER_TODO.md #4).
+    info_sigma: float = 0.1                 # search {0.01, 0.1}
+    info_critic_width: int = 256            # critic: 2-layer MLP
+    ema: float = 0.996                      # search {0.99, 0.996, 0.999}
+    variance_head: bool = False
+    variance_head_width: int = 256          # 2-layer MLP, diagonal output
+    action_sizes: tuple[int, ...] = (501,)  # per agent; GRN-500: no-op + 500 knockouts
+    action_embed_dim: int = 32
+    horizon: int = 5
+
+    @property
+    def latent_dim(self) -> int:
+        return self.dim_static + self.dim_int
+
+    @property
+    def n_agents(self) -> int:
+        return len(self.action_sizes)
+
+    @property
+    def x_dim(self) -> int:
+        return self.measure_dim if self.measure_dim is not None else self.obs_dim
+
+    @classmethod
+    def from_dict(cls, cfg: dict) -> WorldModelConfig:
+        """Build from the `world_model:` block of a loaded YAML config, ignoring unknown keys."""
+        known = {f for f in cls.__dataclass_fields__}
+        flat = dict(cfg)
+        pred = flat.pop("predictor", None)
+        if isinstance(pred, dict):          # configs/methods/lf_gfn.yaml nests these
+            flat["predictor_layers"] = pred.get("layers", cls.predictor_layers)
+            flat["predictor_width"] = pred.get("width", cls.predictor_width)
+            # tab:hparams fixes GELU. Fail loudly rather than ignore a different request.
+            act = str(pred.get("activation", "gelu")).lower()
+            if act != "gelu":
+                raise ValueError(
+                    f"predictor.activation={act!r}: only 'gelu' is implemented, and "
+                    "Table tab:hparams specifies GELU. Changing it is a protocol deviation."
+                )
+        if isinstance(flat.get("action_sizes"), list):
+            flat["action_sizes"] = tuple(flat["action_sizes"])
+        return cls(**{k: v for k, v in flat.items() if k in known})
+
+
+def _mlp(sizes: list[int], activation=nn.GELU, final_activation: bool = False) -> nn.Sequential:
+    layers: list[nn.Module] = []
+    for i in range(len(sizes) - 1):
+        layers.append(nn.Linear(sizes[i], sizes[i + 1]))
+        if i < len(sizes) - 2 or final_activation:
+            layers.append(activation())
+    return nn.Sequential(*layers)
+
+
+class ConvEncoder(nn.Module):
+    """4-block ConvNet for pixel observations (Table `tab:hparams`): 64x64x3 -> latent."""
+
+    def __init__(self, latent_dim: int, in_channels: int = 3, width: int = 32):
+        super().__init__()
+        chans = [in_channels, width, width * 2, width * 4, width * 8]
+        blocks: list[nn.Module] = []
+        for i in range(4):
+            blocks += [nn.Conv2d(chans[i], chans[i + 1], 4, stride=2, padding=1), nn.GELU()]
+        self.blocks = nn.Sequential(*blocks)
+        self.head = nn.Linear(chans[-1] * 4 * 4, latent_dim)   # 64 -> 32 -> 16 -> 8 -> 4
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        h = self.blocks(obs)
+        return self.head(h.flatten(1))
+
+
+class ActionEmbedding(nn.Module):
+    """One embedding table per agent; a joint action is the concatenation over agents."""
+
+    def __init__(self, action_sizes: tuple[int, ...], embed_dim: int):
+        super().__init__()
+        self.tables = nn.ModuleList([nn.Embedding(n, embed_dim) for n in action_sizes])
+        self.out_dim = embed_dim * len(action_sizes)
+
+    def forward(self, actions: torch.Tensor) -> torch.Tensor:
+        """actions: (..., n_agents) long -> (..., n_agents * embed_dim)."""
+        parts = [table(actions[..., i]) for i, table in enumerate(self.tables)]
+        return torch.cat(parts, dim=-1)
+
+
+# ---------------------------------------------------------------------------------- the model
+class WorldModel(nn.Module):
+    """Encoder, EMA target encoder, predictor, linear decoder, InfoNCE critic, variance head."""
+
+    def __init__(self, cfg: WorldModelConfig | dict):
+        super().__init__()
+        self.cfg = cfg if isinstance(cfg, WorldModelConfig) else WorldModelConfig.from_dict(cfg)
+        c = self.cfg
+        d = c.latent_dim
+
+        if c.encoder == "conv":
+            self.encoder: nn.Module = ConvEncoder(d)
+        else:
+            sizes = [c.obs_dim] + [c.encoder_width] * c.encoder_layers + [d]
+            self.encoder = _mlp(sizes)
+
+        # Target encoder: an EMA copy. Never trained, never given gradient.
+        self.target_encoder = copy.deepcopy(self.encoder)
+        for p in self.target_encoder.parameters():
+            p.requires_grad_(False)
+
+        self.action_embed = ActionEmbedding(c.action_sizes, c.action_embed_dim)
+        pred_sizes = ([d + self.action_embed.out_dim]
+                      + [c.predictor_width] * (c.predictor_layers - 1) + [d])
+        self.predictor = _mlp(pred_sizes)
+
+        self.decoder = nn.Linear(d, c.x_dim, bias=False)        # linear decoder D
+
+        # InfoNCE critic (2-layer MLP). Sees the perturbed intervention block, the candidate
+        # action, and the *detached* current latent -- the MI in `def:info` is conditional on z.
+        info_dim = c.dim_int if c.partition else d
+        self.critic = _mlp([info_dim + self.action_embed.out_dim + d, c.info_critic_width, 1])
+
+        # Sigma_omega(X) with X = (o_0, a_{0:T-1}). It is conditioned on [z_0, z_T_hat]:
+        # z_0 carries o_0 and z_T_hat carries the plan's whole effect, so the input is a
+        # function of X for any horizon T. The appendix fixes only "a small network
+        # Sigma_omega(X) (diagonal) trained with a Gaussian NLL on the end-point residuals",
+        # so this parameterisation is a design choice; see build report 004.
+        self.variance_head = (
+            _mlp([2 * d, c.variance_head_width, d]) if c.variance_head else None
+        )
+
+    # ---------------------------------------------------------------------------- basic pieces
+    def encode(self, obs: torch.Tensor) -> torch.Tensor:
+        return self.encoder(obs)
+
+    @torch.no_grad()
+    def target_encode(self, obs: torch.Tensor) -> torch.Tensor:
+        """sg[f_target(o_T)]. `no_grad` makes the stop-gradient of eq. (wmloss) structural."""
+        return self.target_encoder(obs)
+
+    def split(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """z -> (z_static, z_int). With `partition: false` the whole latent plays both roles."""
+        if not self.cfg.partition:
+            return z, z
+        return z[..., : self.cfg.dim_static], z[..., self.cfg.dim_static :]
+
+    def step(self, z: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
+        """One predictor step g(z, a). action: (B, n_agents) long."""
+        return self.predictor(torch.cat([z, self.action_embed(action)], dim=-1))
+
+    def rollout(self, z0: torch.Tensor, plan: torch.Tensor) -> torch.Tensor:
+        """z_T after the whole plan. plan: (B, T, n_agents) long."""
+        z = z0
+        for t in range(plan.shape[1]):
+            z = self.step(z, plan[:, t])
+        return z
+
+    def decode(self, z: torch.Tensor) -> torch.Tensor:
+        return self.decoder(z)
+
+    def ema_update(self, rate: float | None = None) -> None:
+        """Move the target encoder towards the encoder. Call once per optimiser step."""
+        m = self.cfg.ema if rate is None else rate
+        with torch.no_grad():
+            for tgt, src in zip(self.target_encoder.parameters(), self.encoder.parameters()):
+                tgt.mul_(m).add_(src.detach(), alpha=1.0 - m)
+            for tgt, src in zip(self.target_encoder.buffers(), self.encoder.buffers()):
+                tgt.copy_(src)
+
+    # --------------------------------------------------------------------------------- reward
+    def predicted_variance(self, z0: torch.Tensor, plan: torch.Tensor | None = None,
+                           z_T: torch.Tensor | None = None) -> torch.Tensor:
+        """Diagonal Sigma_omega(X), X = (o_0, a_{0:T-1}). Softplus keeps it positive.
+
+        Give `z_T` when the rollout has already been computed; otherwise `plan` is rolled out.
+        """
+        if self.variance_head is None:
+            raise RuntimeError("variance_head is disabled in this config")
+        if z_T is None:
+            if plan is None:
+                raise ValueError("predicted_variance needs either plan or z_T")
+            z_T = self.rollout(z0, plan)
+        return F.softplus(self.variance_head(torch.cat([z0, z_T], dim=-1))) + 1e-6
+
+    def variance_penalty(self, sigma_diag: torch.Tensor) -> torch.Tensor:
+        """tr(D Sigma D^T) for diagonal Sigma: sum_j sigma_j * ||D[:, j]||^2."""
+        col_sq = (self.decoder.weight ** 2).sum(dim=0)          # (d,)
+        return (sigma_diag * col_sq).sum(dim=-1)
+
+    def log_reward(self, z_T: torch.Tensor, x_star: torch.Tensor, beta: float = 1.0,
+                   sigma_diag: torch.Tensor | None = None) -> torch.Tensor:
+        """log R~ = beta * log R_hat, with log R_hat = -||D z_T - x*||^2.
+
+        Passing `sigma_diag` gives the variance-aware reward of `prop:endpoint`(c):
+        log R_hat_var = -||D z_T - x*||^2 - tr(D Sigma D^T).
+        """
+        log_r = -((self.decode(z_T) - x_star) ** 2).sum(dim=-1)
+        if sigma_diag is not None:
+            log_r = log_r - self.variance_penalty(sigma_diag)
+        return beta * log_r
+
+    def reward(self, z_T: torch.Tensor, x_star: torch.Tensor, beta: float = 1.0,
+               variance_aware: bool = False, z0: torch.Tensor | None = None,
+               plan: torch.Tensor | None = None) -> torch.Tensor:
+        """R~ in linear space. Prefer `log_reward`: this underflows for large measurement dims."""
+        sigma = None
+        if variance_aware:
+            if z0 is None:
+                raise ValueError("variance_aware reward needs z0 for Sigma_omega(X)")
+            sigma = self.predicted_variance(z0, plan=plan, z_T=z_T)
+        return torch.exp(self.log_reward(z_T, x_star, beta=beta, sigma_diag=sigma))
+
+    # ----------------------------------------------------------------------------- loss terms
+    def vc_loss(self, z: torch.Tensor) -> torch.Tensor:
+        """VICReg variance + covariance penalty (Bardes et al. 2022) on the WHOLE latent."""
+        z = z - z.mean(dim=0, keepdim=True)
+        n, d = z.shape
+        std = torch.sqrt(z.var(dim=0, unbiased=True) + 1e-4)
+        var_term = F.relu(self.cfg.vc_std_target - std).mean()
+        cov = (z.T @ z) / max(n - 1, 1)
+        off_diag = cov - torch.diag_embed(torch.diagonal(cov))
+        cov_term = (off_diag ** 2).sum() / d
+        return var_term + cov_term
+
+    def info_nce(self, z: torch.Tensor, actions: torch.Tensor,
+                 negatives: torch.Tensor) -> torch.Tensor:
+        """InfoNCE lower bound on I(z_tilde_int ; A | z), `def:info`.
+
+        `actions`   : (B, n_agents) the true A ~ rho(.|z).
+        `negatives` : (B, K-1, n_agents) drawn from rho(.|z), independently.
+
+        Gradients reach the encoder **only through z_int**: the static block is detached before
+        the predictor call, so d/d(z_s) of this term is exactly zero even though the predictor
+        consumes the whole latent.
+        """
+        z_static, z_int = self.split(z)
+        if self.cfg.partition:
+            z_for_pred = torch.cat([z_static.detach(), z_int], dim=-1)
+        else:
+            z_for_pred = z            # no partition: the whole latent is the intervention block
+
+        def perturbed_block(action: torch.Tensor, z_in: torch.Tensor) -> torch.Tensor:
+            nxt = self.predictor(torch.cat([z_in, self.action_embed(action)], dim=-1))
+            block = nxt if not self.cfg.partition else nxt[..., self.cfg.dim_static :]
+            return block + self.cfg.info_sigma * torch.randn_like(block)
+
+        z_tilde = perturbed_block(actions, z_for_pred)          # (B, info_dim)
+        z_cond = z.detach()                                     # conditioning, no gradient path
+
+        k = negatives.shape[1] + 1
+        candidates = torch.cat([actions.unsqueeze(1), negatives], dim=1)      # (B, K, n_agents)
+        a_emb = self.action_embed(candidates)                                 # (B, K, A)
+        scores = self.critic(torch.cat([
+            z_tilde.unsqueeze(1).expand(-1, k, -1),
+            a_emb,
+            z_cond.unsqueeze(1).expand(-1, k, -1),
+        ], dim=-1)).squeeze(-1)                                               # (B, K)
+
+        # E[ log( e^{c(x,y_1)} / ((1/K) sum_k e^{c(x,y_k)}) ) ]  <=  I(X;Y), ceiling log K.
+        return (scores[:, 0] - torch.logsumexp(scores, dim=1) + math.log(k)).mean()
+
+    def loss(self, batch: dict) -> tuple[torch.Tensor, dict]:
+        """eq. (wmloss). `batch` holds o_0, plan, o_T, x_T and (for InfoNCE) rho samples.
+
+        Keys: `o0` (B, obs...), `plan` (B, T, n_agents) long, `oT` (B, obs...), `xT` (B, x_dim),
+        and optionally `rho_action` (B, n_agents) + `rho_negatives` (B, K-1, n_agents).
+        """
+        c = self.cfg
+        z0 = self.encode(batch["o0"])
+        z_T_hat = self.rollout(z0, batch["plan"])
+        y = self.target_encode(batch["oT"])                 # sg[f_target(o_T)]
+
+        end_point = ((z_T_hat - y) ** 2).sum(dim=-1).mean()
+        decoder = ((self.decode(y) - batch["xT"]) ** 2).sum(dim=-1).mean()
+        vc = self.vc_loss(z0)
+
+        total = end_point + c.decoder_weight_eta * decoder + c.vc_gamma * vc
+        logs = {"end_point": float(end_point.detach()), "decoder": float(decoder.detach()),
+                "vc": float(vc.detach())}
+
+        if c.info_lambda != 0.0 and "rho_action" in batch:
+            info = self.info_nce(z0, batch["rho_action"], batch["rho_negatives"])
+            total = total - c.info_lambda * info
+            logs["info_nce"] = float(info.detach())
+            logs["info_ceiling"] = math.log(batch["rho_negatives"].shape[1] + 1)
+
+        if self.variance_head is not None:
+            # Gaussian NLL on the end-point residual, in latent space: Sigma_omega predicts
+            # Cov[Y | X] with Y = f_target(o_T). The mean path is detached so the variance head
+            # cannot move the predictor.
+            sigma = self.predicted_variance(z0.detach(), z_T=z_T_hat.detach())
+            resid_sq = (z_T_hat.detach() - y) ** 2
+            nll = 0.5 * (torch.log(sigma) + resid_sq / sigma).sum(dim=-1).mean()
+            total = total + nll
+            logs["variance_nll"] = float(nll.detach())
+
+        logs["total"] = float(total.detach())
+        return total, logs
+
+
+def build_world_model(cfg: dict) -> WorldModel:
+    """From a loaded YAML config: reads the `world_model:` block."""
+    return WorldModel(WorldModelConfig.from_dict(cfg.get("world_model", cfg)))
