@@ -8,7 +8,9 @@ __pycache__/
 
 # Distribution / packaging
 .Python
-build/
+# packaging dir at the repo root only: a bare `build/` also matched reports/build/
+# and made BUILD's reports impossible to commit.
+/build/
 develop-eggs/
 dist/
 downloads/
