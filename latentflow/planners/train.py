@@ -8,6 +8,10 @@ increase beta by the annealing schedule."
 from the policy's, which is the usual GFlowNet practice. The policy uses the optimiser row of
 `tab:hparams` (Adam, lr 3e-4 cosine to 0, clip 1.0).
 
+`log Z` is initialised from a batch estimate rather than left at 0 (D-31), and from the larger of
+a uniform-batch and an on-policy estimate (D-32), because the uniform one cannot find the region
+that dominates `Z` on a `501^5` action space.
+
 `z0` may be **one** start latent -- the fixed conditioning used for the coordination game, where
 `prop:tb` is checked against an enumerated `Z` -- or a **pool** of start latents, which is the
 amortised planner the paper's results use: "the planner is trained once and reused" (`app:cost`),
@@ -42,6 +46,27 @@ class TBTrainConfig:
     # baseline is recomputed from them at every beta.
     init_logz: bool = True
     logz_batch: int = 256
+    # D-32. The uniform-batch estimate of D-31 is unbiased for `Z` but a uniform batch of a few
+    # hundred plans cannot cover 501^5, so on a large action space it misses the region that
+    # dominates `Z` and underestimates it by a constant in `log R_hat` units -- which beta then
+    # multiplies, so the residual grows with beta instead of settling (VERIFY report 011 note 2,
+    # ORCHESTRATOR instruction 008 §2). The on-policy estimate
+    # `log Z ~ logsumexp_b(log R~(u_b) - log nu(u_b)) - log B` over the *behaviour* samples fixes
+    # that once the policy concentrates, because those are the plans that carry `Z`.
+    # "max": the larger of the two, but only once the on-policy estimate is clear of the uniform
+    # one by `logz_onpolicy_margin` nats -- on a small tree the uniform estimate is already exact
+    # and a one-batch on-policy estimate is noisy, so an unconditional max would make it worse
+    # (it cost `test_tb_at_zero_samples_the_tempered_reward_exactly` an order of magnitude).
+    # "uniform": D-31 alone.
+    #
+    # What is smoothed is `(on_policy - uniform) / beta`, the gap in *untempered* `log R_hat`
+    # units -- i.e. "by how many nats of reward the uniform batch missed the dominant region".
+    # Smoothing the absolute estimate instead would lag badly, because `beta` multiplies it and
+    # the level therefore moves by `d(beta)/d(step) * log R_hat` nats a step (300 a step on the
+    # 50-step annealing test, which left the baseline 2,739 nats high).
+    logz_source: str = "max"
+    logz_onpolicy_margin: float = 1.0      # nats of log R_hat, not of log R~
+    logz_onpolicy_decay: float = 0.9
 
 
 def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
@@ -96,11 +121,30 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
         return float(torch.logsumexp(log_rt_u, dim=0)
                      - math.log(log_rt_u.shape[0]) - planner.log_uniform())
 
+    def onpolicy_logz(plans: torch.Tensor, z_batch: torch.Tensor,
+                      log_rt: torch.Tensor) -> float:
+        """`log Z ~ logsumexp_b(log R~(u_b) - log nu(u_b)) - log B`, over the behaviour samples.
+
+        `Z = sum_u R~(u) = E_{u ~ nu}[R~(u) / nu(u)]` for any `nu` with full support, and the
+        behaviour policy is the epsilon mixture the trainer actually samples from, so that is the
+        `nu` used here -- not the bare policy, whose support shrinks as it concentrates.
+        """
+        with torch.no_grad():
+            log_pi = planner.forward(z_batch, plans)["log_prob"]
+            eps = pc.explore_eps
+            log_nu = (log_pi if eps <= 0 else torch.logaddexp(
+                log_pi + math.log1p(-eps),
+                torch.full_like(log_pi, math.log(eps) + planner.log_uniform())))
+            w = log_rt - log_nu
+            return float(torch.logsumexp(w, dim=0) - math.log(w.shape[0]))
+
     history = []
+    on_ema: float | None = None
     for step in range(cfg.steps):
         beta = planner.beta_at(step, cfg.steps)
+        uniform_logz = logz_estimate(beta) if cfg.init_logz else 0.0
         if cfg.init_logz:
-            planner.set_logz_baseline(logz_estimate(beta))
+            planner.set_logz_baseline(uniform_logz)
         if pool:
             rows = torch.randint(0, z0.shape[0], (cfg.batch_size,), device=z0.device,
                                  generator=generator)
@@ -113,6 +157,17 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
             log_r = _call(log_r_hat_fn, z_batch, plans)
             log_prior = None if log_prior_fn is None else _call(log_prior_fn, z_batch, plans)
             log_rt = tempered_log_reward(log_r, beta, log_prior, pc.prior_beta0)
+        # D-32: the on-policy estimate is formed from this step's own batch, before the gradient
+        # step, and both estimates are recorded so the two curves can be compared.
+        on_logz = (onpolicy_logz(plans, z_batch, log_rt)
+                   if cfg.init_logz and cfg.logz_source != "uniform" else float("-inf"))
+        if math.isfinite(on_logz):
+            gap = (on_logz - uniform_logz) / max(beta, 1e-12)
+            d = cfg.logz_onpolicy_decay
+            on_ema = gap if on_ema is None else d * on_ema + (1.0 - d) * gap
+        if (cfg.init_logz and cfg.logz_source == "max" and on_ema is not None
+                and on_ema > cfg.logz_onpolicy_margin):
+            planner.set_logz_baseline(uniform_logz + beta * on_ema)
         loss, diag = planner.tb_loss(z_batch, plans, log_rt)
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -122,6 +177,13 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
             sched.step()
         diag["step"], diag["beta"] = step, beta
         diag["logz_baseline"] = float(planner.logz_baseline.sum())
+        diag["logz_uniform_estimate"] = uniform_logz
+        # left out, rather than written as -inf, when there is no on-policy estimate to report:
+        # a result file has to stay strict JSON.
+        if math.isfinite(on_logz):
+            diag["logz_onpolicy_estimate"] = on_logz
+        # in untempered log R_hat units: how far the uniform batch is from the on-policy estimate
+        diag["logz_onpolicy_gap_per_beta"] = 0.0 if on_ema is None else on_ema
         history.append(diag)
         if cfg.log_every and step % cfg.log_every == 0:
             print(f"step {step:6d} beta {beta:6.2f} tb {diag['tb_loss']:.5f} "
