@@ -6,6 +6,8 @@ paper's method and not a relabelled copy of ours, and that equal treatment
 """
 from __future__ import annotations
 
+import pathlib
+import tempfile
 from types import SimpleNamespace
 
 import numpy as np
@@ -379,12 +381,38 @@ def test_the_gears_adapter_counts_what_it_had_to_drop():
     assert "gene_name" in adata.var.columns
 
 
-def test_the_gears_naming_question_is_recorded_rather_than_answered():
+def test_both_gears_naming_options_stay_on_the_record_with_the_ruling():
     """GEARS' perturbation graph is Gene Ontology, keyed by real human symbols, and
-    `utils.make_GO` raises KeyError on a gene it does not know. Simulated genes have no GO
-    annotation, so running GEARS on GRN-500 needs a ruling (D-34), and this module must offer
-    the options without picking one."""
+    `utils.make_GO` raises KeyError on a gene it does not know, so running it on GRN-500's
+    simulated genes needed a ruling (D-34). Instruction 009 4 chose *real-symbols*; both options
+    stay documented, because the appendix row and the ruling have to be legible side by side."""
     from latentflow.baselines.gears_adapter import naming_strategies
     options = naming_strategies()
     assert set(options) == {"real-symbols", "co-express-pert-graph"}
     assert all(len(v) > 80 for v in options.values())
+    assert "this is the one used" in options["real-symbols"]
+    assert "never a replacement" in options["co-express-pert-graph"]
+
+
+def test_the_real_symbol_mapping_is_deterministic_and_fails_loudly_without_the_go_map():
+    """D-34(a) gives GEARS real gene symbols so it can build its published GO graph. The labels
+    are arbitrary by construction -- that is what the table note must say -- but they have to be
+    *reproducible*, or two runs would hand GEARS two different priors and the paired seeds of
+    `app:common` would stop being paired."""
+    import pickle
+
+    from latentflow.baselines.gears_adapter import real_symbol_names
+
+    with pytest.raises(FileNotFoundError, match="docs/DATA.md"):
+        real_symbol_names(5, "/nonexistent/gene2go_all.pkl")
+
+    tmp = pathlib.Path(tempfile.mkdtemp()) / "gene2go_all.pkl"
+    # a stand-in GO map; the real one comes from Harvard Dataverse (docs/DATA.md)
+    fake = {sym: {"GO:1"} for sym in ("TP53", "MYC", "AHR", "KLF1", "CEBPA", "GATA1")}
+    with tmp.open("wb") as f:
+        pickle.dump(fake, f)
+    first = real_symbol_names(4, tmp)
+    assert first == sorted(fake)[:4]
+    assert first == real_symbol_names(4, tmp), "the mapping is not reproducible"
+    with pytest.raises(ValueError, match="were asked for"):
+        real_symbol_names(99, tmp)

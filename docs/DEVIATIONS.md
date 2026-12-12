@@ -110,8 +110,21 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   trajectories and train the hierarchy as published. (b) HWM's macro length is searched over
   {1, 2, 3}, the whole feasible range at horizon 5, not over the paper's segment lengths, which
   have no analogue at that horizon.
-- Approved by: **pending** -- ORCHESTRATOR, as the D-5 ruling. Nothing in Main-1 may use these
-  rows until it lands.
+- Approved by: **D-5: approved by ORCHESTRATOR 2026-12-12 (instruction 009), subject to VERIFY on
+  #9.** The ranges in `docs/BASELINES.md` are approved for Main-1 tuning on the condition that
+  VERIFY confirms each cited source while reviewing #9.
+- **The seven ranges chosen by us** (instruction 009 3: every range not stated in the source
+  paper gets its own line here). None of these is a paper value; each is BUILD's choice, and the
+  reason it had to be one is given:
+  | system | setting | range chosen by us | why the paper does not give one |
+  |---|---|---|---|
+  | SIGReg-WM | SIGReg weight lambda | {0.01, 0.09, 0.1, 0.2} | the paper tuned by bisection and printed an interval, not a grid |
+  | SIGReg-WM | projections M | {256, 1024} | the ablation's values are not printed, only "largely unaffected" |
+  | PLDM | alpha, beta, lambda, delta, omega | see `docs/BASELINES.md` | the paper gives **per-dataset** values (Tables 10 and 12) and no search range |
+  | PLDM | `explore_mix` | {0.0, 0.1, 0.3} | MPPI's sigma = 5 is a continuous noise scale with no categorical analogue (3 below) |
+  | HWM | macro length | {1, 2, 3} | the published segment lengths (0.33-4 s, 25-70 steps, 60 steps) have no analogue at horizon 5 |
+  | HWM | hierarchy depth | {flat, 2-level} | the paper is two-level everywhere and reports no depth sweep |
+  | LatDiff | guidance omega | {1.0, 1.5, 3.0} | Algorithm 2 lists omega as a hyperparameter without giving a value |
 - Paper text to update: `app:impl`'s `\TODO{list ranges}` (fill from `docs/BASELINES.md`), plus a
   sentence in Main-1's setup saying that GRN-500 supervises the end point only, so HWM's
   hierarchy is trained through it.

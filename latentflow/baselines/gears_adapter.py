@@ -145,6 +145,40 @@ def to_anndata(dataset, names: list[str] | None = None, cell_type: str = "simula
     return adata, report
 
 
+def real_symbol_names(n_genes: int, gene2go_path) -> list[str]:
+    """D-34(a): `n_genes` real human symbols that GEARS' GO map knows, chosen deterministically.
+
+    ORCHESTRATOR instruction 009 4 ruled that the `tab:grn` / `tab:cipe` GEARS row is **GEARS as
+    published**, which means its perturbation graph has to be the Gene Ontology one, which means
+    the simulated genes need labels GO recognises. The labels are arbitrary by construction --
+    that is the point of the ruling, and the table note has to say so -- but they must be
+    *reproducible*, or two runs would give GEARS two different priors and the seeds would stop
+    being paired.
+
+    So: the sorted GO keys, first `n_genes` of them. Sorted, so the choice does not depend on a
+    dictionary's iteration order; recorded by this function, so it is not re-derived by hand.
+
+    `gene2go_path` is `<data_path>/gene2go_all.pkl`, which `gears.PertData.__init__` downloads
+    from Harvard Dataverse and skips when present. Fir's compute nodes have no internet, so fetch
+    it on a login node first (`docs/DATA.md`).
+    """
+    import pickle
+    from pathlib import Path
+
+    path = Path(gene2go_path)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} is not there. gears.PertData downloads it from Harvard Dataverse "
+            f"(datafile 6153417) and skips the download when the file exists, so fetch it once "
+            f"on a machine with network access and put it at this path. See docs/DATA.md.")
+    with path.open("rb") as f:
+        gene2go = pickle.load(f)
+    symbols = sorted(gene2go)
+    if len(symbols) < n_genes:
+        raise ValueError(f"the GO map has {len(symbols)} genes, {n_genes} were asked for")
+    return symbols[:n_genes]
+
+
 def naming_strategies() -> dict[str, str]:
     """The two ways GEARS could be given a perturbation graph on simulated genes (D-34).
 
@@ -153,12 +187,15 @@ def naming_strategies() -> dict[str, str]:
     """
     return {
         "real-symbols": (
+            "**Ruled by ORCHESTRATOR 2026-12-12 (instruction 009 4): this is the one used.** "
             "Label the 500 simulated genes with 500 real human symbols that appear in "
             "`gene2go_all.pkl`. GEARS then runs exactly as published, but its Gene Ontology "
             "prior is **unrelated to the simulated causal graph**, so the prior is noise with "
             "respect to the task. Nothing in GEARS' method changes; the row measures GEARS "
             "without a useful prior."),
         "co-express-pert-graph": (
+            "A clearly labelled *appendix* row, \"GEARS, data-built graph\", run only if it "
+            "costs under 5 GPU-h, and never a replacement for the published row. "
             "Replace the GO perturbation graph with one built from the training data, which "
             "`utils.get_similarity_network` already supports for the *gene* graph "
             "(`network_type='co-express'`). This gives GEARS a prior that is informative about "

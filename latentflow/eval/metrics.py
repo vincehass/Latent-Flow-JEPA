@@ -4,7 +4,9 @@ Everything here takes plain arrays and callables, never a model object: that is 
 coordination game check the NashConv estimator against an exactly enumerated value, and what keeps
 each metric's definition readable next to the appendix sentence it implements.
 
-Bio metrics (DE-gene F1, PDS, MAE) are item M3.5 and are not here.
+PDS and MAE are item M3.5 and are not here. **DE-gene F1 is**, ahead of that schedule, because
+`tab:cipe` has a DE-gene F1 column and Main-2 (M2.3) is due before M3.5 delivers it -- the plan's
+own dependency order puts the metric after the table that needs it.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ N_DIVERSITY_SAMPLES = 1000       # "over 1,000 samples from the planner"
 N_DIVERSITY_SUBACTIONS = 3       # "the first three sub-actions"
 EFFECTIVE_RANK_BATCH = 4096      # "a 4096 x d batch of embeddings"
 PUSHT_SUCCESS_TOL = 0.05         # "block position within 0.05 (normalised units)"
+DE_FDR = 0.05                    # "Benjamini--Hochberg FDR 0.05"
 
 
 # ------------------------------------------------------------------------------ success rate
@@ -194,6 +197,81 @@ def cipe(x_hat_T: np.ndarray, x_T: np.ndarray) -> float:
         raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
     g = a.shape[-1]
     return float((np.linalg.norm(a - b, axis=-1) / g).mean())
+
+
+# ---------------------------------------------------------------------------- DE-gene F1
+def de_genes(perturbed_cells: np.ndarray, control_cells: np.ndarray,
+             fdr: float = DE_FDR) -> np.ndarray:
+    """The differentially expressed genes of one condition, as a boolean mask over genes.
+
+    `app:metrics`: "DE genes are found by Wilcoxon rank-sum test with Benjamini--Hochberg FDR
+    0.05". Both arguments are `(n_cells, n_genes)` populations -- **not** mean profiles. The test
+    is over cells, so a mean profile cannot supply one, which is why the Main-2 evaluation set is
+    generated with `--save-cells` (`scripts/gen_grn_data.py`).
+
+    A gene whose expression is constant across every cell of both populations has no rank
+    information; `scipy` returns NaN there, and a NaN p-value is treated as not significant
+    rather than propagated, because "no evidence of a difference" is what it means.
+    """
+    from scipy.stats import ranksums
+
+    a = np.atleast_2d(np.asarray(perturbed_cells, dtype=float))
+    b = np.atleast_2d(np.asarray(control_cells, dtype=float))
+    if a.shape[-1] != b.shape[-1]:
+        raise ValueError(f"gene counts differ: {a.shape[-1]} vs {b.shape[-1]}")
+    p = ranksums(a, b, axis=0).pvalue
+    p = np.where(np.isfinite(p), p, 1.0)
+    return benjamini_hochberg(p, fdr)
+
+
+def benjamini_hochberg(p_values: np.ndarray, fdr: float = DE_FDR) -> np.ndarray:
+    """The BH step-up procedure at level `fdr`, as a boolean mask of rejections.
+
+    Reject every hypothesis whose sorted p-value is at or below `k/m * fdr` for the **largest**
+    such `k`; rejecting only those below the line, one by one, is the common mistake and is a
+    different (less powerful) procedure.
+    """
+    p = np.asarray(p_values, dtype=float).reshape(-1)
+    m = p.shape[0]
+    if m == 0:
+        return np.zeros(0, dtype=bool)
+    order = np.argsort(p, kind="stable")
+    thresholds = (np.arange(1, m + 1) / m) * fdr
+    below = p[order] <= thresholds
+    out = np.zeros(m, dtype=bool)
+    if below.any():
+        k = int(np.flatnonzero(below).max())        # the largest k, not the first
+        out[order[: k + 1]] = True
+    return out
+
+
+def de_gene_f1(predicted_cells: np.ndarray, true_cells: np.ndarray,
+               control_cells: np.ndarray, fdr: float = DE_FDR) -> float:
+    """F1 between the DE-gene set a method predicts and the true one (`tab:cipe`).
+
+    Both sets are found by the same test against the same controls, so the metric compares gene
+    *sets*, not expression values -- a method can have a large CIPE and a good F1 if it gets the
+    direction of the response right, and the two columns are reported separately for that reason.
+
+    F1 is 1.0 when both sets are empty: the method agreed that nothing responded, which is a
+    correct answer and not an undefined one.
+    """
+    pred = de_genes(predicted_cells, control_cells, fdr)
+    true = de_genes(true_cells, control_cells, fdr)
+    return f1_from_masks(pred, true)
+
+
+def f1_from_masks(predicted: np.ndarray, true: np.ndarray) -> float:
+    """F1 of two boolean masks, with both-empty defined as 1.0."""
+    p, t = np.asarray(predicted, dtype=bool), np.asarray(true, dtype=bool)
+    if p.shape != t.shape:
+        raise ValueError(f"shape mismatch: {p.shape} vs {t.shape}")
+    tp = int((p & t).sum())
+    if tp == 0:
+        return 1.0 if not p.any() and not t.any() else 0.0
+    precision = tp / int(p.sum())
+    recall = tp / int(t.sum())
+    return float(2 * precision * recall / (precision + recall))
 
 
 # ------------------------------------------------------------------- diversity, effective rank
