@@ -1,0 +1,101 @@
+"""One whole run through `scripts/run.py`, on a task small enough for the test suite.
+
+The two bugs the first pilot hit -- an epoch with no batches, and a `torch.Generator` on the
+wrong device -- were both in the *wiring*, which no unit test touched: each piece worked and the
+assembly did not. This runs the real script, through the real CLI, on a 12-gene network with 20
+micro-steps, and checks the provenance of the file it writes. It needs the SERGIO clone, because
+`run.py` builds its graph the same way a Fir run does.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from latentflow.envs.sergio_loader import sergio_dir
+from latentflow.utils.results import REQUIRED_FIELDS, check_record
+
+ROOT = Path(__file__).resolve().parents[1]
+requires_sergio = pytest.mark.skipif(not (sergio_dir() / "SERGIO" / "sergio.py").is_file(),
+                                     reason="SERGIO clone absent (docs/DATA.md)")
+# 60 genes, not 12: `sample_graph`'s 20 master regulators need a bigger network than that, and
+# the point here is the wiring, which does not care how big the graph is. 20 micro-steps instead
+# of 1,000 and 4 cells instead of 32 are what make it a test rather than a run.
+TASK = ["task.n_genes=60", "task.micro_steps=20", "task.n_cells=4", "task.horizon=3",
+        "task.split_file=null"]
+
+
+def generate(data_root: Path, shard: int, n_plans: int) -> None:
+    out = subprocess.run(
+        [sys.executable, "scripts/gen_grn_data.py", "--mode", "data", "--graph-seed", "0",
+         "--n-genes", "60", "--n-plans", str(n_plans), "--shard", str(shard),
+         "--horizon", "3", "--micro-steps", "20", "--n-cells", "4", "--n-pool-cells", "8",
+         "--data-root", str(data_root), "--results-root", str(data_root / "results")],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr[-2000:]
+
+
+@pytest.fixture(scope="module")
+def data_root(tmp_path_factory):
+    root = tmp_path_factory.mktemp("rundata") / "grn60"
+    generate(root, shard=0, n_plans=40)          # plan indices 0-39: training
+    generate(root, shard=10000, n_plans=12)      # 120,000+: validation
+    return root
+
+
+def run_one(method: str, data_root: Path, results_root: Path, *extra: str) -> dict:
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+         "--method", method, "--seed", "0", "--smoke", "--wm-steps", "20", "--tb-steps", "10",
+         "--episodes", "2", "--data-root", str(data_root), "--results-root", str(results_root),
+         *extra, *TASK, "timing.timed_calls=5", "timing.warmup_calls=2"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
+    # rule B is its own method row, and so its own directory
+    row = method + ("_ruleB" if "B" in extra and "--rule" in extra else "")
+    path = results_root / "_smoke/e2e/GRN-60" / row / "seed_0.json"
+    assert path.is_file(), out.stdout[-2000:]
+    return json.loads(path.read_text())
+
+
+@requires_sergio
+@pytest.mark.parametrize("method", ["lf_gfn", "lf_cem", "lf_shoot"])
+def test_a_whole_run_writes_a_result_with_full_provenance(method, data_root, tmp_path):
+    rec = run_one(method, data_root, tmp_path)
+    assert all(f in rec for f in REQUIRED_FIELDS)
+    # the tree is dirty in a test run, and a smoke result is allowed to be
+    assert check_record(rec) == ["git_dirty=true (not allowed for final runs)"] or \
+           check_record(rec) == []
+    m = rec["metrics"]
+    for key in ("distance_mean", "log_reward_mean", "distance_ratio_to_start",
+                "val_end_point_relative", "plan_seconds_median", "n_episodes"):
+        assert key in m, key
+    assert m["n_episodes"] == 2
+    assert "success_rate" not in m          # no tau until ESC-003 is answered
+    assert "optimality_gap_log" not in m    # and no expert reward
+    assert all(isinstance(v, (int, float)) for v in m.values()), \
+        [k for k, v in m.items() if not isinstance(v, (int, float))]
+    assert len(rec["extra"]["per_episode"]["distance"]) == 2
+    assert rec["config"]["task"]["n_genes"] == 60
+
+
+@requires_sergio
+def test_the_two_execution_rules_give_two_result_files(data_root, tmp_path):
+    """Rule B is a different method row (`tab:grn` lists LF-GFN (S) and (B) separately)."""
+    run_one("lf_gfn", data_root, tmp_path)
+    rec_b = run_one("lf_gfn", data_root, tmp_path, "--rule", "B")
+    assert (tmp_path / "_smoke/e2e/GRN-60/lf_gfn/seed_0.json").is_file()
+    assert (tmp_path / "_smoke/e2e/GRN-60/lf_gfn_ruleB/seed_0.json").is_file()
+    assert rec_b["extra"]["rule"] == "B"
+
+
+@requires_sergio
+def test_the_diagnostics_are_opt_in_and_land_in_extra(data_root, tmp_path):
+    rec = run_one("lf_shoot", data_root, tmp_path, "--replay-target", "--oracle-shoot", "4")
+    assert rec["metrics"]["diagnostic_oracle_shoot_k"] == 4
+    assert "log_reward_target_replay_mean" in rec["metrics"]
+    assert len(rec["extra"]["diagnostic_oracle_shoot"]["distance"]) == 2
+    plain = run_one("lf_shoot", data_root, tmp_path / "plain")
+    assert "log_reward_target_replay_mean" not in plain["metrics"]
+    assert "diagnostic_oracle_shoot" not in plain["extra"]
