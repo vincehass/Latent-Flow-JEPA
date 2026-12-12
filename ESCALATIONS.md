@@ -2,7 +2,101 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-004 — the GRN-500 reward is numerically 0, so the "Opt. gap" column cannot be computed as specified  [OPEN]
+## ESC-006 — GRN-500's model reward spans ~380 nats, so trajectory balance cannot converge at any pre-registered beta  [OPEN]
+- Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_013_M1.5.md`
+- Trigger: E-5 (the remedy changes the **temperature** at which the pre-registered beta acts, and
+  without it `prop:tb`'s premise and **E5** (P4) cannot be tested at all)
+- What is blocked: the full-budget Fir LF-GFN runs, which VERIFY report 009 holds until TB
+  converges, and therefore Gate G1's GPU-h estimate. **Not** blocked: the world model, the data,
+  LF-CEM, LF-Shoot, rule B (its selection is an argmax, so the reward's scale cannot change it),
+  and every M1.1/M1.2/M1.4 item.
+- Two separate problems, and only the first is a bug:
+  1. **The offset** (VERIFY report 009's blocking issue). `log Z` started at 0 while GRN-500's
+     `log R_hat` is about -1,000, and Adam moves `log Z` by about `logz_lr` per step. **Fixed**
+     (D-31): `log Z` is now initialised from a uniform-batch estimate and re-centred at every
+     beta. Measured, `scripts/diagnose_tb_scale.py --mode offset`
+     (`results/_smoke/tb-scale-diagnostic/synthetic-9-plan-tree/trajectory_balance/seed_0.json`):
+     final TB loss **9.77e5 without** the baseline against **0.153 with** it, at `log R_hat` =
+     -1,000 +- 1 nat. On VERIFY's own check the three cases fall from **2.5e8 / 2.5e8 / 3.5e7** to
+     **915 / 510 / 513**.
+  2. **The spread**, which no fix on the `log Z` side can touch. TB asks the policy's log-probs to
+     represent `log R~ = beta * log R_hat`, so what it can fit is bounded by the *tempered*
+     dynamic range. Measured on the same 9-plan tree, final TB loss against that range:
+
+     | tempered range (nats) | 0.8 | 2.2 | 12.9 | 21.8 | 34.9 | 349.5 |
+     |---|---|---|---|---|---|---|
+     | TB loss, 2,000 steps | 0.034 | 0.153 | **0.512** | 0.008 | 2.39 | **915** |
+     | TB loss, 20,000 steps | 0.035 | 0.192 | 1.60 | 4.01 | 13.8 | 1353 |
+
+     Ten times the budget does not help and sometimes hurts, so this is not a step-count
+     question. The threshold VERIFY's check uses (1.0) is reached below roughly 15 nats.
+- **What the leftover loss is, and what it is not.** VERIFY 009 holds the GPU pilot because its
+  timing "would be measured on a sampler that has not converged". Measured, the sampler *has*
+  converged in the sense the paper's metrics use, and what has not converged is TB's own
+  log-probability bookkeeping on plans the policy has abandoned. At the scale of VERIFY's check
+  (tempered range 349 nats), over 5 training seeds
+  (`scripts/diagnose_tb_scale.py --mode sampler`, same result file):
+
+  | training seed | 0 | 1 | 2 | 3 | 4 |
+  |---|---|---|---|---|---|
+  | TB loss, final step | 915.4 | 35.8 | 24.8 | 51.6 | 20.0 |
+  | TB loss, mean of the last 200 steps | 603.2 | 661.8 | 690.9 | 724.8 | 723.9 |
+  | TB loss, max of the last 200 steps | 4,241 | 3,481 | 2,848 | 3,144 | 4,093 |
+  | regret of rule S, nats | 0.0002 | 0.0002 | 0.0002 | 0.0002 | 0.0002 |
+  | regret of rule B, nats | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 |
+  | fraction of 1,024 samples that are the optimal plan | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+
+  Three things follow. (a) The planner returns an **optimal** plan at every seed -- 0.0002 nats is
+  the float32 spacing at `log R_hat ~ -1,000`, not a gap -- so the GPU pilot's *timings* are not
+  measured on a broken sampler and are the same work whatever the reward's scale. (b) The final
+  TB loss is a single 64-trajectory batch from a heavy-tailed distribution (final step 20 to 915
+  across seeds while the tail mean is steady at 600-725), so a threshold on it is a noisy test;
+  a tail mean would be the stabler statistic. (c) What *is* genuinely lost is the premise of
+  `prop:tb` and everything that reads the sampler as **tempered** rather than as an argmax: E5's
+  NashConv-versus-`T sum_i log|A_i| / beta` bound (P4), trajectory diversity, effective rank, and
+  E3's prior-strength sweep. That is the part this escalation is about, and it is a scope
+  question, not a bug.
+- The measured dynamic range on GRN-500: across the 1,750 plans of one graph seed, the true
+  `log R` has median **-1,164.8** and maximum **-785.0**, i.e. a spread of about **380 nats**
+  (Fir job 10162070, the shard cost records). The model reward `log R_hat = -||D z_T - x*||^2` is
+  trained to match that scale, and `prop:endpoint` is about how closely. So `beta * log R_hat`
+  spans about **380 nats at beta = 1** and **6,100 nats at beta = 16**: the sampler's target is an
+  argmax at every beta the appendix lists, TB's residual stays in the hundreds, trajectory
+  diversity collapses, and E5's "measured NashConv against the bound `T sum_i log|A_i| / beta`,
+  Spearman with beta" has no range of beta to vary over.
+- What is needed, exactly: whether the GRN-500 model log-reward may be measured **per gene**.
+- Recommended answer: **divide the GRN-500 model log-reward by the number of genes**,
+  `log R_hat = -||D z_T - x*||^2 / G`, which is already implemented and off by default behind
+  `planner.log_reward_per_gene` in the three LF-GFN configs. Then the spread is 380/500 = 0.76
+  nats, `beta` in [1,16] spans a tempered range of 0.76 to 12 nats, and the measured TB loss at
+  that range is **0.5** -- below VERIFY's threshold. Reasons it is safe:
+  * it is a **strictly monotone** transform of the reward, so every plan's rank, rule B's best of
+    K, LF-CEM's elite set and LF-Shoot's argmax are **bit-for-bit unchanged**; only the GFlowNet's
+    sampling temperature changes, which is what beta is for;
+  * `app:metrics` already normalises the same quantity this way: CIPE is
+    "`(1/G)||x_hat_T - x_T||_2` for the double knockout";
+  * it is the planner-side counterpart of the answer Vincent already gave for ESC-004: that the
+    GRN-500 reward's dynamic range must be handled in log units rather than pretended away;
+  * equal treatment is preserved, because every method is given the same reward function.
+- Alternatives, with their costs:
+  1. *Keep the reward as stated.* Costs nothing, and LF-GFN still plans -- measured above, it
+     returns an optimal plan at every training seed. But `prop:tb`'s premise is false on GRN-500,
+     E5 (P4) and E3 degenerate, trajectory diversity and effective rank are reported for an
+     argmax, and the paper must say that the GRN-500 sampler is an argmax rather than the tempered
+     sampler it analyses.
+  2. *Lower beta.* Changes a pre-registered constant and does not work: even beta = 1 leaves 380
+     nats, worse than the 349-nat column measured above.
+  3. *More phase-2 steps.* Measured not to help (915 -> 1,353 at ten times the budget).
+  4. *Standardise `log R_hat` per start state by its measured spread.* Also a temperature change,
+     but data-dependent and not monotone across start states, so it would alter the amortised
+     planner's relative treatment of episodes. Not recommended.
+- Work continuing meanwhile: yes. D-31's baseline is in and tested, the per-gene option is wired
+  and defaults to the literal reward, and `scripts/diagnose_tb_scale.py` reproduces every number
+  above. The GPU pilot that Gate G1 needs is held, as VERIFY 009 directs; cost measurements that
+  do not depend on the sampler (phase-1 time per step, FLOPs, evaluation time) can still be made.
+- Answer (Vincent/ORCHESTRATOR, date):
+
+## ESC-004 — the GRN-500 reward is numerically 0, so the "Opt. gap" column cannot be computed as specified  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_006_M1.1.md`
 - Trigger: E-5 (a pre-registered **metric** cannot be produced as written)
 - What is blocked: the **Opt. gap** column of `tab:grn` and of `tab:twoagent`, and the
@@ -40,9 +134,9 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
      only, and the weakest option since the quantity is measurable in log units.
 - Work continuing meanwhile: yes. BUILD computes and stores `log_reward` per episode, which is
   sufficient for any of the four answers; no number is published until this is answered.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **Vincent, 2026-12-12 — recommendation accepted (ORCHESTRATOR instruction 006).** Recorded as D-30 and DEV-002, and extended to GRN-500-2A's NashConv by instruction 007 4 (`docs/PAPER_TODO.md` #7, #10).
 
-## ESC-003 — the GRN-500 "dynamic-programming expert" is intractable as specified  [OPEN]
+## ESC-003 — the GRN-500 "dynamic-programming expert" is intractable as specified  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_006_M1.1.md`
 - Trigger: E-5 (a pre-registered element — the expert that defines τ and `R̄*` — cannot be built
   as written). `prompts/BUILD.md` M1.1 says: "If an exact DP over the action space as specified is
@@ -80,9 +174,9 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 - Work continuing meanwhile: yes. M1.1 lands with the environment, the uniform plan generator and
   the compositional split; the expert is a separate commit once this is answered. `--source
   expert` is already an unimplemented option in `scripts/gen_grn_data.py` so the gap is visible.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **Vincent, 2026-12-12 — recommendation accepted (ORCHESTRATOR instruction 006).** Recorded as D-29 and DEV-001; the paper must call it a greedy oracle (`docs/PAPER_TODO.md` #9).
 
-## ESC-002 — committed text ties this public repo to the unpublished paper  [OPEN]
+## ESC-002 — committed text ties this public repo to the unpublished paper  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_005_stack-fixups.md`
 - Trigger: E-8 (text tying this repo to a submission, in a public repo)
 - What is blocked: nothing. This is pre-existing text on `main`, not something BUILD added.
@@ -109,7 +203,7 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
      must stay unlinkable until the paper is out, the options are to keep the name (and accept that
      the repo is attributable), or to hold the repo private until acceptance. Vincent's call.
 - Work continuing meanwhile: yes, all items. Nothing depends on this.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **Vincent, 2026-12-12 — recommendation accepted (ORCHESTRATOR instruction 006).** README line 2 replaced on `main` by ORCHESTRATOR; the `pyproject.toml` description change stands.
 
 ## ESC-001 — SERGIO is GPL-3.0 and this MIT repo is to be released with the paper  [CLOSED]
 - Raised by: BUILD, 2026-12-11, report `reports/build/2026-12-11_003_B0.3.md`

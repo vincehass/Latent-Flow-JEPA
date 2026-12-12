@@ -18,6 +18,7 @@ start states and `log Z` must be conditioned on `z_0` (`PlannerConfig.logz_head`
 from __future__ import annotations
 
 import inspect
+import math
 from dataclasses import dataclass
 
 import torch
@@ -36,6 +37,11 @@ class TBTrainConfig:
     grad_clip: float = GRAD_CLIP
     cosine_to_zero: bool = True
     log_every: int = 0
+    # D-31, the log Z baseline. `logz_batch` uniform plans are scored once before the loop (the
+    # world model is frozen in phase 2, so their untempered log R_hat never changes) and the
+    # baseline is recomputed from them at every beta.
+    init_logz: bool = True
+    logz_batch: int = 256
 
 
 def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
@@ -64,9 +70,37 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
     ])
     sched = (torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=cfg.steps, eta_min=0.0)
              if cfg.cosine_to_zero else None)
+    # ------------------------------------------------------------------ the log Z baseline
+    log_r_uniform = log_prior_uniform = None
+    if cfg.init_logz:
+        with torch.no_grad():
+            rows = (torch.randint(0, z0.shape[0], (cfg.logz_batch,), device=z0.device,
+                                  generator=generator) if pool
+                    else torch.zeros(cfg.logz_batch, dtype=torch.long, device=z0.device))
+            z_unif = z0[rows]
+            plans_unif = planner.sample_uniform(cfg.logz_batch, device=z0.device,
+                                                generator=generator)
+            log_r_uniform = _call(log_r_hat_fn, z_unif, plans_unif)
+            log_prior_uniform = (None if log_prior_fn is None
+                                 else _call(log_prior_fn, z_unif, plans_unif))
+
+    def logz_estimate(beta: float) -> float:
+        """`log Z ~ log N + logsumexp_b log R~(u_b) - log B` over uniform plans `u_b`.
+
+        `Z = sum_u R~(u) = N E_{u ~ uniform}[R~(u)]`, so a uniform batch gives an unbiased
+        estimate of `Z` and this is its log. `log N = -log_uniform()` is the log of the number of
+        complete plans. It is recomputed at every `beta` from the stored untempered rewards, which
+        is what "re-centre whenever beta changes" needs and costs no extra reward evaluations.
+        """
+        log_rt_u = tempered_log_reward(log_r_uniform, beta, log_prior_uniform, pc.prior_beta0)
+        return float(torch.logsumexp(log_rt_u, dim=0)
+                     - math.log(log_rt_u.shape[0]) - planner.log_uniform())
+
     history = []
     for step in range(cfg.steps):
         beta = planner.beta_at(step, cfg.steps)
+        if cfg.init_logz:
+            planner.set_logz_baseline(logz_estimate(beta))
         if pool:
             rows = torch.randint(0, z0.shape[0], (cfg.batch_size,), device=z0.device,
                                  generator=generator)
@@ -87,6 +121,7 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
         if sched is not None:
             sched.step()
         diag["step"], diag["beta"] = step, beta
+        diag["logz_baseline"] = float(planner.logz_baseline.sum())
         history.append(diag)
         if cfg.log_every and step % cfg.log_every == 0:
             print(f"step {step:6d} beta {beta:6.2f} tb {diag['tb_loss']:.5f} "

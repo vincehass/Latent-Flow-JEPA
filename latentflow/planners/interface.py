@@ -50,15 +50,23 @@ def _frozen_step(model: WorldModel):
     return step
 
 
-def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, device=None):
+def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, device=None,
+                     per_gene: bool = False):
     """`log R_hat(z_0, u) = -||D g(z_0, u) - x*||^2`, as a callable `(z0, plans) -> (B,)`.
 
     Accepts `z0` of shape (B, d) or (d,) and `plans` (B, T, N). With `use_variance`, subtracts
     `tr(D Sigma_omega D^T)` -- `prop:endpoint`(c)'s variance-aware reward, which needs a model
     whose variance head is enabled.
+
+    `per_gene` divides the whole log-reward by the observation width, i.e. it measures the squared
+    error **per gene**, as `app:metrics`'s CIPE already does with `(1/G)||x_hat_T - x_T||`. It is
+    a strictly monotone transform, so it changes no plan's rank and no argmax, but it does change
+    the temperature `beta` acts at -- which is why it is **off** by default and waits on ESC-006.
+    Switch it with `planner.log_reward_per_gene` in a method config.
     """
     device = device or next(model.parameters()).device
     x_star_t = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
+    scale = float(x_star_t.reshape(-1).shape[0]) if per_gene else 1.0
 
     def log_r(z0: torch.Tensor, plans: torch.Tensor) -> torch.Tensor:
         z0 = z0.reshape(1, -1) if z0.dim() == 1 else z0
@@ -67,7 +75,7 @@ def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, devi
         with torch.no_grad():
             z_T = model.rollout(z0, plans)
             sigma = model.predicted_variance(z0, z_T=z_T) if use_variance else None
-            return model.log_reward(z_T, x_star_t, sigma_diag=sigma)
+            return model.log_reward(z_T, x_star_t, sigma_diag=sigma) / scale
 
     return log_r
 
@@ -96,7 +104,8 @@ def start_latents(model: WorldModel, observations, batch_size: int = 512,
 def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
                       planner_cfg: PlannerConfig | dict | None = None,
                       tb_cfg: TBTrainConfig | None = None, use_variance: bool = False,
-                      generator: torch.Generator | None = None) -> tuple[GFlowNetPlanner, list]:
+                      generator: torch.Generator | None = None,
+                      per_gene: bool = False) -> tuple[GFlowNetPlanner, list]:
     """Phase 2 on a pool of start latents: train the planner once, for reuse (`app:cost`).
 
     The planner's `step_fn` is the frozen predictor, which is what makes a centralised head see
@@ -109,7 +118,7 @@ def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
         cfg = replace_logz_head(cfg)
     planner = GFlowNetPlanner(cfg, step_fn=_frozen_step(model)).to(pool.device)
     history = train_tb(planner, pool, model_log_reward(model, x_star, use_variance,
-                                                       pool.device),
+                                                       pool.device, per_gene=per_gene),
                        tb_cfg, generator=generator)
     return planner, history
 

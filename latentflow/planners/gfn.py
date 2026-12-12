@@ -163,6 +163,14 @@ class GFlowNetPlanner(nn.Module):
 
         # log Z per agent, so log Z = sum_i log Z^i holds exactly (lem:localglobal).
         self.log_z_per_agent = nn.Parameter(torch.zeros(n))
+        # A **non-learned** offset, split equally over the agents, set from a batch estimate of
+        # log Z before phase 2 and re-centred as beta anneals (D-31). Without it, log Z starts at
+        # 0 while GRN-500's log R~ is about -16,000 at beta=16, and Adam moves log Z by about
+        # `logz_lr` per step: 2,000 steps cover 20 nats of the 16,000 needed, so the TB residual
+        # is a constant offset and `prop:tb`'s premise L_TB -> 0 is unreachable (VERIFY report
+        # 009). A buffer, not a parameter: it carries no gradient and the learned terms above fit
+        # only the remainder.
+        self.register_buffer("logz_baseline", torch.zeros(n))
         # amortised: log Z^i(z_0). The parameter above stays as the head's offset, so a planner
         # with the head still satisfies log Z = sum_i log Z^i, and so that loading a
         # parameter-only checkpoint into a head planner starts from the same value.
@@ -204,11 +212,11 @@ class GFlowNetPlanner(nn.Module):
         """
         if self.logz_net is not None:
             raise AttributeError("this planner's log Z depends on z_0: use log_z_of(z0)")
-        return self.log_z_per_agent.sum()
+        return (self.logz_baseline + self.log_z_per_agent).sum()
 
     def log_z_per_agent_of(self, z0: torch.Tensor) -> torch.Tensor:
         """(B, N) per-agent `log Z^i`, conditioned on `z_0` when there is a head."""
-        base = self.log_z_per_agent[None, :]
+        base = (self.logz_baseline + self.log_z_per_agent)[None, :]
         if self.logz_net is None:
             return base.expand(z0.shape[0], -1)
         return base + self.logz_net(z0)
@@ -216,6 +224,23 @@ class GFlowNetPlanner(nn.Module):
     def log_z_of(self, z0: torch.Tensor) -> torch.Tensor:
         """(B,) `log Z(z_0) = sum_i log Z^i(z_0)` (`lem:localglobal` holds by construction)."""
         return self.log_z_per_agent_of(z0).sum(dim=-1)
+
+    def set_logz_baseline(self, value) -> None:
+        """Set the non-learned `log Z` offset from a scalar estimate of `log Z` (D-31).
+
+        A scalar is split equally over the agents, so `log Z = sum_i log Z^i` still holds and no
+        agent is singled out; a per-agent tensor is taken as given.
+        """
+        with torch.no_grad():
+            v = torch.as_tensor(value, dtype=self.logz_baseline.dtype,
+                                device=self.logz_baseline.device)
+            if v.numel() == 1:
+                self.logz_baseline.fill_(float(v) / self.cfg.n_agents)
+            elif v.numel() == self.cfg.n_agents:
+                self.logz_baseline.copy_(v.reshape(-1))
+            else:
+                raise ValueError(f"expected a scalar or {self.cfg.n_agents} values, "
+                                 f"got {tuple(v.shape)}")
 
     def logz_parameters(self) -> list:
         """The parameters `tab:hparams` gives their own learning rate `logz_lr`."""
@@ -384,7 +409,7 @@ class GFlowNetPlanner(nn.Module):
         if z0 is None:
             if self.logz_net is not None:
                 raise ValueError("an amortised planner's per-agent log Z needs z0")
-            log_z_i = self.log_z_per_agent[None, :]
+            log_z_i = (self.logz_baseline + self.log_z_per_agent)[None, :]
         else:
             log_z_i = self.log_z_per_agent_of(z0)
         return log_z_i + log_prob_per_agent - log_reward[:, None] / n
