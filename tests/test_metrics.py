@@ -17,11 +17,15 @@ import pytest
 from latentflow.envs.coordination import CoordinationGame
 from latentflow.eval import (
     amortised_cost,
+    benjamini_hochberg,
     break_even_calls,
     cipe,
     cjas,
     count_flops,
+    de_gene_f1,
+    de_genes,
     effective_rank,
+    f1_from_masks,
     finite_difference_jacobian,
     nashconv,
     nashconv_from_samplers,
@@ -407,3 +411,92 @@ def test_flop_counting_is_a_profiler_count_not_an_analytic_one():
 
     a = torch.randn(1024)
     assert count_flops(lambda: a + a)["flops"] == 1024
+
+
+# ---------------------------------------------------------------------------- DE-gene F1
+def test_benjamini_hochberg_reproduces_the_paper_that_defines_it():
+    """`app:metrics` cites Benjamini--Hochberg (1995) by name. Table 1 of that paper lists 15
+    p-values and rejects four at q = 0.05; an implementation that disagrees with its own source
+    is not the procedure the appendix pre-registered."""
+    p = np.array([0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0278, 0.0298, 0.0344, 0.0459,
+                  0.3240, 0.4262, 0.5719, 0.6528, 0.7590, 1.000])
+    mask = benjamini_hochberg(p, 0.05)
+    assert int(mask.sum()) == 4
+    assert np.allclose(np.sort(p[mask]), [0.0001, 0.0004, 0.0019, 0.0095])
+
+
+def test_benjamini_hochberg_is_step_up_not_first_failure():
+    """The common mistake is to stop at the first p-value above the line. BH rejects everything
+    up to the *largest* k that passes, so a small p-value after a large one is still rejected."""
+    p = np.array([0.001, 0.9, 0.004])        # thresholds 0.0167, 0.0333, 0.05 at m=3
+    assert benjamini_hochberg(p, 0.05).tolist() == [True, False, True]
+    assert benjamini_hochberg(np.array([]), 0.05).shape == (0,)
+
+
+def test_benjamini_hochberg_controls_the_false_discovery_rate_under_the_null():
+    """With every hypothesis true, the expected proportion of rejections is at most q. This is
+    the property the metric rests on, so it is measured rather than assumed."""
+    rng = np.random.default_rng(0)
+    rejected = 0
+    trials, m = 400, 50
+    for _ in range(trials):
+        rejected += int(benjamini_hochberg(rng.uniform(size=m), 0.05).sum())
+    # under the complete null, E[rejections]/m <= q = 0.05, with room for Monte-Carlo noise
+    assert rejected / (trials * m) < 0.05
+
+
+def test_de_genes_finds_the_genes_that_actually_moved():
+    rng = np.random.default_rng(1)
+    n_cells, n_genes = 60, 20
+    control = rng.normal(size=(n_cells, n_genes))
+    perturbed = rng.normal(size=(n_cells, n_genes))
+    moved = [2, 7, 13]
+    perturbed[:, moved] += 4.0
+    mask = de_genes(perturbed, control)
+    assert mask[moved].all(), "a gene shifted by 4 sd was not called DE"
+    # the other 17 genes are null; BH at 0.05 should call almost none of them
+    assert int(mask.sum()) - len(moved) <= 1
+
+
+def test_de_genes_treats_a_constant_gene_as_not_significant():
+    """A gene that never varies gives scipy a NaN p-value. NaN must not propagate into the mask
+    as a rejection: "no rank information" means "no evidence", not "significant"."""
+    cells = np.ones((10, 4))
+    mask = de_genes(cells, cells.copy())
+    assert not mask.any()
+
+
+def test_de_gene_f1_is_one_when_the_prediction_recovers_the_true_set():
+    """Both populations are built by shifting the control, so the only genes that differ from it
+    are the ones shifted. Drawing them independently instead leaves chance false positives in the
+    *true* set -- with 12 genes at BH 0.05 the first attempt at this test picked up one -- and
+    then the metric is being compared against a noisy label rather than a known answer.
+    """
+    rng = np.random.default_rng(2)
+    n_cells, n_genes = 80, 12
+    control = rng.normal(size=(n_cells, n_genes))
+    true = control.copy()
+    true[:, [1, 5]] += 5.0
+    # a prediction that is wrong about the *values* but right about which genes moved
+    predicted = control.copy()
+    predicted[:, [1, 5]] += 9.0
+    assert de_gene_f1(predicted, true, control) == pytest.approx(1.0)
+    # and one that moves the wrong genes scores 0, though its CIPE could be similar
+    wrong = control.copy()
+    wrong[:, [2, 8]] += 9.0
+    assert de_gene_f1(wrong, true, control) == pytest.approx(0.0)
+    # half right: precision 1/2, recall 1/2, so F1 = 1/2
+    half = control.copy()
+    half[:, [1, 8]] += 9.0
+    assert de_gene_f1(half, true, control) == pytest.approx(0.5)
+
+
+def test_f1_calls_two_empty_sets_a_perfect_match():
+    """A method that correctly says "nothing responded" is right, not undefined."""
+    empty = np.zeros(5, dtype=bool)
+    assert f1_from_masks(empty, empty) == 1.0
+    one = empty.copy()
+    one[0] = True
+    assert f1_from_masks(one, empty) == 0.0
+    assert f1_from_masks(empty, one) == 0.0
+    assert f1_from_masks(one, one) == 1.0
