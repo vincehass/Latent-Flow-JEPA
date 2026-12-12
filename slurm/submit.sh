@@ -12,7 +12,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source slurm/fir.env
-
 # Guard on the VALUE, not on the file: slurm/fir.env itself contains the literal
 # "<FIR_ACCOUNT>" as a fallback, so grepping the file always matched and every submission
 # was refused (VERIFY report 003, blocking issue 2).
