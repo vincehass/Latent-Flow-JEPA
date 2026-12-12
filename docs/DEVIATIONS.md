@@ -66,3 +66,84 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   extended to NashConv by instruction 007 4.
 - Paper text to update: `docs/PAPER_TODO.md` #7, #10 and #12.
 
+
+## DEV-003 — what the four external baselines are given that their papers do not specify
+- Item / experiment: M2.1; Main-1 (`tab:grn`), Main-3 (`tab:twoagent`), Main-4 (`tab:robust`) --
+  every table with an HWM, SIGReg-WM, PLDM or LatDiff row.
+- Appendix says: "External baselines are re-implemented with our encoder size and the same search
+  budget. Their method-specific settings ... are tuned in ranges taken from the respective
+  papers" (`app:impl`). It does not say what to do where a paper specifies nothing that our task
+  needs.
+- We do instead, and why: five additions, each given to **all four baselines on the same terms**,
+  with the full provenance of every published value in `docs/BASELINES.md`.
+  1. **Our linear read-out `D`, at the shared weight `eta`.** No baseline's paper has one;
+     `prop:endpoint`(c)'s reward `R_hat = exp(-||D z_T_hat - x*||^2)` does. Without it no baseline
+     could be scored on any column. Trained on the detached end embedding, exactly as ours is.
+  2. **MPPI's exploration noise becomes a categorical mixing rate.** `sobal2025pldm`'s MPPI has
+     `sigma = 5`, a continuous action-noise scale with no meaning when the action is a choice of
+     one gene out of `n_genes + 1`. The proposal distribution and the exponentially weighted
+     update carry over unchanged; the width becomes `explore_mix`, searched in {0, 0.1, 0.3}. The
+     alternative -- dropping PLDM on every discrete task -- would change `tab:grn`, which is E-5.
+  3. **LatDiff is given LF-CEM's planner.** `ding2024diffusion` has none: DWM trains a critic for
+     an offline-RL actor from reward-labelled data -- its diffusion model replaces the critic's value
+     estimate and leaves the actor's objective alone (Sec. 4.2; given as a paraphrase because
+     VERIFY report 012 could not find in v2 the sentence an earlier version of this entry quoted
+     as verbatim) -- and GRN-500 is reward-free and goal-conditioned. LF-CEM's planner at
+     LF-CEM's settings leaves the diffusion world model as the only difference between the two
+     rows.
+  4. **LatDiff predicts the end latent, not a state-reward sequence**, and diffuses a *whitened*
+     target with the predicted `x^(0)` clipped to 4 standard deviations. The paper diffuses
+     normalised observations and clips `x^(0)`; a latent has no fixed scale, so the whitening
+     statistics are measured as EMAs over training. This is not cosmetic: unclipped, the strided
+     reverse process amplifies by about `sqrt(1/alpha_bar)` per pass and the first GRN-40 smoke
+     measured a relative end-point error of **3.2e16**, against **1.72** with the fix (build
+     report 015).
+  5. **SIGReg-WM and PLDM are scored against their own prediction target.** Neither paper has an
+     EMA target encoder, so `WorldModel.prediction_target` lets each report
+     `end_point_relative` against the embedding it was trained on. Without it, D-18's tuning
+     criterion would select on the distance to an encoder the model never reads.
+- Effect on any number or prediction: no pre-registered element changes -- same methods, same
+  metrics, same 20-configuration budget, same episodes. Two caveats the write-up must carry.
+  (a) `tab:grn`'s HWM row is a **two-level model whose hierarchy is trained through the end point
+  only**, because GRN-500's data is start-end pairs (`app:tasks`) and no method gets intermediate
+  supervision there; on that task `gamma_tf` and `gamma_roll` are the same knob
+  (`tests/test_baselines.py::test_on_start_end_data_hwms_two_loss_coefficients_act_identically`),
+  and the hierarchy does its work at planning time. Maze2D and PushT (M3.1) carry full
+  trajectories and train the hierarchy as published. (b) HWM's macro length is searched over
+  {1, 2, 3}, the whole feasible range at horizon 5, not over the paper's segment lengths, which
+  have no analogue at that horizon.
+- Approved by: **D-5: approved by ORCHESTRATOR 2026-12-12 (instruction 009), subject to VERIFY on
+  #9.** The ranges in `docs/BASELINES.md` are approved for Main-1 tuning on the condition that
+  VERIFY confirms each cited source while reviewing #9.
+- **The six ranges chosen by us** (instruction 009 3: every range not stated in the source
+  paper gets its own line here). None of these is a paper value; each is BUILD's choice, and the
+  reason it had to be one is given:
+  | system | setting | range chosen by us | why the paper does not give one |
+  |---|---|---|---|
+  | SIGReg-WM | SIGReg weight lambda | {0.01, 0.09, 0.1, 0.2} | the paper tuned by bisection and printed an interval, not a grid |
+  | PLDM | alpha, beta, delta, omega | see `docs/BASELINES.md` | the paper gives **per-dataset** values (App. J.2 Tables 13-18) and no search range. Stronger than the other rows: the table *values* are unverified too, so the defaults are BUILD proposals as well as the grids -- see DEV-003's note below and `docs/PAPER_TODO.md` row 19 |
+  | PLDM | `explore_mix` | {0.0, 0.1, 0.3} | MPPI's sigma = 5 is a continuous noise scale with no categorical analogue (3 below) |
+  | HWM | macro length | {1, 2, 3} | the published segment lengths (0.33-4 s, 25-70 steps, 60 steps) have no analogue at horizon 5 |
+  | HWM | hierarchy depth | {flat, 2-level} | the paper is two-level everywhere and reports no depth sweep |
+  | LatDiff | guidance omega | {1.0, 1.5, 3.0} | Algorithm 2 lists omega as a hyperparameter without giving a value |
+- **What VERIFY report 012 changed here (2026-12-12).** The entry above is unchanged in substance;
+  three things in PLDM's implementation were wrong and are fixed on this branch, and the write-up
+  inherits them:
+  1. The objective had a **sixth term**, `lambda L_time-var`, that no version of
+     `sobal2025pldm` has. Removed. It had its own coefficient and its own search grid, so until
+     this fix the PLDM row would have measured a method nobody published -- a worse fault than any
+     range in the table above, because it was invisible in the citations.
+  2. `L_sim` was **unsquared**, matching v2 eq. (3.3) verbatim; v4 eq. (3) squares it. We follow
+     v4 and say so, since a reader holding v2 sees a different equation.
+  3. The coefficients cited **Tables 9-12**; they are in **App. J.2 Tables 13-18**, and `omega`'s
+     value of 1.0 is in none of them (Two-Rooms' is 0). Corrected, and the whole coefficient block
+     is now marked unverified, because neither BUILD nor VERIFY has read those tables as source
+     text -- both read the same extraction.
+  Two contradictions *inside* the paper were found in the process and are resolved in favour of
+  the formula over the prose: `L_var`'s variance is over the batch, as
+  `Var(Z_{t,:,j})` gives it, not over time as the prose says; and `L_cov`'s off-diagonals are
+  squared, since the rendered formula has lost superscripts and an unsquared signed sum is
+  unbounded below. Both are in `docs/PAPER_TODO.md`, not silently resolved.
+- Paper text to update: `app:impl`'s `\TODO{list ranges}` (fill from `docs/BASELINES.md`), plus a
+  sentence in Main-1's setup saying that GRN-500 supervises the end point only, so HWM's
+  hierarchy is trained through it.

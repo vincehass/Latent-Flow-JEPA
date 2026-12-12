@@ -1,0 +1,41 @@
+# SIGReg-WM, after `maes2026lewm` (LeWorldModel, arXiv:2603.19312). Item M2.1.
+#
+# `app:impl`: "External baselines are re-implemented with our encoder size and the same search
+# budget. Their method-specific settings (... SIGReg weight and number of projections ...) are
+# tuned in ranges taken from the respective papers."
+#
+# Every range below cites the paper it is taken from; see `docs/BASELINES.md` for the full
+# provenance, including which values are verbatim and which are read off an ablation figure.
+method:
+  name: sigreg_wm
+  external: true
+  source: maes2026lewm
+  execution: [S]            # one planning call; CEM has no rule B
+world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml -- that is the point
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0   # our read-out, kept for every baseline (docs/DEVIATIONS.md)
+  vc_gamma: 0.0             # the paper's anti-collapse term is SIGReg, not VICReg
+  info_lambda: 0.0          # no intervention-information term: that is ours
+  ema: 0.996                # unused; the paper has no EMA (Sec. 3.1, verbatim)
+  variance_head: false
+baseline:
+  # Sec. 3.1, verbatim: "we use M=1024 projections and lambda=0.1".
+  n_projections: 1024
+  sigreg_weight: 0.1
+  bandwidth: 0.1            # the lambda of w(t) = exp(-t^2 / 2 lambda^2), App. A
+  n_nodes: 32               # App. A gives the grid [0.2, 4] but not the node count
+  # App. B, verbatim: "a CEM solver with 300 sampled action sequences per iteration and perform
+  # 30 optimization steps. At each step, the top 30 candidates are selected as elites."
+  population: 300
+  iterations: 30
+  elite_fraction: 0.1
+search_space:
+  # App. G Fig. 16: "Success rate remains above 80% across a wide range of values
+  # (lambda in [0.01,0.2]), peaking near lambda=0.09". The paper searched by bisection, not on a
+  # grid, so the grid is BUILD's (D-5) and spans the published interval and its default.
+  baseline.sigreg_weight: [0.01, 0.09, 0.1, 0.2]
+  # Sec. 4.3 / App. G Fig. 15: performance is "largely unaffected" by the number of projections.
+  # The ablated values are not printed, so the grid brackets the stated default.
+  baseline.n_projections: [256, 1024]

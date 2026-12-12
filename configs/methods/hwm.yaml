@@ -1,0 +1,45 @@
+# HWM, after `zhang2026hwm` (arXiv:2604.03208, CoRL 2026). Item M2.1.
+#
+# `app:impl` names "HWM hierarchy depth and macro-action length" as the settings to tune. The
+# paper has exactly two levels everywhere (Sec. 2) and reports no depth sweep, so "hierarchy
+# depth" is searched over the only two values the paper instantiates: flat and two-level.
+method:
+  name: hwm
+  external: true
+  source: zhang2026hwm
+  execution: [S]
+world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  vc_gamma: 0.0             # App. A.4 applies VICReg to the Maze low level only, via PLDM
+  info_lambda: 0.0
+  ema: 0.996
+  variance_head: false
+baseline:
+  # App. A.4: the Maze macro-action is 8-D; Sec. 3.1: Franka's is 4-D.
+  macro_dim: 8
+  macro_length: 2           # {1, 2, 3} is the feasible range at GRN-500's horizon of 5
+  # Tables 6-8: (gamma_tf, gamma_roll) is (1,1) on Franka's low level, (1,0) on Push-T, (0,1) on
+  # Maze. On start-end data the two terms coincide (see latentflow/baselines/hwm.py).
+  gamma_tf: 1.0
+  gamma_roll: 0.0
+  # Table 10, Push-T d=25, hierarchical CEM: High 10 elites / 20 iterations / 900 samples;
+  # Low 10 elites / 30 iterations / 300 samples; Var EMA 0.
+  high_samples: 900
+  high_iterations: 20
+  high_elites: 10
+  low_samples: 300
+  low_iterations: 30
+  low_elites: 10
+  variance_ema: 0.0
+search_space:
+  # The paper's waypoint counts per segment, N in {3,5,7} (App. A.2-A.4), and its Maze stride
+  # ablation (Table 14: strides 6, 8, 10, 12, 14 over a 60-step segment) have no literal
+  # analogue at horizon 5; macro_length 1 is the flat model, 5 one macro for the whole plan.
+  baseline.macro_length: [1, 2, 3]
+  baseline.macro_dim: [4, 8]
+  baseline.gamma_roll: [0.0, 1.0]
+  # Table 10's variance-EMA column takes 0, 0.8 and 0.9 across the Push-T distances.
+  baseline.variance_ema: [0.0, 0.8, 0.9]
