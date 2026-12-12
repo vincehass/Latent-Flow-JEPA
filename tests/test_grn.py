@@ -16,6 +16,7 @@ from latentflow.envs.grn import (
     N_CELLS,
     GRNGraph,
     action_to_gene,
+    draw_start_cells,
     hill,
     initial_cells,
     integrate,
@@ -26,6 +27,7 @@ from latentflow.envs.grn import (
     rollout_plan,
     sample_graph,
     sample_uniform_plan,
+    start_state_pool,
 )
 from latentflow.envs.sergio_loader import sergio_dir
 
@@ -259,6 +261,49 @@ def test_averaging_cells_shrinks_the_profile_noise(small_graph):
     per_cell = np.linalg.norm(cells - small_graph.steady_state, axis=1).mean()
     pooled = np.linalg.norm(profile(cells) - small_graph.steady_state)
     assert pooled < 0.5 * per_cell
+
+
+# ----------------------------------------------------------------------------- start states
+def test_start_states_vary_across_episodes(small_graph):
+    """D-17: `o_0` is a draw from the unperturbed stationary distribution, not one fixed profile.
+
+    `app:tasks` stores `(o_0, a_{0:4}, o_5)` per plan and says the expert "depends only on `o_0`
+    and the fixed graph"; `app:metrics` averages CJAS over "1,000 test start states". All three
+    need `o_0` to vary.
+    """
+    pool = start_state_pool(small_graph, 0, n_pool=128, burn_in=300)
+    assert pool.shape == (128, small_graph.n_genes)
+    assert pool.std(axis=0).mean() > 0.1                   # the pool has spread
+    rng = np.random.default_rng(0)
+    a, b = draw_start_cells(pool, rng, 32), draw_start_cells(pool, rng, 32)
+    assert a.shape == b.shape == (32, small_graph.n_genes)
+    assert not np.array_equal(a, b)
+    rel = np.linalg.norm(profile(a) - profile(b)) / np.linalg.norm(profile(a))
+    assert 0.01 < rel < 0.5                                # different, but the same system
+
+
+def test_start_state_pool_is_deterministic_given_the_seed(small_graph):
+    a = start_state_pool(small_graph, 3, n_pool=64, burn_in=100)
+    b = start_state_pool(small_graph, 3, n_pool=64, burn_in=100)
+    c = start_state_pool(small_graph, 4, n_pool=64, burn_in=100)
+    assert np.array_equal(a, b) and not np.array_equal(a, c)
+
+
+def test_draw_start_cells_refuses_to_oversample_the_pool(small_graph):
+    pool = start_state_pool(small_graph, 0, n_pool=16, burn_in=50)
+    with pytest.raises(ValueError):
+        draw_start_cells(pool, np.random.default_rng(0), n_cells=17)
+
+
+def test_a_rollout_from_a_drawn_start_state_keeps_the_gene_count(small_graph):
+    pool = start_state_pool(small_graph, 0, n_pool=64, burn_in=100)
+    start = draw_start_cells(pool, np.random.default_rng(1), 8)
+    cells, _ = rollout_plan(small_graph, np.zeros((5, 1), dtype=int),
+                            np.random.default_rng(2), x0=start, micro_steps=50, n_cells=8)
+    assert cells.shape == (8, small_graph.n_genes)
+    with pytest.raises(ValueError):
+        rollout_plan(small_graph, np.zeros((5, 1), dtype=int), np.random.default_rng(2),
+                     x0=np.zeros((8, small_graph.n_genes + 1)), micro_steps=5)
 
 
 # ------------------------------------------------------------------------------------- reward

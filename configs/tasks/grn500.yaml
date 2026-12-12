@@ -9,3 +9,6 @@ task:
   n_val_plans: 5000
   expert_fraction: 0.5
   compositional_holdout_pairs: 1650
+  split_file: data/splits/grn500_compositional.npz   # D-22: held-out pairs never
+                                                     # appear together in training
+  n_cells: 32               # cells per condition (D-14)

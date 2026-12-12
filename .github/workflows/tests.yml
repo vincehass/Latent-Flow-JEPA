@@ -13,4 +13,5 @@ jobs:
           python-version: "3.11"
       - run: pip install --index-url https://download.pytorch.org/whl/cpu torch
       - run: pip install -e ".[dev]"
+      - run: bash scripts/setup_third_party.sh
       - run: pytest -q

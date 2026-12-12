@@ -1,5 +1,5 @@
 # Latent-Flow-JEPA
-We study planning in this end-point, combinatorial regime and make four contributions.
+Research code: latent world models trained from start and end observations, with a factored GFlowNet planner, plus the scripts and protocol that run its experiments.
 
 The paper source is kept locally, not in this public repo (see `paper/README.md`). This repo holds the code, the experiment protocol and the prompts for the three-agent loop.
 
