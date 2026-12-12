@@ -250,10 +250,14 @@ def main() -> None:
                                 max_examples=None if split_file is not None else n_val,
                                 **load_kw)
     stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
+    # Per-process workdir: the graph itself is a function of the seed alone, but several runs of
+    # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
+    # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
+    tag = os.environ.get("SLURM_JOB_ID") or f"pid{os.getpid()}"
     graph = sample_graph(args.seed, n_genes=n_genes,
                          mean_in_degree=int(task["mean_in_degree"]),
                          workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
-                         / f"scratch/grn_graph_run_{args.seed}")
+                         / f"scratch/grn_graph_run_{args.seed}_{tag}")
     stage(f"graph has {graph.n_edges} edges; integrating the start-state pool")
     pool = start_state_pool(graph, args.seed, burn_in=micro_steps)
 
