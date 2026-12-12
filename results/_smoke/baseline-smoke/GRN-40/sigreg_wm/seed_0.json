@@ -1,0 +1,276 @@
+{
+  "config": {
+    "baseline": {
+      "bandwidth": 0.1,
+      "elite_fraction": 0.1,
+      "high_iterations": 3,
+      "high_samples": 64,
+      "iterations": 3,
+      "low_iterations": 3,
+      "low_samples": 32,
+      "n_nodes": 32,
+      "n_projections": 1024,
+      "n_samples": 64,
+      "population": 64,
+      "sigreg_weight": 0.1
+    },
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "execution": [
+        "S"
+      ],
+      "external": true,
+      "name": "sigreg_wm",
+      "source": "maes2026lewm"
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20
+    },
+    "results_root": "results",
+    "search_space": {
+      "baseline.n_projections": [
+        256,
+        1024
+      ],
+      "baseline.sigreg_weight": [
+        0.01,
+        0.09,
+        0.1,
+        0.2
+      ]
+    },
+    "seed": 0,
+    "task": {
+      "compositional_holdout_pairs": 1650,
+      "expert_fraction": 0.5,
+      "hill_range": [
+        2,
+        4
+      ],
+      "horizon": 5,
+      "mean_in_degree": 4,
+      "micro_steps": 60,
+      "n_cells": 4,
+      "n_genes": 40,
+      "n_train_plans": 30000,
+      "n_val_plans": 5000,
+      "name": "grn500",
+      "split_file": null
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "world_model": {
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "info_lambda": 0.0,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "variance_head": false,
+      "vc_gamma": 0.0
+    }
+  },
+  "config_hash": "09401f9b3798",
+  "created": "2026-12-12T19:57:15+0200",
+  "device": "mps",
+  "experiment": "baseline-smoke",
+  "extra": {
+    "data_provenance": {
+      "n_shards": 1,
+      "shard_split_sha256_values": [],
+      "shards_without_split_sha256": 1,
+      "shards_without_split_sha256_names": [
+        "shard_0.npz"
+      ],
+      "split_sha256_applied": ""
+    },
+    "data_root": "/private/tmp/claude-501/s/564899930721/scratchpad/smoke20/data",
+    "device_report": {
+      "components": {
+        "world_model": "mps:0"
+      },
+      "cuda_available": false,
+      "mps_available": true,
+      "platform": "macOS-26.7.3-arm64-arm-64bit",
+      "torch": "2.15.0"
+    },
+    "graph_n_edges": 80,
+    "per_episode": {
+      "distance": [
+        19.407109314049315,
+        15.618346311145405
+      ],
+      "distance_start": [
+        17.749277433982254,
+        18.79341022264442
+      ],
+      "log_reward": [
+        -376.6358919274596,
+        -243.93274149486933
+      ],
+      "log_reward_start": [
+        -315.0368494284716,
+        -353.1922677965958
+      ],
+      "plans": [
+        [
+          37,
+          24,
+          38,
+          40,
+          31
+        ],
+        [
+          33,
+          36,
+          16,
+          16,
+          6
+        ]
+      ]
+    },
+    "phase2_curves": {},
+    "rule": "S",
+    "target_plan": [
+      33,
+      38,
+      9,
+      28,
+      22
+    ],
+    "timing": {
+      "device": {
+        "components": {
+          "world_model": "mps:0"
+        },
+        "cuda_available": false,
+        "mps_available": true,
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "torch": "2.15.0"
+      },
+      "iqr_s": 0.0007379272865364328,
+      "max_s": 0.00629616598598659,
+      "mean_s": 0.005298252005013637,
+      "median_s": 0.0052155834855511785,
+      "min_s": 0.0047279170248657465,
+      "n_calls": 20,
+      "n_warmup": 10,
+      "q25_s": 0.004950978982378729,
+      "q75_s": 0.0056889062689151615
+    },
+    "wm_history_tail": [
+      {
+        "decoder": 1391.2744140625,
+        "end_point": 0.9381523132324219,
+        "grad_norm": 30.147077560424805,
+        "lr": 1.1418070123306985e-05,
+        "sigreg": 5.777314981969539e-06,
+        "step": 35,
+        "total": 1392.2125244140625
+      },
+      {
+        "decoder": 1384.79541015625,
+        "end_point": 0.915489912033081,
+        "grad_norm": 29.747228622436523,
+        "lr": 7.341522555726967e-06,
+        "sigreg": 5.814702490170021e-06,
+        "step": 36,
+        "total": 1385.7109375,
+        "val_end_point": 0.0,
+        "val_end_point_relative": 0.0
+      },
+      {
+        "decoder": 1395.7803955078125,
+        "end_point": 0.9363614320755005,
+        "grad_norm": 29.50815773010254,
+        "lr": 4.1445119403485155e-06,
+        "sigreg": 5.80321102461312e-06,
+        "step": 37,
+        "total": 1396.716796875
+      },
+      {
+        "decoder": 1386.4580078125,
+        "end_point": 0.9152589440345764,
+        "grad_norm": 29.534730911254883,
+        "lr": 1.8467489107293506e-06,
+        "sigreg": 5.822642378916498e-06,
+        "step": 38,
+        "total": 1387.373291015625
+      },
+      {
+        "decoder": 1392.79296875,
+        "end_point": 0.9282249808311462,
+        "grad_norm": 29.619943618774414,
+        "lr": 4.623999400308054e-07,
+        "sigreg": 5.738792879128596e-06,
+        "step": 39,
+        "total": 1393.72119140625
+      }
+    ]
+  },
+  "git_dirty": true,
+  "git_sha": "51327b5daa9d848f2739f03c613260f43d9863c5",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "sigreg_wm",
+  "metrics": {
+    "distance_mean": 17.51272781259736,
+    "distance_median": 17.51272781259736,
+    "distance_ratio_to_start": 0.9584805571585587,
+    "distance_start_mean": 18.271343828313338,
+    "eval_seconds": 0.030247926712036133,
+    "log_reward_max": -243.93274149486933,
+    "log_reward_mean": -310.2843167111645,
+    "log_reward_median": -310.2843167111645,
+    "log_reward_start_mean": -334.1145586125337,
+    "n_episodes": 2,
+    "n_train_examples": 400,
+    "n_val_examples": 0,
+    "phase2_seconds": 0.0006759166717529297,
+    "phase2_steps": 0.0,
+    "plan_seconds_iqr": 0.0007379272865364328,
+    "plan_seconds_median": 0.0052155834855511785,
+    "train_end_point": 0.919394645690918,
+    "train_end_point_relative": 0.8479591705336904,
+    "val_end_point": 0.0,
+    "val_end_point_relative": 0.0,
+    "wm_steps": 40,
+    "wm_train_seconds": 1.8001461029052734
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "GRN-40",
+  "wall_time_s": 2.66766095161438
+}
