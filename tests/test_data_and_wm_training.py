@@ -16,21 +16,32 @@ from latentflow.models import (
 )
 
 
-def write_shards(root, n_shards=3, per_shard=10, n_genes=6, horizon=5, train_below=20):
-    """Shards in the layout `scripts/gen_grn_data.py --mode data` writes."""
+def write_shards(root, n_shards=3, per_shard=10, n_genes=6, horizon=5, train_below=20,
+                 split_sha256=None):
+    """Shards in the layout `scripts/gen_grn_data.py --mode data` writes.
+
+    `split_sha256` is a per-shard list (or one value for all): the fingerprint of the
+    compositional split that shard was filtered against, or `None` for a shard generated before
+    instruction 007 §2, which carries the key not at all.
+    """
     rng = np.random.default_rng(0)
     root = root / "seed_0"
     root.mkdir(parents=True, exist_ok=True)
+    shas = (split_sha256 if isinstance(split_sha256, (list, tuple))
+            else [split_sha256] * n_shards)
     for s in range(n_shards):
         idx = np.arange(s * per_shard, (s + 1) * per_shard)
-        np.savez(root / f"shard_{s}.npz",
-                 o_0=rng.normal(size=(per_shard, n_genes)).astype(np.float32),
-                 plans=rng.integers(0, 4, size=(per_shard, horizon)).astype(np.int16),
-                 o_T=rng.normal(size=(per_shard, n_genes)).astype(np.float32),
-                 unperturbed_profile=rng.normal(size=n_genes).astype(np.float32),
-                 x_star_diagnostic=rng.normal(size=n_genes).astype(np.float32),
-                 log_reward_diagnostic=rng.normal(size=per_shard),
-                 plan_index=idx, is_train=idx < train_below)
+        payload = {
+            "o_0": rng.normal(size=(per_shard, n_genes)).astype(np.float32),
+            "plans": rng.integers(0, 4, size=(per_shard, horizon)).astype(np.int16),
+            "o_T": rng.normal(size=(per_shard, n_genes)).astype(np.float32),
+            "unperturbed_profile": rng.normal(size=n_genes).astype(np.float32),
+            "x_star_diagnostic": rng.normal(size=n_genes).astype(np.float32),
+            "log_reward_diagnostic": rng.normal(size=per_shard),
+            "plan_index": idx, "is_train": idx < train_below}
+        if shas[s] is not None:
+            payload["split_sha256"] = np.array(shas[s])
+        np.savez(root / f"shard_{s}.npz", **payload)
     return root.parent
 
 
@@ -46,6 +57,28 @@ def test_the_split_is_by_plan_index_not_by_shard(tmp_path):
     assert train.plan_index.max() < 20 and val.plan_index.min() >= 20
     # and the examples come back in plan-index order whatever order the shards were read in
     assert torch.equal(train.plan_index, torch.arange(20))
+
+
+def test_the_record_says_which_shards_named_their_split(tmp_path):
+    """VERIFY report 010 note 1 / instruction 008 §4.1: a shard generated before the split's
+    SHA-256 travelled with the data is still loadable -- the loader filters it instead -- but the
+    result has to say which shards named a split and which said nothing, rather than leave it to
+    be inferred from when the data was generated."""
+    root = write_shards(tmp_path, n_shards=3, split_sha256=[None, "abc123", "abc123"])
+    prov = load_grn_dataset(root, 0, "all").provenance
+    assert prov["n_shards"] == 3
+    assert prov["shards_without_split_sha256"] == 1
+    assert prov["shards_without_split_sha256_names"] == ["shard_0.npz"]
+    assert prov["shard_split_sha256_values"] == ["abc123"]
+    assert prov["split_sha256_applied"] == ""          # no split applied at load time
+    # and a shard filtered against a *different* split than the one applied is refused: silently
+    # mixing two splits is exactly the leakage D-22 exists to prevent
+    from latentflow.envs.grn_split import CompositionalSplit
+
+    other = CompositionalSplit(n_genes=6, held_out_pairs=np.array([[4, 5]]))
+    assert other.fingerprint() != "abc123"
+    with pytest.raises(ValueError, match="different compositional split"):
+        load_grn_dataset(root, 0, "all", split_file=other, n_train=1, n_val=1)
 
 
 def test_the_dataset_holds_exactly_the_appendix_s_tuple(tmp_path):

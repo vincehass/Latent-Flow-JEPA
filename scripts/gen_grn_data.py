@@ -292,6 +292,9 @@ def main() -> int:
         "n_plans": args.n_plans, "n_shards": args.n_shards, "shard": args.shard,
         "record_every": args.record_every, "data_root": args.data_root,
         "split_file": args.split_file,
+        # instruction 007 2: the split's SHA-256 travels with every shard and every record, so a
+        # shard generated under a different split cannot be loaded under this one unnoticed.
+        "split_sha256": None if comp is None else comp.fingerprint(),
         "n_edges": graph.n_edges, "mean_in_degree": graph.mean_in_degree,
         "graph_fingerprint": graph_fingerprint(graph),
     }
@@ -309,15 +312,25 @@ def main() -> int:
                    "x_star_diagnostic": x_star.astype(np.float32),
                    "log_reward_diagnostic": np.asarray(log_rewards),
                    "plan_index": indices,
-                   "is_train": indices < TRAIN_PLAN_INDEX_BELOW}
+                   "is_train": indices < TRAIN_PLAN_INDEX_BELOW,
+                   "split_sha256": np.array("" if comp is None else comp.fingerprint())}
         if populations:
             payload["cells_T"] = np.asarray(populations)
         np.savez_compressed(out, **payload)
         metrics["shard_bytes_on_disk"] = float(out.stat().st_size)
 
-    path = save_result(args.results_root, "pilot-grn-cost", f"GRN-{args.n_genes}", args.source,
+    # `stem="shard"`: this index is a shard of one graph seed, not a run seed, and
+    # `latentflow/stats/aggregate.py` reads `seed_*.json` (VERIFY report 006, note 4).
+    #
+    # The graph seed is in the *method*, not only in the record: without it all 10 graph seeds
+    # write `.../uniform/shard_<s>.json` and only the last writer of each shard index survives.
+    # The first full run lost 180 of its 200 cost records that way -- and, because the pilot's
+    # records are committed under the same path, overwrote those in the clone's working tree.
+    # Build report 013 §8 item 1.
+    method = f"{args.source}_graph{args.graph_seed}" if args.mode == "data" else args.source
+    path = save_result(args.results_root, "pilot-grn-cost", f"GRN-{args.n_genes}", method,
                        args.shard, metrics, config, device="cpu",
-                       wall_time_s=wall_graph_s + wall_plans_s)
+                       wall_time_s=wall_graph_s + wall_plans_s, stem="shard")
     print(json.dumps({"result": str(path), **{k: v for k, v in metrics.items()
                                               if not k.startswith("curve_")}}, indent=2))
     return 0

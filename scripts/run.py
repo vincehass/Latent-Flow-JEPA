@@ -103,10 +103,12 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         pcfg = type(pcfg)(**{**pcfg.__dict__, "action_sizes": action_sizes,
                              "horizon": horizon, "latent_dim": model.cfg.latent_dim})
         tb = TBTrainConfig(steps=tb_steps)
+        # ESC-006: off by default, so the committed default is the appendix's literal reward.
+        per_gene = bool(cfg.get("planner", {}).get("log_reward_per_gene", False))
         planner, history = fit_amortised_gfn(model, pool_z, x_star, pcfg, tb,
-                                             generator=generator)
+                                             generator=generator, per_gene=per_gene)
         tail = history[-20:]
-        diag = {"phase2_steps": len(history)}
+        diag = {"phase2_steps": len(history), "log_reward_per_gene": float(per_gene)}
         if tail:                      # `tb_steps=0` builds the planner without training it,
             diag.update({             # which is what the FLOP count asks for
                 "tb_loss_final": float(np.mean([h["tb_loss"] for h in tail])),
@@ -361,6 +363,11 @@ def main() -> None:
         "target_plan": target.plan.reshape(-1).tolist(),
         "wm_history_tail": wm_out["history"][-5:],
         "data_root": str(data_root), "graph_n_edges": graph.n_edges,
+        # Which compositional split the shards were filtered against, and how many of them said
+        # nothing (instruction 008 §4.1): a seed loaded from pre-D-22 shards is filtered at load
+        # time and is just as valid, but the record has to say so rather than leave it to be
+        # inferred from the generation date.
+        "data_provenance": train_data.provenance,
         # not a metric: `scripts/aggregate.py` bootstraps every metric, so only numbers go there
         "rule": args.rule,
     }

@@ -16,6 +16,7 @@ assuming it, and resamples if it ever fails.
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,6 +55,21 @@ class CompositionalSplit:
     @property
     def n_held_out(self) -> int:
         return int(self.held_out_pairs.shape[0])
+
+    def fingerprint(self) -> str:
+        """SHA-256 of the split itself, for shard metadata (ORCHESTRATOR instruction 007 §2).
+
+        It hashes the canonical content -- the sorted pair indices and the gene count -- and not
+        the `.npz` file's bytes, which carry a timestamp and a compression choice. So two files
+        written from the same split agree, and a shard generated under a *different* split is
+        detectable at load time even if the file was renamed.
+        """
+        idx = np.sort(pair_index(self.held_out_pairs[:, 0], self.held_out_pairs[:, 1],
+                                 self.n_genes)).astype(np.int64)
+        h = hashlib.sha256()
+        h.update(np.int64(self.n_genes).tobytes())
+        h.update(np.ascontiguousarray(idx).tobytes())
+        return h.hexdigest()
 
     def held_out_mask(self) -> np.ndarray:
         """(C(n,2),) bool over the row-major upper triangle."""
