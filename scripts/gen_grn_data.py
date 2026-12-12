@@ -321,7 +321,14 @@ def main() -> int:
 
     # `stem="shard"`: this index is a shard of one graph seed, not a run seed, and
     # `latentflow/stats/aggregate.py` reads `seed_*.json` (VERIFY report 006, note 4).
-    path = save_result(args.results_root, "pilot-grn-cost", f"GRN-{args.n_genes}", args.source,
+    #
+    # The graph seed is in the *method*, not only in the record: without it all 10 graph seeds
+    # write `.../uniform/shard_<s>.json` and only the last writer of each shard index survives.
+    # The first full run lost 180 of its 200 cost records that way -- and, because the pilot's
+    # records are committed under the same path, overwrote those in the clone's working tree.
+    # Build report 013 §8 item 1.
+    method = f"{args.source}_graph{args.graph_seed}" if args.mode == "data" else args.source
+    path = save_result(args.results_root, "pilot-grn-cost", f"GRN-{args.n_genes}", method,
                        args.shard, metrics, config, device="cpu",
                        wall_time_s=wall_graph_s + wall_plans_s, stem="shard")
     print(json.dumps({"result": str(path), **{k: v for k, v in metrics.items()

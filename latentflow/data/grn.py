@@ -56,7 +56,8 @@ class GRNEndPointDataset:
 
     def __init__(self, o0: np.ndarray, plans: np.ndarray, oT: np.ndarray,
                  plan_index: np.ndarray, unperturbed_profile: np.ndarray | None = None,
-                 graph_seed: int = -1, split: str = "train"):
+                 graph_seed: int = -1, split: str = "train",
+                 provenance: dict | None = None):
         if not (len(o0) == len(plans) == len(oT) == len(plan_index)):
             raise ValueError("o_0, plans, o_T and plan_index must have the same length")
         order = np.argsort(plan_index, kind="stable")        # a deterministic, shard-free order
@@ -68,6 +69,9 @@ class GRNEndPointDataset:
                                     torch.as_tensor(unperturbed_profile, dtype=torch.float32))
         self.graph_seed = int(graph_seed)
         self.split = split
+        # What the shards said about the split they were filtered against, for the result record
+        # (VERIFY report 010 note 1, ORCHESTRATOR instruction 008 §4.1).
+        self.provenance = dict(provenance or {})
         if self.plans.ndim == 2:                             # (n, T) -> (n, T, 1), one agent
             self.plans = self.plans[:, :, None]
 
@@ -145,6 +149,7 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
             f"(see docs/BUDGET.md for the cost).")
     parts: dict[str, list] = {k: [] for k in EXPECTED_KEYS}
     unperturbed = None
+    shard_sha: dict[str, str] = {}
     for path in shards:
         with np.load(path) as z:
             missing = [k for k in EXPECTED_KEYS if k not in z.files]
@@ -154,14 +159,27 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
                 parts[k].append(z[k])
             if unperturbed is None and "unperturbed_profile" in z.files:
                 unperturbed = z["unperturbed_profile"]
+            # A shard generated before instruction 007 §2 carries no `split_sha256`, and one
+            # generated with `--split-file` carries the fingerprint it was filtered against. Both
+            # are loadable -- an unfiltered shard is filtered here instead -- but which is which
+            # has to reach the result record, not be inferred later (instruction 008 §4.1).
+            shard_sha[path.name] = str(z["split_sha256"]) if "split_sha256" in z.files else ""
     joined = {k: np.concatenate(v) for k, v in parts.items()}
     order = np.argsort(joined["plan_index"], kind="stable")
     joined = {k: v[order] for k, v in joined.items()}
+    applied_sha = ""
     if split_file is not None:
         from ..envs.grn_split import CompositionalSplit
 
         comp = (split_file if isinstance(split_file, CompositionalSplit)
                 else CompositionalSplit.load(split_file))
+        applied_sha = comp.fingerprint()
+        wrong = {name: sha for name, sha in shard_sha.items() if sha and sha != applied_sha}
+        if wrong:
+            raise ValueError(
+                f"seed {graph_seed}: {len(wrong)} shard(s) were filtered against a different "
+                f"compositional split than the one being applied ({applied_sha[:12]}): "
+                f"{sorted(wrong)[:3]}. Regenerate them or load the matching split.")
         admissible = comp.plans_are_training(joined["plans"])
         joined = {k: v[admissible] for k, v in joined.items()}
         if len(joined["plan_index"]) < n_train + n_val:
@@ -186,6 +204,15 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
     sel = {k: joined[k][keep] for k in ("o_0", "plans", "o_T", "plan_index")}
     if max_examples is not None:
         sel = {k: v[:max_examples] for k, v in sel.items()}
+    bare = sorted(name for name, sha in shard_sha.items() if not sha)
+    provenance = {
+        "n_shards": len(shards),
+        "split_sha256_applied": applied_sha,
+        "shards_without_split_sha256": len(bare),
+        # named, not just counted, so a half-regenerated seed is visible in the record
+        "shards_without_split_sha256_names": bare,
+        "shard_split_sha256_values": sorted({sha for sha in shard_sha.values() if sha}),
+    }
     return GRNEndPointDataset(sel["o_0"], sel["plans"], sel["o_T"], sel["plan_index"],
                               unperturbed_profile=unperturbed, graph_seed=graph_seed,
-                              split=split)
+                              split=split, provenance=provenance)

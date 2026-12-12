@@ -363,6 +363,11 @@ def main() -> None:
         "target_plan": target.plan.reshape(-1).tolist(),
         "wm_history_tail": wm_out["history"][-5:],
         "data_root": str(data_root), "graph_n_edges": graph.n_edges,
+        # Which compositional split the shards were filtered against, and how many of them said
+        # nothing (instruction 008 §4.1): a seed loaded from pre-D-22 shards is filtered at load
+        # time and is just as valid, but the record has to say so rather than leave it to be
+        # inferred from the generation date.
+        "data_provenance": train_data.provenance,
         # not a metric: `scripts/aggregate.py` bootstraps every metric, so only numbers go there
         "rule": args.rule,
     }
