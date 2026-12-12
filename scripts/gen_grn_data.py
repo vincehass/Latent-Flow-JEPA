@@ -22,6 +22,7 @@ The last positional-looking argument is `--shard`, which `slurm/fir_cpu_array.sb
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import resource
@@ -51,6 +52,15 @@ from latentflow.utils.seed import make_rng
 
 TRAIN_PLANS = 30_000
 VAL_PLANS = 5_000
+
+
+def graph_fingerprint(graph) -> str:
+    """A hash of the calibrated network, so VERIFY can confirm every shard built the same graph."""
+    h = hashlib.sha256()
+    for part in (graph.edge_reg, graph.edge_target, graph.edge_k_abs, graph.edge_hill,
+                 graph.edge_half, graph.basal, graph.decay, graph.noise_q, graph.steady_state):
+        h.update(np.ascontiguousarray(np.asarray(part, dtype=np.float64)).tobytes())
+    return h.hexdigest()[:16]
 
 
 def peak_rss_mb() -> float:
@@ -119,8 +129,10 @@ def main() -> int:
 
     t_graph = time.process_time()
     w_graph = time.perf_counter()
+    # Per-shard workdir: every array task builds the same graph from the same seed, but they
+    # would otherwise write SERGIO's input files to the same path at the same time.
     graph = sample_graph(args.graph_seed, n_genes=args.n_genes,
-                         workdir=Path("scratch") / f"grn_graph_{args.graph_seed}")
+                         workdir=Path("scratch") / f"grn_graph_{args.graph_seed}_{args.shard}")
     cpu_graph_s = time.process_time() - t_graph
     wall_graph_s = time.perf_counter() - w_graph
 
@@ -180,6 +192,7 @@ def main() -> int:
         "n_plans": args.n_plans, "n_shards": args.n_shards, "shard": args.shard,
         "record_every": args.record_every,
         "n_edges": graph.n_edges, "mean_in_degree": graph.mean_in_degree,
+        "graph_fingerprint": graph_fingerprint(graph),
     }
 
     if args.mode == "data":
