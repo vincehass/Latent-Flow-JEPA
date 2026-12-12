@@ -22,6 +22,12 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   sentence about what the code does that shares no wording with the paper. The repository name
   ("Latent-Flow-JEPA") is a weaker tie that matters only if the method name is final — flagging it,
   not proposing a rename.
+  3. **`LICENSE` names the copyright holder** (a personal name, in a public repo). VERIFY raised
+     this in `reports/verify/2026-12-12_002_B0.3.md` note 5. BUILD has removed the name from its own
+     ESCALATIONS.md text, which was repeating it unnecessarily, but has **not** touched `LICENSE`:
+     an MIT licence needs a named holder, and who that is cannot be decided by BUILD. If the repo
+     must stay unlinkable until the paper is out, the options are to keep the name (and accept that
+     the repo is attributable), or to hold the repo private until acceptance. Vincent's call.
 - Work continuing meanwhile: yes, all items. Nothing depends on this.
 - Answer (Vincent/ORCHESTRATOR, date):
 
@@ -34,7 +40,7 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 - What is needed, exactly: confirmation that we may depend on a GPL-3.0 tool from an MIT-licensed
   public repository without relicensing our code, given that we neither copy nor modify it.
 - Facts: SERGIO (github.com/PayamDiba/SERGIO, commit `a6190b7`, "v1.0.0") ships `LICENSE` =
-  GNU GPL v3. This repo's `LICENSE` is MIT (© 2026 Nadhir Vincent). SERGIO has no `setup.py`, so
+  GNU GPL v3. This repo's `LICENSE` is MIT. SERGIO has no `setup.py`, so
   it cannot be a pip dependency; it has to be a source tree on `sys.path`. It also needs two
   compatibility fixes under current NumPy (`np.int`, `np.float`, removed in NumPy 1.24).
 - Recommended answer: keep SERGIO at arm's length, which is what BUILD has already implemented —
