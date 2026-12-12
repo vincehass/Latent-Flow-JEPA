@@ -11,6 +11,7 @@ cost is (training FLOPs of planner)/n + per-call FLOPs, reported for n in {1e2, 
 from __future__ import annotations
 
 import platform
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -44,6 +45,16 @@ def device_report(modules: dict | None = None) -> dict:
         out["cuda_device_name"] = torch.cuda.get_device_name(0)
         out["cuda_capability"] = list(torch.cuda.get_device_capability(0))
         out["cuda_version"] = torch.version.cuda
+    # VERIFY report 013 note 5: Maze2D and PushT-2 numbers depend on the physics engine's
+    # version -- one minimum distance moved in the third decimal between the MuJoCo VERIFY ran and
+    # the one in `docs/DATA.md` -- so the version belongs in the record, next to torch's. Read off
+    # `sys.modules` rather than imported here, so it is recorded exactly when MuJoCo was actually
+    # loaded, which is when it can have changed the numbers; a run that never touched it says
+    # nothing about it.
+    for name in ("mujoco", "gymnasium"):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            out[name] = str(getattr(mod, "__version__", "unknown"))
     if modules:
         out["components"] = {name: str(next(m.parameters()).device)
                              if hasattr(m, "parameters") and any(True for _ in m.parameters())

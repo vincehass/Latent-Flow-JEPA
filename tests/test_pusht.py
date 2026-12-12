@@ -265,3 +265,18 @@ def test_reference_plan_of_a_symmetric_episode_is_its_own_mirror_image(env: Push
     state, goal = env.sample_symmetric_episode(np.random.default_rng(11))
     plan = reference_plan(env, state, goal)
     assert np.allclose(np.abs(mirror_plan(plan)), np.abs(plan), atol=1e-12)
+
+
+def test_the_result_record_carries_the_mujoco_version_that_produced_it() -> None:
+    """VERIFY report 013 note 5: a PushT-2 number depends on the physics engine's version.
+
+    One minimum distance moved in the third decimal between the MuJoCo VERIFY ran and the pinned
+    one, so the version has to travel with the record, like torch's does. `pyproject.toml` pins
+    `mujoco==4.1.0`; this test is what notices if a record ever stops saying which engine ran.
+    """
+    import mujoco
+
+    from latentflow.eval.timing import device_report
+
+    report = device_report()
+    assert report["mujoco"] == mujoco.__version__

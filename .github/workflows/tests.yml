@@ -12,6 +12,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --index-url https://download.pytorch.org/whl/cpu torch
-      - run: pip install -e ".[dev]"
+      # `.[envs]` as well as `.[dev]`: without MuJoCo, tests/test_pusht.py importorskips itself
+      # and CI silently guards none of PushT-2 (VERIFY report 013 note 1). It adds ~3.5 s.
+      - run: pip install -e ".[dev,envs]"
       - run: bash scripts/setup_third_party.sh
       - run: pytest -q
