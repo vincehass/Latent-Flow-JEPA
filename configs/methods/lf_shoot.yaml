@@ -1,0 +1,18 @@
+# LF-Shoot: "best of 32 random plans" (main.tex, Methods) with the LF world model.
+# No planner training at all -- the other end of E11's amortisation question from LF-GFN.
+method:
+  name: lf_shoot
+  n_shoots: 32              # main.tex: "best of 32 random plans"
+world_model:
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  vc_gamma: 1.0
+  info_lambda: 0.1
+  info_k: 64                # total candidates: 1 positive + 63 negatives from rho
+  info_sigma: 0.1
+  ema: 0.996
+  variance_head: false
+# No search space: tab:hparams gives this method no tuned setting of its own, and the world model
+# it shares is tuned once for LF (app:common: the same tuning budget for every method).

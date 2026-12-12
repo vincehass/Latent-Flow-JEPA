@@ -34,6 +34,10 @@ def seed_everything(seed: int, deterministic: bool = True) -> None:
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        # `warn_only`: an op with no deterministic kernel then warns instead of aborting the
+        # run. Measured on the M1 (BUILD report 009 section 6): without this, two runs of the
+        # same seed on **MPS** differ at the 1e-8 level, while CPU runs are bit-identical.
+        torch.use_deterministic_algorithms(True, warn_only=True)
 
 
 def derive_seed(*parts: int | str) -> int:

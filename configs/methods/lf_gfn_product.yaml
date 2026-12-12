@@ -1,0 +1,38 @@
+# LF-GFN-(x): the product/decentralised variant (main.tex, Decentralised execution).
+# Identical to lf_gfn.yaml except for method.variant: equal treatment (app:common) means
+# the same world model, the same tuning budget and the same search space for every variant.
+method:
+  name: lf_gfn_product
+  variant: product          # q = q^1 (x) ... (x) q^N
+  execution: [S, B]
+  rule_b_k: 32
+world_model:
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  vc_gamma: 1.0
+  info_lambda: 0.1
+  info_k: 64                # total candidates: 1 positive + 63 negatives from rho
+  info_sigma: 0.1
+  ema: 0.996
+  variance_head: false
+planner:
+  # ESC-006: divide the model log-reward by the number of genes, so that beta in [1,16]
+  # acts on a dynamic range of order 1. false = the appendix's literal reward; waits on an answer.
+  log_reward_per_gene: false
+  steps: 2000               # phase-2 TB steps. NOT in tab:hparams: a BUILD budget (D-21),
+                            # the same for every method and every seed.
+  heads: {layers: 2, width: 256}
+  logz_lr: 1.0e-3
+  explore_eps: 0.05
+  beta: {start: 1, end: 16, schedule: linear}
+  prior_beta0: 0.0          # main results use no prior (E3 varies this)
+search_space:               # tuned, app:impl Table tab:hparams
+  world_model.ema: [0.99, 0.996, 0.999]
+  world_model.decoder_weight_eta: [0.1, 1.0]
+  world_model.vc_gamma: [0.1, 1.0, 10.0]
+  world_model.info_lambda: [1.0e-3, 1.0e-2, 1.0e-1, 1.0]
+  world_model.info_sigma: [0.01, 0.1]
+  planner.logz_lr: [1.0e-2, 1.0e-3]
+  planner.explore_eps: [0.05, 0.1]

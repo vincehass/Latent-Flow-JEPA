@@ -1,4 +1,13 @@
-"""Metrics, timing and FLOP counting (item M1.4). appendix section Metric definitions."""
+"""Metrics, episodes, timing and FLOP counting (items M1.4, M1.5)."""
+from .episodes import (
+    N_EPISODES,
+    GRNEpisode,
+    GRNTarget,
+    evaluate_grn,
+    grn_metrics,
+    make_grn_episodes,
+    make_grn_target,
+)
 from .metrics import (
     cipe,
     cjas,
@@ -23,8 +32,29 @@ from .timing import (
 )
 
 __all__ = [
-    "TimingConfig", "amortised_cost", "break_even_calls", "cipe", "cjas", "count_flops",
-    "device_report", "effective_rank", "finite_difference_jacobian", "nashconv",
-    "nashconv_from_samplers", "optimality_gap", "success_grn", "success_maze", "success_pusht",
-    "success_rate", "time_planning_calls", "trajectory_diversity",
+    "N_EPISODES",
+    "GRNEpisode",
+    "GRNTarget",
+    "TimingConfig",
+    "amortised_cost",
+    "break_even_calls",
+    "cipe",
+    "cjas",
+    "count_flops",
+    "device_report",
+    "effective_rank",
+    "evaluate_grn",
+    "finite_difference_jacobian",
+    "grn_metrics",
+    "make_grn_episodes",
+    "make_grn_target",
+    "nashconv",
+    "nashconv_from_samplers",
+    "optimality_gap",
+    "success_grn",
+    "success_maze",
+    "success_pusht",
+    "success_rate",
+    "time_planning_calls",
+    "trajectory_diversity",
 ]

@@ -102,6 +102,12 @@ def count_flops(call, modules: dict | None = None) -> dict:
     convolutions. It is therefore not comparable with a hand-derived FLOP count from a paper, and
     `counted_operators_only` is returned alongside it to say so. What it is good for is E11's
     comparison, where every method is measured by this same function on the same machine.
+
+    **Count on CPU or CUDA, not on MPS.** Measured on the M1: the same CEM planning call counts
+    901 MFLOP with the model on CPU and 0.23 MFLOP with it on MPS, because the profiler attributes
+    almost nothing to MPS kernels. FLOPs depend only on shapes, so a CPU count is the right number
+    for any device -- and `n_ops_with_flops` is returned so that a count from nowhere is visible
+    instead of silently small.
     """
     import torch
     from torch.profiler import ProfilerActivity, profile
@@ -112,8 +118,12 @@ def count_flops(call, modules: dict | None = None) -> dict:
     call()                                                    # warm up any lazy initialisation
     with profile(activities=activities, with_flops=True, record_shapes=False) as prof:
         call()
-    total = sum(evt.flops for evt in prof.key_averages() if evt.flops)
+    counted = [evt for evt in prof.key_averages() if evt.flops]
+    total = sum(evt.flops for evt in counted)
     return {"flops": int(total), "counted_operators_only": True,
+            "n_ops_with_flops": len(counted),
+            "top_ops": sorted(((e.key, int(e.flops)) for e in counted),
+                              key=lambda kv: -kv[1])[:5],
             "device": device_report(modules)}
 
 

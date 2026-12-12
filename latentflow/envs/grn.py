@@ -207,6 +207,10 @@ def sample_graph(graph_seed: int, n_genes: int = N_GENES, mean_in_degree: int = 
     need and the unperturbed steady state `x_0`. Cost is reported separately from the per-plan
     cost in `docs/BUDGET.md`.
     """
+    if n_mr >= n_genes:
+        # SERGIO reads the two input files independently and fails with a bare KeyError on the
+        # first regulator that is not also a target, which is hard to read. Say it plainly.
+        raise ValueError(f"n_mr={n_mr} must be smaller than n_genes={n_genes}")
     sergio = load_sergio()
     rng = make_rng(graph_seed, "grn-graph")
     work = Path(workdir) if workdir else Path.cwd() / f"_grn_graph_{graph_seed}"

@@ -69,7 +69,7 @@ def test_tb_at_zero_samples_the_tempered_reward_exactly():
     z0 = torch.zeros(1, cfg.latent_dim)
     history = train_tb(planner, z0, log_r_hat,
                        TBTrainConfig(steps=3000, batch_size=81, policy_lr=1e-2,
-                                     cosine_to_zero=False))
+                                     cosine_to_zero=False, logz_batch=4096))
     assert history[-1]["tb_loss"] < 1e-3, history[-1]["tb_loss"]
 
     with torch.no_grad():
@@ -395,3 +395,174 @@ def test_planner_config_reads_the_method_yaml():
         PlannerConfig.from_dict({"planner": {"beta": {"schedule": "cosine"}}})
     with pytest.raises(ValueError):
         GFlowNetPlanner(PlannerConfig(variant="nonsense"))
+
+
+# ------------------------------------------------- the amortised (z_0-conditioned) planner
+def test_an_amortised_planner_conditions_its_plans_on_the_start_state():
+    """D-20: "the planner is trained once and reused" (`app:cost`) only means anything if one
+    planner can give different start states different plans.
+
+    Two start latents, each with its own best plan, trained in one pool. A planner that ignored
+    `z_0` could at best put half its mass on each, so it would fail both halves of this.
+    """
+    torch.manual_seed(0)
+    cfg = PlannerConfig(action_sizes=(3,), horizon=2, latent_dim=2, head_width=64,
+                        logz_head=True, explore_eps=0.1, beta_start=1.0, beta_end=4.0)
+    planner = GFlowNetPlanner(cfg)
+    pool = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
+    best = torch.tensor([[0, 0], [2, 2]])          # start A wants (0,0); start B wants (2,2)
+
+    def log_r(z0, plans):
+        which = (z0[:, 1] > 0.5).long()            # 0 for start A, 1 for start B
+        target = best[which]
+        return torch.where((plans[:, :, 0] == target).all(dim=1), 0.0, -8.0)
+
+    train_tb(planner, pool, log_r, TBTrainConfig(steps=800, batch_size=128, policy_lr=1e-2,
+                                                 cosine_to_zero=False),
+             generator=torch.Generator().manual_seed(1))
+    gen = torch.Generator().manual_seed(2)
+    for i in range(2):
+        z0 = pool[i: i + 1]
+        plans = planner.sample(z0.expand(256, -1), 256, generator=gen)
+        hit = (plans[:, :, 0] == best[i]).all(dim=1).float().mean()
+        assert hit > 0.8, (i, float(hit))
+    # and log Z differs between the two conditionings, as Z = sum_u R~(u | z_0) must
+    log_z = planner.log_z_of(pool)
+    assert log_z.shape == (2,)
+    with pytest.raises(AttributeError):
+        _ = planner.log_z
+
+
+def test_a_pool_without_a_conditional_log_z_is_refused():
+    """A bare `log Z` parameter cannot be right for two start states at once, so asking for it
+    raises instead of training something that cannot satisfy `prop:tb`."""
+    planner = GFlowNetPlanner(PlannerConfig(action_sizes=(2,), horizon=1, latent_dim=2))
+    with pytest.raises(ValueError, match="conditional log Z"):
+        train_tb(planner, torch.zeros(4, 2), lambda z0, plans: torch.zeros(plans.shape[0]),
+                 TBTrainConfig(steps=1, batch_size=4))
+
+
+def test_rule_b_is_never_worse_than_the_samples_it_chose_from():
+    """Rule B "keeps the best of K samples" by the model's score, so it is the max by
+    construction -- the check is that the score it maximises is the model's own."""
+    torch.manual_seed(0)
+    cfg = PlannerConfig(action_sizes=(4,), horizon=2, latent_dim=3, head_width=32, exec_k=16)
+    planner = GFlowNetPlanner(cfg)
+    z0 = torch.randn(1, 3)
+    weights = torch.randn(4, 4)
+
+    def score(plans):
+        return weights[plans[:, 0, 0], plans[:, 1, 0]]
+
+    chosen = planner.act(z0, score, rule="B", k=16, generator=torch.Generator().manual_seed(5))
+    drawn = planner.sample(z0, 16, generator=torch.Generator().manual_seed(5))
+    assert float(score(chosen[None])) == pytest.approx(float(score(drawn).max()))
+    sampled = planner.act(z0, None, rule="S", generator=torch.Generator().manual_seed(5))
+    assert sampled.shape == chosen.shape
+
+
+# --------------------------------------------------------- the log Z baseline (D-31, VERIFY 009)
+def _shifted_reward(shift: float, spread: float):
+    """A reward on a 9-plan tree, `shift` nats from zero: GRN-500's `log R_hat` is about -1,000."""
+    w = torch.randn(3, 3, generator=torch.Generator().manual_seed(1))
+
+    def log_r_hat(plans):
+        a = plans[:, :, 0]
+        return shift + spread * w[a[:, 0], a[:, 1]]
+    return log_r_hat
+
+
+def _exact_log_z(log_r_hat, beta: float) -> float:
+    plans = torch.tensor([[[i], [j]] for i in range(3) for j in range(3)])
+    return float(torch.logsumexp(beta * log_r_hat(plans), dim=0))
+
+
+def test_the_logz_baseline_lands_on_the_true_log_z():
+    """D-31: `log Z ~ log N + logsumexp_b log R~(u_b) - log B` over uniform plans."""
+    log_r_hat = _shifted_reward(-1000.0, 1.0)
+    torch.manual_seed(0)
+    planner = GFlowNetPlanner(PlannerConfig(action_sizes=(3,), horizon=2, latent_dim=8,
+                                            head_width=32, beta_start=1.0, beta_end=1.0))
+    train_tb(planner, torch.zeros(1, 8), log_r_hat, TBTrainConfig(steps=1, batch_size=16,
+                                                                 logz_batch=512))
+    assert float(planner.logz_baseline.sum()) == pytest.approx(_exact_log_z(log_r_hat, 1.0),
+                                                               abs=0.5)
+
+
+def test_tb_reaches_zero_at_a_reward_scale_a_thousand_nats_from_the_origin():
+    """VERIFY report 009's blocking issue: with `log Z` at 0 the residual is a constant offset of
+    about 1,000 nats and `prop:tb`'s premise is unreachable. With the baseline it converges."""
+    log_r_hat = _shifted_reward(-1000.0, 1.0)
+    cfg = PlannerConfig(action_sizes=(3,), horizon=2, latent_dim=8, head_width=32,
+                        logz_lr=1e-2, beta_start=1.0, beta_end=1.0)
+    torch.manual_seed(0)
+    with_baseline = train_tb(GFlowNetPlanner(cfg), torch.zeros(1, 8), log_r_hat,
+                             TBTrainConfig(steps=600, batch_size=64))
+    torch.manual_seed(0)
+    without = train_tb(GFlowNetPlanner(cfg), torch.zeros(1, 8), log_r_hat,
+                       TBTrainConfig(steps=600, batch_size=64, init_logz=False))
+    assert with_baseline[-1]["tb_loss"] < 0.5
+    # not vacuous: the same run without the baseline is five orders of magnitude worse
+    assert without[-1]["tb_loss"] > 1e4
+    assert without[-1]["tb_loss"] / with_baseline[-1]["tb_loss"] > 1e4
+
+
+def test_the_baseline_is_recentred_as_beta_anneals():
+    """`log Z` tracks `beta`, which `tab:hparams` anneals 1 -> 16, so the offset must move with it."""
+    log_r_hat = _shifted_reward(-1000.0, 0.1)
+    torch.manual_seed(0)
+    planner = GFlowNetPlanner(PlannerConfig(action_sizes=(3,), horizon=2, latent_dim=8,
+                                            head_width=32, beta_start=1.0, beta_end=16.0))
+    history = train_tb(planner, torch.zeros(1, 8), log_r_hat,
+                       TBTrainConfig(steps=50, batch_size=32, logz_batch=256))
+    first, last = history[0]["logz_baseline"], history[-1]["logz_baseline"]
+    assert first == pytest.approx(_exact_log_z(log_r_hat, history[0]["beta"]), abs=1.0)
+    assert last == pytest.approx(_exact_log_z(log_r_hat, history[-1]["beta"]), abs=2.0)
+    assert last < first - 1000.0            # beta 1 -> 16 at log R_hat ~ -1000
+
+
+def test_the_baseline_is_not_a_learned_parameter():
+    planner = GFlowNetPlanner(PlannerConfig(action_sizes=(2, 3), horizon=2, latent_dim=4))
+    assert planner.logz_baseline.requires_grad is False
+    ids = {id(p) for p in planner.parameters()}
+    assert id(planner.logz_baseline) not in ids
+    assert "logz_baseline" in planner.state_dict()          # travels with a checkpoint
+
+
+def test_set_logz_baseline_splits_a_scalar_over_agents_and_keeps_the_decomposition():
+    planner = GFlowNetPlanner(PlannerConfig(action_sizes=(2, 3), horizon=2, latent_dim=4))
+    planner.set_logz_baseline(-600.0)
+    assert float(planner.logz_baseline.sum()) == pytest.approx(-600.0)
+    assert torch.allclose(planner.logz_baseline, torch.full((2,), -300.0))
+    assert float(planner.log_z.detach()) == pytest.approx(-600.0)  # lem:localglobal still holds
+    planner.set_logz_baseline(torch.tensor([-100.0, -500.0]))
+    assert float(planner.log_z.detach()) == pytest.approx(-600.0)
+    with pytest.raises(ValueError, match="scalar or 2 values"):
+        planner.set_logz_baseline(torch.zeros(3))
+
+
+def test_at_beta_16_the_sampler_is_exact_while_the_tb_loss_keeps_an_epsilon_uniform_tail():
+    """What the leftover TB loss of `tests/verify/check_logz_scale.py` is made of (ESC-006).
+
+    At `beta = 16` on a reward whose untempered spread is ~22 nats the tempered target is nearly a
+    point mass. TB then asks `log P_F` of a plan the policy has correctly abandoned to equal
+    `beta * log R_hat - log Z`, i.e. a few hundred nats below zero; such plans reach the batch only
+    through the `epsilon = 0.05` uniform branch, so the squared residual keeps a heavy tail that no
+    step budget removes. The planner's *output* is unaffected -- it returns the best of the nine
+    plans -- and that is what `app:metrics` measures. Recorded in
+    `results/_smoke/tb-scale-diagnostic/` by `scripts/diagnose_tb_scale.py --mode sampler`.
+    """
+    log_r_hat = _shifted_reward(-1000.0, 10.0)
+    plans_all = torch.tensor([[[i], [j]] for i in range(3) for j in range(3)])
+    log_r_all = log_r_hat(plans_all)
+    torch.manual_seed(0)
+    planner = GFlowNetPlanner(PlannerConfig(action_sizes=(3,), horizon=2, latent_dim=8,
+                                            head_width=32, logz_lr=1e-2,
+                                            beta_start=1.0, beta_end=16.0))
+    history = train_tb(planner, torch.zeros(1, 8), log_r_hat,
+                       TBTrainConfig(steps=600, batch_size=64))
+    with torch.no_grad():
+        sampled = planner.sample(torch.zeros(256, 8), 256, epsilon=0.0)
+        regret = float(log_r_all.max()) - float(log_r_hat(sampled).mean())
+    assert regret < 0.01                      # nats: rule S returns an optimal plan
+    assert history[-1]["tb_loss"] > 1.0       # and the loss is still above VERIFY's threshold
