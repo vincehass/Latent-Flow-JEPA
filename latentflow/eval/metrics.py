@@ -1,8 +1,236 @@
-"""Metrics (item M1.4). appendix §Metric definitions: SR, optimality gap, NashConv (64 opponent samples,
-200 candidates = 100 from q^i + 100 uniform, TRUE environment, floored at 0, summed over agents), CJAS (cosine of
-flattened Jacobians, finite differences, 1,000 start states), CIPE, DE-gene F1 (Wilcoxon + BH FDR 0.05), PDS, MAE,
-trajectory diversity (entropy of first 3 sub-actions over 1,000 samples), effective rank (4096 x d batch).
+"""Metrics (item M1.4). appendix section Metric definitions, quoted in each docstring.
+
+Everything here takes plain arrays and callables, never a model object: that is what lets the
+coordination game check the NashConv estimator against an exactly enumerated value, and what keeps
+each metric's definition readable next to the appendix sentence it implements.
+
+Bio metrics (DE-gene F1, PDS, MAE) are item M3.5 and are not here.
 """
 from __future__ import annotations
 
-# BUILD: implement in the item named above. Keep the public names below.
+import math
+
+import numpy as np
+
+N_OPPONENTS = 64                 # appendix: "sample 64 plans of the other agents from q^-i"
+N_CANDIDATES_FROM_Q = 100        # "200 candidate plans ... (100 from q^i,
+N_CANDIDATES_UNIFORM = 100       #                            100 uniformly random)"
+N_DIVERSITY_SAMPLES = 1000       # "over 1,000 samples from the planner"
+N_DIVERSITY_SUBACTIONS = 3       # "the first three sub-actions"
+EFFECTIVE_RANK_BATCH = 4096      # "a 4096 x d batch of embeddings"
+PUSHT_SUCCESS_TOL = 0.05         # "block position within 0.05 (normalised units)"
+
+
+# ------------------------------------------------------------------------------ success rate
+def success_grn(x_T: np.ndarray, x_star: np.ndarray, tau: float) -> np.ndarray:
+    """GRN-500: `||x_T - x*||_2 < tau`, with tau from the expert (see ESCALATIONS.md ESC-003)."""
+    x_T, x_star = np.atleast_2d(x_T), np.atleast_2d(x_star)
+    return np.linalg.norm(x_T - x_star, axis=-1) < tau
+
+
+def success_maze(final_positions: np.ndarray, goals: np.ndarray, cell_width: float,
+                 collided: np.ndarray) -> np.ndarray:
+    """Maze2D: "every agent ends within one cell width of its goal with no collision".
+
+    `final_positions` and `goals` are (episodes, n_agents, 2); `collided` is (episodes,).
+    """
+    within = np.linalg.norm(final_positions - goals, axis=-1) <= cell_width
+    return within.all(axis=-1) & ~np.asarray(collided, dtype=bool)
+
+
+def success_pusht(block_positions: np.ndarray, goal_positions: np.ndarray,
+                  tol: float = PUSHT_SUCCESS_TOL) -> np.ndarray:
+    """PushT: "block position within 0.05 (normalised units) of the goal"."""
+    return np.linalg.norm(np.asarray(block_positions) - np.asarray(goal_positions),
+                          axis=-1) < tol
+
+
+def success_rate(flags) -> float:
+    """"Fraction of test episodes meeting the task criterion". One seed's score is this mean."""
+    flags = np.asarray(flags, dtype=bool)
+    if flags.size == 0:
+        raise ValueError("no episodes")
+    return float(flags.mean())
+
+
+# -------------------------------------------------------------------------- optimality gap
+def optimality_gap(rewards_method, rewards_reference) -> float:
+    """`R*_bar - R_bar(pi)`, each the mean true reward over test episodes.
+
+    On GRN-500 the reference is the expert's reward; elsewhere it is the best-known reward from a
+    10x-budget search. Both are means over episodes, so this is a difference of means and not a
+    mean of differences -- which matters when the two are measured on different episode counts.
+
+    On GRN-500 `R = exp(-||x_T-x*||^2)` underflows to 0 for every plan, which makes this
+    identically 0; see ESCALATIONS.md ESC-004. Pass log-rewards to get the gap in log units.
+    """
+    a, b = np.asarray(rewards_method, dtype=float), np.asarray(rewards_reference, dtype=float)
+    if a.size == 0 or b.size == 0:
+        raise ValueError("no episodes")
+    return float(b.mean() - a.mean())
+
+
+# -------------------------------------------------------------------------------- NashConv
+def nashconv(n_agents: int, own_candidates, opponent_plans: np.ndarray,
+             true_reward, baseline_reward: float,
+             opponent_weights: np.ndarray | None = None) -> dict:
+    """appendix NashConv, with the opponent sample and the candidates supplied by the caller.
+
+    Verbatim: "For a joint plan distribution q and agent i: sample 64 plans of the other agents
+    from `q^-i`. Evaluate 200 candidate plans for agent i (100 from `q^i`, 100 uniformly random)
+    against these, in the *true* environment. The best-response gain is the best candidate's mean
+    reward minus the mean reward under q, floored at 0. NashConv is the sum over agents."
+
+    * `own_candidates[i]` is (n_candidates, T) -- agent i's candidate plans.
+    * `opponent_plans` is (n_opponents, T, n_agents); for agent i only the other columns are used.
+    * `true_reward(joint_plans)` evaluates the **true environment**, never a model.
+    * `baseline_reward` is the mean reward under q, estimated once and shared by all agents
+      because `E_q[u]` does not depend on `i`; sharing it also pairs the comparison.
+    * `opponent_weights` lets a test supply the opponent distribution exactly instead of sampling
+      it, which is how the estimator is checked against an enumerated NashConv.
+
+    Returns the per-agent gains and their sum. The result is a lower bound on the true NashConv in
+    the candidate dimension (a restricted max), but the 64-opponent *sample* mean makes the max
+    upward-biased; `tests/test_metrics.py` measures that bias on the coordination game.
+    """
+    opponent_plans = np.asarray(opponent_plans)
+    if opponent_plans.ndim != 3 or opponent_plans.shape[2] != n_agents:
+        raise ValueError("opponent_plans must be (n_opponents, T, n_agents)")
+    w = (np.full(len(opponent_plans), 1.0 / len(opponent_plans)) if opponent_weights is None
+         else np.asarray(opponent_weights, dtype=float))
+    if not math.isclose(float(w.sum()), 1.0, abs_tol=1e-9):
+        raise ValueError("opponent_weights must sum to 1")
+    gains = []
+    for i in range(n_agents):
+        cand = np.asarray(own_candidates[i])
+        n_cand, n_opp = cand.shape[0], opponent_plans.shape[0]
+        joint = np.repeat(opponent_plans[None], n_cand, axis=0).copy()   # (cand, opp, T, N)
+        joint[:, :, :, i] = cand[:, None, :]
+        rewards = np.asarray(true_reward(joint.reshape(-1, *opponent_plans.shape[1:])))
+        mean_per_candidate = (rewards.reshape(n_cand, n_opp) * w[None, :]).sum(axis=1)
+        gains.append(max(0.0, float(mean_per_candidate.max()) - float(baseline_reward)))
+    return {"per_agent_gain": gains, "nashconv": float(sum(gains))}
+
+
+def nashconv_from_samplers(n_agents: int, sample_joint, sample_own, sample_uniform_own,
+                           true_reward, rng: np.random.Generator,
+                           n_opponents: int = N_OPPONENTS,
+                           n_from_q: int = N_CANDIDATES_FROM_Q,
+                           n_uniform: int = N_CANDIDATES_UNIFORM) -> dict:
+    """The appendix's sampling protocol around `nashconv`: 64 opponents, 100 + 100 candidates.
+
+    `sample_joint(n, rng)` draws joint plans from q; `sample_own(i, n, rng)` draws agent i's own
+    plans from `q^i`; `sample_uniform_own(i, n, rng)` draws them uniformly.
+    """
+    opponents = np.asarray(sample_joint(n_opponents, rng))
+    baseline = float(np.asarray(true_reward(opponents)).mean())
+    candidates = [np.concatenate([np.asarray(sample_own(i, n_from_q, rng)),
+                                  np.asarray(sample_uniform_own(i, n_uniform, rng))], axis=0)
+                  for i in range(n_agents)]
+    out = nashconv(n_agents, candidates, opponents, true_reward, baseline)
+    out["baseline_reward"] = baseline
+    out["n_opponents"], out["n_candidates"] = n_opponents, n_from_q + n_uniform
+    return out
+
+
+# ------------------------------------------------------------------------------------- CJAS
+def cjas(jacobian_model: np.ndarray, jacobian_sim: np.ndarray) -> np.ndarray:
+    """appendix CJAS: "Cosine similarity between the flattened model Jacobian and the simulator's".
+
+    Each Jacobian is (..., n_slots, measure_dim) for one start state; both are flattened whole, so
+    one cosine per start state. "It is averaged over 1,000 test start states. The range is [-1,1]."
+    A Jacobian that is exactly zero has no direction, so its cosine is undefined and returned as
+    NaN rather than 0, which would read as "orthogonal".
+    """
+    a = np.asarray(jacobian_model, dtype=float)
+    b = np.asarray(jacobian_sim, dtype=float)
+    if a.shape != b.shape:
+        raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
+    a2 = a.reshape(*a.shape[:-2], -1) if a.ndim >= 2 else a[None]
+    b2 = b.reshape(*b.shape[:-2], -1) if b.ndim >= 2 else b[None]
+    na, nb = np.linalg.norm(a2, axis=-1), np.linalg.norm(b2, axis=-1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = (a2 * b2).sum(axis=-1) / (na * nb)
+    return np.where((na > 0) & (nb > 0), out, np.nan)
+
+
+def finite_difference_jacobian(rollout, plan: np.ndarray, alternative: np.ndarray,
+                              common_seed: int = 0) -> np.ndarray:
+    """The discrete-action Jacobian `d x_T / d a`, one row per sub-action slot (D-16).
+
+    For each slot `k` of the flattened plan, the row is `x_T(plan with a_k -> alternative_k)
+    - x_T(plan)`. `rollout(plan, seed) -> x_T` is called with the **same** `common_seed` for the
+    base and every perturbation: the environment is stochastic, so without common random numbers
+    the difference would be dominated by noise rather than by the action.
+
+    `plan` is (T, N) and `alternative` the same shape, giving the action each slot is moved to.
+    """
+    plan = np.asarray(plan)
+    alt = np.asarray(alternative)
+    if alt.shape != plan.shape:
+        raise ValueError("alternative must have the same shape as plan")
+    base = np.asarray(rollout(plan, common_seed), dtype=float)
+    rows = []
+    for idx in np.ndindex(*plan.shape):
+        if alt[idx] == plan[idx]:
+            rows.append(np.zeros_like(base))
+            continue
+        perturbed = plan.copy()
+        perturbed[idx] = alt[idx]
+        rows.append(np.asarray(rollout(perturbed, common_seed), dtype=float) - base)
+    return np.stack(rows)
+
+
+# ------------------------------------------------------------------------------------- CIPE
+def cipe(x_hat_T: np.ndarray, x_T: np.ndarray) -> float:
+    """appendix CIPE: "For a held-out gene pair (g,h): (1/G)||x_hat_T - x_T||_2 for the double
+    knockout, with the world model only (no planner), averaged over pairs."
+
+    `G` is the number of genes, i.e. the trailing dimension -- the 1/G makes it a *per-gene* error,
+    which is why `tab:cipe`'s numbers are of order 0.01 rather than of order 1.
+    """
+    a, b = np.atleast_2d(x_hat_T), np.atleast_2d(x_T)
+    if a.shape != b.shape:
+        raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
+    g = a.shape[-1]
+    return float((np.linalg.norm(a - b, axis=-1) / g).mean())
+
+
+# ------------------------------------------------------------------- diversity, effective rank
+def trajectory_diversity(plans: np.ndarray, n_subactions: int = N_DIVERSITY_SUBACTIONS) -> float:
+    """appendix: "Entropy of the empirical distribution of the first three sub-actions over 1,000
+    samples from the planner."
+
+    A *sub-action* is one level of the prefix tree, which is time-major and agent-minor, so the
+    first three sub-actions of `plans` (n, T, N) are the first three entries of `plan.reshape(-1)`.
+    The entropy is of their **joint** empirical distribution, in nats.
+    """
+    plans = np.asarray(plans)
+    if plans.ndim != 3:
+        raise ValueError("plans must be (n_samples, T, n_agents)")
+    flat = plans.reshape(plans.shape[0], -1)[:, :n_subactions]
+    if flat.shape[1] < n_subactions:
+        raise ValueError(f"plans have only {flat.shape[1]} sub-actions")
+    _, counts = np.unique(flat, axis=0, return_counts=True)
+    p = counts / counts.sum()
+    return float(-(p * np.log(p)).sum())
+
+
+def effective_rank(embeddings: np.ndarray) -> float:
+    """appendix: "exp of the entropy of the normalised singular values of a 4096 x d batch".
+
+    The collapse check: `d` for a batch whose singular values are all equal, 1 for a rank-one
+    batch. Normalised means the singular values are divided by their sum, so they are a
+    distribution; the entropy is in nats and the exponential puts the answer back in units of
+    dimensions.
+    """
+    x = np.asarray(embeddings, dtype=float)
+    if x.ndim != 2:
+        raise ValueError("embeddings must be (batch, d)")
+    s = np.linalg.svd(x, compute_uv=False)
+    total = s.sum()
+    if total <= 0:
+        return 0.0
+    p = s / total
+    p = p[p > 0]
+    return float(np.exp(-(p * np.log(p)).sum()))
