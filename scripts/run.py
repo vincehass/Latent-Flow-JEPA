@@ -22,6 +22,7 @@ One run is, in order (`alg:lf`):
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import time
@@ -33,7 +34,13 @@ import torch
 from latentflow.data import load_grn_dataset
 from latentflow.envs.grn import sample_graph, start_state_pool
 from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
-from latentflow.eval.timing import TimingConfig, device_report, time_planning_calls
+from latentflow.eval.timing import (
+    TimingConfig,
+    amortised_cost,
+    count_flops,
+    device_report,
+    time_planning_calls,
+)
 from latentflow.models import WMTrainConfig, end_point_metrics, train_world_model
 from latentflow.models.world_model import WorldModel, WorldModelConfig
 from latentflow.planners import (
@@ -44,10 +51,11 @@ from latentflow.planners import (
     fit_amortised_gfn,
     freeze,
     gfn_plan_fn,
+    model_log_reward,
     shoot_plan_fn,
     start_latents,
 )
-from latentflow.planners.train import TBTrainConfig
+from latentflow.planners.train import TBTrainConfig, train_tb
 from latentflow.utils.config import load_config
 from latentflow.utils.device import describe_device, get_device
 from latentflow.utils.results import save_result
@@ -97,12 +105,16 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         tb = TBTrainConfig(steps=tb_steps)
         planner, history = fit_amortised_gfn(model, pool_z, x_star, pcfg, tb,
                                              generator=generator)
-        return gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator), {
-            "phase2_steps": len(history),
-            "tb_loss_final": float(np.mean([h["tb_loss"] for h in history[-20:]])),
-            "log_z_final": float(np.mean([h["log_z"] for h in history[-20:]])),
-            "decomposition_error_max": float(max(h["decomposition_error"] for h in history)),
-        }, planner
+        tail = history[-20:]
+        diag = {"phase2_steps": len(history)}
+        if tail:                      # `tb_steps=0` builds the planner without training it,
+            diag.update({             # which is what the FLOP count asks for
+                "tb_loss_final": float(np.mean([h["tb_loss"] for h in tail])),
+                "log_z_final": float(np.mean([h["log_z"] for h in tail])),
+                "decomposition_error_max": float(max(h["decomposition_error"]
+                                                     for h in history)),
+            })
+        return gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator), diag, planner
     m = cfg.get("method", {})
     if method == "lf_cem":
         ccfg = CEMConfig(horizon=horizon, n_agents=1, space="categorical",
@@ -170,6 +182,10 @@ def main() -> None:
                     help="override the phase-2 step budget (D-21); for pilots")
     ap.add_argument("--episodes", type=int, default=None,
                     help="override the number of test episodes; the protocol's 100 otherwise")
+    ap.add_argument("--flops", action="store_true",
+                    help="E11: also count one planning call's FLOPs with torch.profiler, and "
+                         "for a trained planner one phase-2 step's, so the amortised cost and "
+                         "the break-even number of calls can be computed from the result files")
     ap.add_argument("--replay-target", action="store_true",
                     help="diagnostic: also re-execute the task's own target plan from every "
                          "start state, giving the noise floor. Identical for every method by "
@@ -293,6 +309,34 @@ def main() -> None:
     if planner is not None:
         components["planner"] = planner
     timing = time_planning_calls(lambda: plan_fn(episodes[0]), tcfg, modules=components)
+    flops = None
+    if args.flops:
+        # On CPU, always: the profiler attributes almost nothing to MPS kernels (see
+        # `count_flops`). FLOPs depend only on shapes, so an *untrained* planner of the same
+        # configuration counts the same as the trained one -- which is why this rebuilds the
+        # method with `tb_steps=0` rather than moving trained weights about.
+        stage("counting FLOPs for one planning call, on CPU (E11)")
+        cpu = torch.device("cpu")
+        model_cpu = copy.deepcopy(model).to(cpu)
+        pool_cpu = pool_z.to(cpu)
+        gen_cpu = torch.Generator().manual_seed(derive_seed(args.seed, "flops"))
+        plan_cpu, _, planner_cpu = make_plan_fn(args.method, model_cpu, cfg, target.x_star,
+                                                pool_cpu, horizon, n_genes, 0, args.rule,
+                                                gen_cpu)
+        per_call = count_flops(lambda: plan_cpu(episodes[0]), {"world_model": model_cpu})
+        flops = {"per_call": per_call["flops"], "per_call_n_ops": per_call["n_ops_with_flops"],
+                 "per_call_top_ops": per_call["top_ops"]}
+        if planner_cpu is not None:
+            # one phase-2 step, times the steps the planner was trained for: the training FLOPs
+            # E11 amortises
+            step = count_flops(lambda: train_tb(
+                planner_cpu, pool_cpu, model_log_reward(model_cpu, target.x_star, device=cpu),
+                TBTrainConfig(steps=1, batch_size=cfg["train"]["batch_size"],
+                              cosine_to_zero=False),
+                generator=gen_cpu), {"planner": planner_cpu})["flops"]
+            flops["per_phase2_step"] = step
+            flops["phase2_total"] = step * tb_steps
+            flops["amortised"] = amortised_cost(flops["phase2_total"], flops["per_call"])
 
     stage("writing the result")
     metrics = {
@@ -316,6 +360,11 @@ def main() -> None:
         # not a metric: `scripts/aggregate.py` bootstraps every metric, so only numbers go there
         "rule": args.rule,
     }
+    if flops is not None:
+        metrics["plan_call_flops"] = flops["per_call"]
+        if "phase2_total" in flops:
+            metrics["phase2_flops"] = flops["phase2_total"]
+        extra["flops"] = flops
     if oracle is not None:
         metrics["diagnostic_oracle_shoot_distance_mean"] = float(oracle["distance"].mean())
         metrics["diagnostic_oracle_shoot_log_reward_mean"] = float(oracle["log_reward"].mean())
