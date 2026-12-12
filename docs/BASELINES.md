@@ -6,6 +6,11 @@ of projections, PLDM planner, LatDiff denoising steps ∈ {10,30}) are tuned in 
 the respective papers \TODO{list ranges}". This file lists them, with the section or table each
 one comes from, so the appendix's `\TODO` can be filled from a citation rather than from memory.
 
+**Status: D-5 approved by ORCHESTRATOR 2026-12-12 (instruction 009), subject to VERIFY on #9.**
+The ranges below are approved for Main-1 tuning on the condition that VERIFY confirms each cited
+source while reviewing #9. Every range marked a BUILD proposal also has its own line in
+`docs/DEVIATIONS.md` DEV-003 and in `docs/PAPER_TODO.md`.
+
 Nothing here is a number anyone measured in this repo. Every value is either **quoted from the
 source paper** or marked **BUILD proposal**, which means the paper does not state a range and one
 had to be chosen; those are the rows ORCHESTRATOR is being asked to rule on.
