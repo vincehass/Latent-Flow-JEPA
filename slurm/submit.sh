@@ -4,7 +4,7 @@
 #   slurm/submit.sh tune  main1 grn500 lf_gfn
 set -euo pipefail
 source slurm/fir.env
-grep -q "<FIR_ACCOUNT>" slurm/fir.env && { echo "Fill slurm/fir.env first (decision D-2)"; exit 2; }
+case "$FIR_ACCOUNT" in ""|"<FIR_ACCOUNT>") echo "Set FIR_ACCOUNT in git-ignored slurm/fir.env.local first (decision D-2)"; exit 2 ;; esac
 KIND=$1; EXP=$2; TASK=$3; METHOD=$4; OVR=${5:-}
 git pull --ff-only
 case $KIND in
