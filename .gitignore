@@ -257,3 +257,6 @@ slurm/fir.env.local
 
 # Third-party source trees (cloned, never vendored: see docs/DATA.md)
 third_party/
+
+# per-run scratch (SERGIO input files, graph caches)
+scratch/

@@ -25,14 +25,24 @@ The appendix figures are *upper bounds* from the preliminary per-run budgets (5 
 
 | Item | Measured basis | Planned | Used | Status |
 |---|---|---|---|---|
-| GRN-500 data generation | 11.25 s per 1,000 SERGIO micro-steps, measured in B0.3 (`docs/DATA.md`) → 56.2 s per plan → 547 CPU-h per seed × 10 seeds | **5,469 CPU-h** (≈ 34 h wall on 160 cores) | 0 | measured, **not yet approved**: new row, no appendix figure to compare against |
+| GRN-500 data generation, uniform plans | **5.16 CPU-s per plan** and 1.11 CPU-s per graph, measured in M1.1 on the M1 (500 genes, 32 cells, 5 × 1,000 micro-steps) → 35,000 plans per seed = 50.2 CPU-h per seed | **502 CPU-h** (10 seeds) | 0 | measured on the M1; Fir pilot queued (M1.1). Under the 2,000 CPU-h go-ahead in ruling 002 §3, so BUILD proceeds without an E-4 |
+| GRN-500 expert plans + τ calibration | greedy simulator oracle, 5 × 501 segments ≈ 0.72 CPU-h per episode (same measurement) | ≈ **2,200 CPU-h**, *not approved* | 0 | **blocked on ESC-003**: the appendix's exact DP is intractable. Nothing is run until it is answered |
 | Maze2D-N data (5k+1k per N, 6 values of N) | not yet measured (M2.4) | | 0 | |
 | Perturb-seq preprocessing | not yet measured (M3.5) | | 0 | |
 
-The GRN-500 row is the one Phase 1 depends on and it is the largest surprise so far: the appendix
-gives per-run *GPU* budgets but no data-generation cost, and SERGIO's per-gene Python loop makes
-generation a bigger single line item than several of the GPU experiments. It is affordable as a CPU
-array job, but it must be queued early (M1.1 is due Wed 16 Dec) and it belongs in the G1 re-plan.
-No deviation is proposed: SERGIO is used exactly as the appendix specifies.
+**Correction to the B0.3 estimate.** The first GRN row here read 5,469 CPU-h, from
+`scripts/bench_sergio.py`: 11.25 s per 1,000 micro-steps, i.e. 56.2 s per plan. That measured
+SERGIO's own `simulate()`, which advances **one gene at a time in Python**. The environment does
+not and cannot use it (D-13: `simulate()` samples a stationary distribution and cannot express an
+intervention followed by 1,000 micro-steps), so M1.1 integrates the same equations vectorised over
+genes and cells. The result is 5.16 CPU-s per plan **with 32 cells per condition** — 11× cheaper
+than the B0.3 figure while simulating 32× more cells, i.e. ≈ 350× cheaper per cell-plan. The
+B0.3 number was not wrong about SERGIO; it was the wrong basis for the budget, and
+`scripts/bench_sergio.py` is kept because it is what pins SERGIO's own cost in `docs/DATA.md`.
+
+The appendix gives per-run *GPU* budgets but no data-generation cost, so this whole section is a
+new line item with no appendix figure to compare against. At 502 CPU-h the uniform half of
+GRN-500 is no longer a planning risk; the expert half (ESC-003) is 4× larger than everything else
+here and is the number to watch.
 
 Rule (PROTOCOL §7 E-4): item > 125% of plan, or projected total > allocation → escalate.
