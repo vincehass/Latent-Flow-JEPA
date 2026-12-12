@@ -1,38 +1,63 @@
-"""PLDM: planning with latent dynamics models, `sobal2025pldm` (item M2.1).
+r"""PLDM: planning with latent dynamics models, `sobal2025pldm` (item M2.1).
 
 Source: *Learning from Reward-Free Offline Data: A Case for Planning with Latent Dynamics
-Models* (arXiv:2502.14819). Two parts are reproduced: the training objective of its Sec. 3.3 and
-Appendix C.1.1, and MPPI planning (Sec. 3.3, verbatim: "In all our experiments with PLDM, we use
-MPPI for planning").
+Models* (arXiv:2502.14819). Two parts are reproduced: the training objective and MPPI planning
+(v2 Sec. 3.3, verbatim: "In all our experiments with PLDM, we use MPPI for planning").
 
-Objective, Appendix C.1.1:
+**Which version.** The paper's loss changed between versions, so each norm below says which
+version it is verbatim in. VERIFY report 012 blocking issue 1 was right that the published
+similarity loss is squared; it is squared in **v4** and unsquared in v2, and this module follows
+v4, the latest:
 
-    L_JEPA = L_sim + alpha L_var + beta L_cov + lambda L_time-var + delta L_time-sim + omega L_IDM
+* v4 eq. (3), verbatim LaTeX:
+  `\sum_{k=1}^{K}\sum_{t=0}^{H}\frac{1}{N}\sum_{b=0}^{N}\|\hat{Z}^{k}_{t,b}-Z_{t,b}\|^{2}_{2}`
+  -- squared.
+* v2 eq. (3.3), verbatim LaTeX:
+  `\mathcal{L}_{sim}=\sum_{k=1}\sum_{t=0}\frac{1}{N}\sum_{b=0}\|\hat{Z}_{t,b}-Z_{t,b}\|_{2}`
+  -- not squared. This is where the first implementation's unsquared norm came from.
 
-with (Sec. 3.3 eq. 3.3) `L_sim = sum_t (1/N) sum_b || z_hat_{t,b} - z_{t,b} ||_2` -- an L2 norm,
-not a squared one, which matters: it is a different loss from eq. (wmloss)'s squared end-point
-term, and reproducing it is part of reproducing the baseline.
+**Five terms, not six** (v2 App. C.1.1, verbatim: "L_JEPA = L_sim + alpha L_var + beta L_cov +
+delta L_time-sim + omega L_IDM"; v4 App. D.1.1 could not be read verbatim but the summary gives
+the same five letters). An earlier version of this module had a sixth, `lambda L_time-var`, which
+no version of the paper has; it is gone.
 
-* `L_var`: VICReg's hinge on the per-dimension standard deviation **across the batch**,
-  `max(0, gamma - sd)`, averaged over dimensions and time.
-* `L_cov`: the off-diagonal covariance penalty.
-* `L_time-var`: the paper's own addition -- the same hinge on the standard deviation **along
-  time**, which stops the predictor from emitting a constant sequence.
-* `L_time-sim`: the L2 distance between consecutive latents, which pulls the other way.
-* `L_IDM`: an inverse-dynamics head that reads the action from `(z_t, z_{t+1})`.
+Each term, with the version its form is verbatim in:
 
-Sec. 3.3 describes one encoder `h_theta` and one predictor `f_theta`, with no target network, no
-EMA and no stop-gradient, so this model trains end to end through both ends of the pair.
+* `L_var` (v2 App. C.1.1, verbatim):
+  `(1/(HD)) sum_t sum_j max(0, gamma - sqrt(Var(Z_{t,:,j}) + eps))`. The free index inside
+  `Var` is the **batch**: `t` and `j` are both bound by the sums, so the variance is over `b`.
+  The v2 *prose* says "apply variance objective across the time dimension", which the formula
+  contradicts. The formula is followed here, because it is the unambiguous one, and the
+  disagreement is in `docs/PAPER_TODO.md` so the write-up does not repeat either half as if it
+  were settled. `gamma` and `eps` have no stated values in either version.
+* `L_cov` (v2 App. C.1.1): `(1/H) sum_t (1/D) sum_{i != j} [C(Z_t)]_{i,j}` with `C` the batch
+  covariance. The rendered formula shows **no square**, and the transpose inside `C` does not
+  render either, so the LaTeX has lost superscripts. An unsquared sum of signed covariances is
+  unbounded below and is not a loss, so the squared form -- VICReg's, which the paper says it is
+  inspired by -- is the only reading that defines one. Flagged for the write-up.
+* `L_time-sim` (v2 App. C.1.1, verbatim): `sum_t (1/N) sum_b ||Z_{t,b} - Z_{t+1,b}||_2`, **not**
+  squared. A v4 summary says squared; v4's D.1.1 could not be read verbatim, so the v2 verbatim
+  form is kept rather than a guess.
+* `L_IDM` (v2 App. C.1.1, verbatim): `sum_t (1/N) sum_b ||a_{t,b} - MLP(Z_{t,b}, Z_{t+1,b})||_2`.
+  That is a norm on a **continuous** action. GRN-500's action is a choice of one gene out of
+  `n_genes + 1`, so it becomes a cross-entropy on the categorical action -- a deviation, recorded
+  in DEV-003, and the only form available.
+
+**Coefficients.** The per-dataset values are in **App. J.2, Tables 13-18** (v2 and v4), not the
+Tables 9-12 an earlier version of this file cited. Neither BUILD nor VERIFY has been able to read
+those tables as source text -- both read them through extracted summaries -- so no value from
+them is presented here as a published quotation. `configs/methods/pldm.yaml` marks the whole
+coefficient grid as a BUILD proposal pending a check against the PDF, with its own DEVIATIONS and
+PAPER_TODO lines (instruction 009 3).
 
 Two constraints from our data, both in `docs/DEVIATIONS.md`:
 
-* GRN-500 holds start-end pairs only, so `L_sim` is supervised at `t = T` alone. The four
+* GRN-500 holds start-end pairs only, so `L_sim` is supervised at `t = T` alone. The three
   regularisers and the IDM term do **not** need intermediate targets -- they are functions of the
   model's own rollout -- so they are computed over the full predicted sequence `z_0 ... z_T`,
   exactly as the paper computes them over its rollout.
-* The published coefficients are per dataset (Tables 10 and 12), not a single default, and the
-  paper states no search *range*. The ranges in `configs/methods/pldm.yaml` are therefore the
-  convex span of the published values, which is a BUILD proposal under D-5, not a paper claim.
+* MPPI's `sigma = 5` is a continuous action-noise scale with no categorical analogue; see
+  `MPPIPlanner`.
 """
 from __future__ import annotations
 
@@ -43,24 +68,27 @@ from torch import nn
 
 from latentflow.models.world_model import WorldModel, WorldModelConfig, _mlp
 
-# Appendix C.1.1 writes the hinge threshold as gamma and the epsilon inside the square root
-# without giving values; VICReg's own paper uses 1 and 1e-4, which is what `WorldModel.vc_loss`
+# App. C.1.1 writes the hinge threshold as gamma and the epsilon inside the square root
+# without giving values in either version; VICReg's own paper uses 1 and 1e-4, which is what
+# `WorldModel.vc_loss`
 # already uses, so the two anti-collapse terms are on the same footing.
 VAR_TARGET = 1.0
 VAR_EPS = 1e-4
 
 # Table 10 (Two-Rooms) and Table 12 (Diverse PointMaze), as the mid-points of the published
 # spans. Every one of these is tuned; see `configs/methods/pldm.yaml`.
-ALPHA = 4.0        # L_var      (published values 2.2 - 54.5)
-BETA = 6.9         # L_cov      (6.5 - 15.5)
-LAMBDA = 0.25      # L_time-var (0.19 - 3.0)
-DELTA = 0.75       # L_time-sim (0.1 - 0.75)
-OMEGA = 1.0        # L_IDM      (0.5 - 5.4)
+# App. J.2 Tables 13 and 14's Two-Rooms setting, which is the one `pldm.yaml` says it copies.
+# Read through an extracted summary, not as source text: see the module docstring.
+ALPHA = 4.0        # L_var
+BETA = 6.9         # L_cov
+DELTA = 0.75       # L_time-sim
+OMEGA = 0.0        # L_IDM -- Table 13's Two-Rooms value is 0, not the 1.0 first used here
 
 
 @dataclass
 class MPPIConfig:
-    """Tables 9 and 11 of `sobal2025pldm`: 500 samples, sigma 5, lambda 0.005 / 0.0025, H 16.
+    """App. J.2 Tables 13, 15 and 17 of `sobal2025pldm`: 500 samples, sigma 5, H 16, and the
+    MPPI temperature per *environment* -- 0.005 on Two-Rooms, 0.0025 on PointMaze and Ant.
 
     `horizon` here is the task's plan length, not the paper's 16: GRN-500's horizon is fixed at 5
     by `app:tasks`, and a planner may not plan past the episode.
@@ -70,12 +98,13 @@ class MPPIConfig:
     n_agents: int = 1
     space: str = "categorical"      # gaussian lands with PushT-2 in M3.1
     action_sizes: tuple[int, ...] = (501,)
-    n_samples: int = 500            # Tables 9 and 11: "Samples 500"
-    iterations: int = 4             # the replanning interval k=4 of Table 11, reused as the
-                                    # number of MPPI refinements, since GRN-500's episode is
-                                    # planned once (see the class docstring)
+    n_samples: int = 500            # Tables 13, 15, 17: 500 MPPI samples
+    iterations: int = 4             # v2 App. C.1.4, verbatim: "We set the planning-frequency
+                                    # () in MPPI to k=4 for this environment" (PointMaze),
+                                    # reused as the number of MPPI refinements, since GRN-500's
+                                    # episode is planned once (see the class docstring)
     temperature: float = 0.0025     # the paper's "MPPI lambda"; 0.005 on Two-Rooms
-    sigma: float = 5.0              # Tables 9 and 11: "Noise sigma 5". Continuous actions only.
+    sigma: float = 5.0              # Tables 13, 15, 17: sigma 5. Continuous actions only.
     explore_mix: float = 0.1        # the categorical stand-in for sigma; a BUILD proposal
 
     @classmethod
@@ -162,11 +191,10 @@ class PLDMWorldModel(WorldModel):
     """`L_JEPA` of `sobal2025pldm` Appendix C.1.1 over our encoder and predictor."""
 
     def __init__(self, cfg: WorldModelConfig | dict, alpha: float = ALPHA, beta: float = BETA,
-                 lambda_time_var: float = LAMBDA, delta: float = DELTA, omega: float = OMEGA):
+                 delta: float = DELTA, omega: float = OMEGA):
         super().__init__(cfg)
         self.alpha, self.beta = float(alpha), float(beta)
-        self.lambda_time_var, self.delta, self.omega = (float(lambda_time_var), float(delta),
-                                                        float(omega))
+        self.delta, self.omega = float(delta), float(omega)
         d = self.cfg.latent_dim
         # Appendix C.1.1: "an inverse-dynamics loss that predicts a_t from (z_t, z_{t+1}) with an
         # MLP". One logit vector per agent, so the L2 of the paper becomes a cross-entropy on a
@@ -206,11 +234,11 @@ class PLDMWorldModel(WorldModel):
         seq = self.rollout_sequence(z0, batch["plan"])          # (T+1, B, d)
         z_T = self.encode(batch["oT"])                          # no EMA, no stop-gradient
 
-        # L_sim: the paper's L2 norm (not squared), supervised where we have a target.
-        sim = (seq[-1] - z_T).norm(dim=-1).mean()
-        var = self._var_hinge(seq, dim=1)                       # across the batch
+        # L_sim: v4 eq. (3)'s squared L2, supervised where we have a target.
+        sim = ((seq[-1] - z_T) ** 2).sum(dim=-1).mean()
+        var = self._var_hinge(seq, dim=1)       # over the batch: v2's Var(Z_{t,:,j})
         cov = self._cov(seq)
-        time_var = self._var_hinge(seq.transpose(0, 1), dim=1)   # along time, per sample
+        # L_time-sim: v2's unsquared norm between consecutive latents
         time_sim = (seq[1:] - seq[:-1]).norm(dim=-1).mean()
 
         # L_IDM on every predicted transition, with the known action as the target.
@@ -222,11 +250,10 @@ class PLDMWorldModel(WorldModel):
 
         decoder = ((self.decode(z_T.detach()) - batch["xT"]) ** 2).sum(dim=-1).mean()
 
-        total = (sim + self.alpha * var + self.beta * cov + self.lambda_time_var * time_var
-                 + self.delta * time_sim + self.omega * idm
-                 + self.cfg.decoder_weight_eta * decoder)
+        total = (sim + self.alpha * var + self.beta * cov + self.delta * time_sim
+                 + self.omega * idm + self.cfg.decoder_weight_eta * decoder)
         logs = {"end_point": float(sim.detach()), "var": float(var.detach()),
-                "cov": float(cov.detach()), "time_var": float(time_var.detach()),
+                "cov": float(cov.detach()),
                 "time_sim": float(time_sim.detach()), "idm": float(idm.detach()),
                 "decoder": float(decoder.detach()), "total": float(total.detach())}
         return total, logs

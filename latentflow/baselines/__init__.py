@@ -80,9 +80,8 @@ def build_baseline(name: str, cfg: dict) -> WorldModel:
     if name == "pldm":
         return PLDMWorldModel(wm, alpha=float(b.get("alpha", 4.0)),
                               beta=float(b.get("beta", 6.9)),
-                              lambda_time_var=float(b.get("lambda_time_var", 0.25)),
                               delta=float(b.get("delta", 0.75)),
-                              omega=float(b.get("omega", 1.0)))
+                              omega=float(b.get("omega", 0.0)))
     if name == "hwm":
         return HWMWorldModel(wm, macro_dim=int(b.get("macro_dim", 8)),
                              macro_length=int(b.get("macro_length", 2)),

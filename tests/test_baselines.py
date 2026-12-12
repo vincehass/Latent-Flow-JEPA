@@ -143,29 +143,46 @@ def test_sigreg_wm_carries_neither_of_our_two_structural_terms():
 
 
 # ------------------------------------------------------------------------------------ PLDM
-def test_pldm_reports_every_term_of_its_published_objective():
-    """`sobal2025pldm` App. C.1.1: L_sim + alpha L_var + beta L_cov + lambda L_time-var
-    + delta L_time-sim + omega L_IDM. All six have to be there, or it is a different method."""
+def test_pldm_reports_the_five_terms_of_its_published_objective_and_no_sixth():
+    """`sobal2025pldm` v2 App. C.1.1, verbatim:
+
+        L_JEPA = L_sim + alpha L_var + beta L_cov + delta L_time-sim + omega L_IDM
+
+    Five terms. An earlier version of this module added a sixth, `lambda L_time-var`, which no
+    version of the paper has; VERIFY report 012 caught it. This test pins the absence as well as
+    the presence, because an extra regulariser makes the row a different method and the table's
+    PLDM column would be measuring something nobody published.
+    """
     model = build_baseline("pldm", _cfg())
     _, logs = model.loss(_batch())
-    for term in ("end_point", "var", "cov", "time_var", "time_sim", "idm"):
+    for term in ("end_point", "var", "cov", "time_sim", "idm"):
         assert term in logs, term
+    assert "time_var" not in logs
+    assert not hasattr(model, "lambda_time_var")
 
 
-def test_pldms_similarity_loss_is_an_unsquared_l2_norm():
-    """Sec. 3.3 eq. (3.3) writes `|| . ||_2`, not `|| . ||_2^2`. Squaring it would change the
-    gradient's scale by an order of magnitude at our latent width."""
-    model = build_baseline("pldm", _cfg(alpha=0.0, beta=0.0, lambda_time_var=0.0, delta=0.0,
-                                       omega=0.0))
+def test_pldms_similarity_loss_is_a_squared_l2_norm_following_v4():
+    r"""The norm changed between versions, so this test says which one the code follows.
+
+    * v4 eq. (3), verbatim: `\|\hat{Z}^{k}_{t,b}-Z_{t,b}\|^{2}_{2}` -- squared.
+    * v2 eq. (3.3), verbatim: `\|\hat{Z}_{t,b}-Z_{t,b}\|_{2}` -- not squared.
+
+    We follow v4, the latest. The previous test here pinned the v2 form; squaring changes the
+    gradient's scale by an order of magnitude at our latent width, so the two are not
+    interchangeable and the choice has to be visible.
+    """
+    model = build_baseline("pldm", _cfg(alpha=0.0, beta=0.0, delta=0.0, omega=0.0))
     model.cfg.decoder_weight_eta = 0.0
     batch = _batch(n=8)
     with torch.no_grad():
         z0 = model.encode(batch["o0"])
         z_hat = model.rollout(z0, batch["plan"])
         y = model.encode(batch["oT"])
-        want = (z_hat - y).norm(dim=-1).mean()
+        want = ((z_hat - y) ** 2).sum(dim=-1).mean()
+        unsquared = (z_hat - y).norm(dim=-1).mean()
     got, _ = model.loss(batch)
     assert float(got.detach()) == pytest.approx(float(want), rel=1e-5)
+    assert float(want) != pytest.approx(float(unsquared), rel=1e-3)   # the choice is observable
 
 
 def test_the_pldm_variance_hinge_is_silent_on_unit_variance_and_bites_on_collapse():
