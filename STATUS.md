@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-12_010_instruction.md (#12 select_best fix, D-37 approved, PLDM released, D-38 to raise)
+Latest instruction: reports/orchestrator/2026-12-12_011_instruction.md (ESC-006: per-gene reward is default)
