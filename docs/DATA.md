@@ -1,7 +1,75 @@
 # Data sources (filled by BUILD in B0.3)
 
-| Dataset / tool | Source | Version / commit | Licence | Checksum | Local path |
+Nothing in this table is committed: `data/raw/` and `third_party/` are git-ignored. Checksums are
+SHA-256 of the downloaded file as served, computed locally (GEO publishes no checksum for these
+files; `filelist.txt` carries sizes only).
+
+| Dataset / tool | Source | Version / commit | Licence | Checksum (SHA-256, first 16) | Local path |
 |---|---|---|---|---|---|
-| Norman et al. 2019 Perturb-seq | GEO GSE133344 | | | | data/raw/norman2019/ |
-| SERGIO | GitHub (official repo) | | | — | pip/vendored |
-| MuJoCo | pip `mujoco` | | Apache-2.0 | — | — |
+| Norman et al. 2019 Perturb-seq | GEO GSE133344, `ftp.ncbi.nlm.nih.gov/geo/series/GSE133nnn/GSE133344/suppl/` | files dated 2019-06-26 (filtered set) | public GEO, no login or click-through | see below | `data/raw/norman2019/` |
+| SERGIO | github.com/PayamDiba/SERGIO | `a6190b74425112834c8fa9b4b6157d9cb3d1ab88` (2020-07-29, "SERGIO v1.0.0") | **GPL-3.0** — see the warning below | — (git commit pins it) | `third_party/SERGIO/` (git-ignored) |
+| MuJoCo | pip `mujoco` | 4.1.0 | Apache-2.0 | — | site-packages |
+| gymnasium | pip `gymnasium` | installed with MuJoCo | MIT | — | site-packages |
+| SCANPY / anndata | pip | scanpy 1.11.5, anndata 0.12.19, pandas 2.3.3 | BSD-3-Clause | — | site-packages |
+| Qwen3-8B (E3 prior, D-3) | Hugging Face `Qwen/Qwen3-8B` | **not yet downloaded** — revision to be pinned in M4.2 and written into `configs/priors/e3_llm_prior.yaml` | Apache-2.0, ungated | — | `$SCRATCH` on Fir |
+
+## Norman et al. 2019 (GSE133344)
+
+The **filtered** cell-barcode matrix is used, which is the input GEARS takes. `GSE133344_RAW.tar`
+(10 GB of per-lane molecule-info HDF5) is *not* needed and was not downloaded.
+
+```
+49529cff274aada5  GSE133344_filtered_barcodes.tsv.gz          (420K)
+0dcba3cf4f3095b3  GSE133344_filtered_genes.tsv.gz            (259K)
+daf30337e7f6f070  GSE133344_filtered_cell_identities.csv.gz   (1.9M)
+7af10888c29be7e5  GSE133344_filtered_matrix.mtx.gz            (1.1G)
+```
+
+Full checksums: `data/raw/norman2019/SHA256SUMS`. Re-download with
+`scripts/fetch_norman.sh data/raw/norman2019` and re-verify with `shasum -c SHA256SUMS`.
+
+As downloaded (before any preprocessing): **33,694 genes × 111,668 cells**, 362,199,631 non-zeros;
+`filtered_cell_identities.csv` has 111,445 rows and 290 distinct `guide_identity` values, which
+include the negative-control guides. The appendix's "about 110k cells, 287 perturbations over 112
+genes" is the count *after* the preprocessing in app:tasks (drop cells < 1,000 counts, normalise to
+10,000, log1p, top 5,000 HVGs, drop NegCtrl). That preprocessing and the exact perturbation count
+belong to item M3.5, not here.
+
+## SERGIO — licence warning (D-8)
+
+SERGIO is **GPL-3.0**; this repository is MIT and the appendix says the code "will be released with
+the paper". Distributing a combined work would be a licence conflict, so:
+
+* the clone lives in git-ignored `third_party/SERGIO` and is **never** vendored into this repo;
+* **no file in the clone is modified**; the two compatibility fixes SERGIO v1.0.0 needs under
+  current NumPy live in our own `latentflow/envs/sergio_loader.py`;
+* SERGIO is imported at run time from a path the user clones themselves, pinned by the commit above.
+
+This is the usual way to keep a GPL tool at arm's length, but whether it is sufficient for the
+release is Vincent's call: **ESC-001** in `ESCALATIONS.md`.
+
+## SERGIO — measured cost (feeds M1.1 and the G1 budget re-plan)
+
+Measured on the M1, single core, on a random 500-gene DAG with mean in-degree 3.84 and Hill
+coefficients drawn from [2,4], over 999 whole-system micro-steps:
+
+| Quantity | Value |
+|---|---|
+| per gene-step | 22.50 µs / 22.93 µs (two runs) |
+| **per 1,000 whole-system micro-steps (500 genes)** | **11.25 s / 11.46 s** |
+| per GRN-500 plan (T=5 × 1,000 micro-steps) | 56.2 s |
+| per seed (30,000 train + 5,000 val plans) | **547 CPU-h** (22.8 core-days) |
+| seeds 0–9 (the graph is re-sampled per seed) | **5,469 CPU-h** (≈ 34 h wall on 160 cores) |
+
+Two independent runs of the same command differ by 1.9%; the per-seed figures above use 11.25 s.
+The cost is SERGIO's per-gene Python loop, not the arithmetic. GRN-500-2A re-uses the same graphs
+and plans, and E10 re-uses the stored `(o_0, a, o_T)` triples, so neither adds generation cost.
+
+Reproduce with the committed script:
+
+```bash
+python scripts/bench_sergio.py --sampling-state 100 --cells 10
+```
+
+A short run (fewer than ~500 micro-steps) is dominated by per-level setup and overstates the cost:
+the same graph at `--sampling-state 1` reported 12.82 s per 1,000 micro-steps from only 9 steps.
