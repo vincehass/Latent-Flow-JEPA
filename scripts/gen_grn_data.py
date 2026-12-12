@@ -54,6 +54,11 @@ from latentflow.utils.seed import make_rng
 
 TRAIN_PLANS = 30_000
 VAL_PLANS = 5_000
+# The appendix asks for "30,000 training and 5,000 validation plans" per seed. The split is by
+# position in the plan stream: index < 30,000 is training, the rest validation. The stream is
+# `make_rng(graph_seed, "grn-plan", index)`, so the split is a property of the index and does not
+# depend on how the generation was sharded.
+TRAIN_PLAN_INDEX_BELOW = TRAIN_PLANS
 
 
 def graph_fingerprint(graph) -> str:
@@ -178,6 +183,10 @@ def main() -> int:
                     help="also store the final cell population; the DE-gene F1 column needs it, "
                          "so the compositional eval set is generated with this on")
     ap.add_argument("--shard", type=int, default=0, help="appended by fir_cpu_array.sbatch")
+    ap.add_argument("--split", choices=["stream", "train", "validation"], default="stream",
+                    help="'stream' writes whatever plan indices this shard owns and records which "
+                         "of them are training (index < 30,000); the other two are for re-running "
+                         "one side of the split on its own")
     args = ap.parse_args()
 
     t_graph = time.process_time()
@@ -254,9 +263,13 @@ def main() -> int:
     if args.mode == "data":
         out = Path(args.out or f"data/grn500/seed_{args.graph_seed}/shard_{args.shard}.npz")
         out.parent.mkdir(parents=True, exist_ok=True)
+        first = args.shard * args.n_plans
+        indices = np.arange(first, first + args.n_plans)
         payload = {"x0": graph.steady_state.astype(np.float32), "plans": plans_arr,
                    "x_T": ends_arr, "x_star": x_star.astype(np.float32),
-                   "log_reward": np.asarray(log_rewards)}
+                   "log_reward": np.asarray(log_rewards),
+                   "plan_index": indices,
+                   "is_train": indices < TRAIN_PLAN_INDEX_BELOW}
         if populations:
             payload["cells_T"] = np.asarray(populations)
         np.savez_compressed(out, **payload)
