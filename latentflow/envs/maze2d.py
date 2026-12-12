@@ -1,8 +1,336 @@
-"""Maze2D-N (item M2.4). N point masses, 8x8 walled grid, actions {N,S,E,W,no-op}, impulse 0.2 cells,
-restitution 0.4, velocity noise N(0,0.05I), collision ||s^i-s^j||<0.08 -> reward -1 and episode ends, goals in a
-different room from all starts, N in {1,2,3,4,6,8}, horizon 50, 5k train / 1k val episodes per N.
-E7 variant: action-noise std 0.5 in a marked half of the arena, 0 elsewhere.
+"""Maze2D-N (item M2.4). appendix section Tasks.
+
+Verbatim: "N point masses on an 8x8 walled grid with continuous planar dynamics [d4rl]. Actions
+{N,S,E,W,no-op} per agent, impulse 0.2 cell widths, wall restitution 0.4, velocity noise
+N(0,0.05 I) (prelim.). A collision between any two agents (||s^i-s^j||<0.08) gives reward -1 and
+ends the episode. Goals are in a room different from all starts. N in {1,2,3,4,6,8}; horizon 50
+(prelim.). Data: 5,000 training and 1,000 validation episodes per N."
+
+Three things the sentence does not fix, and what this module does about them (D-24):
+
+* **The maze.** "8x8 walled grid ... [d4rl]" is D4RL's `maze2d-medium` layout, which is 8 rows by
+  8 columns counting the outer wall. `MEDIUM_MAZE` below is that layout, verified identical in
+  D4RL (`d4rl/pointmaze/maze_model.py`, Apache-2.0) and in its maintained successor
+  (`gymnasium_robotics/envs/maze/maps.py`), where `1`/`#` is wall and `0`/`O` is free. One grid
+  cell is one unit, so "0.2 cell widths" is 0.2 units and the collision radius 0.08 is 8 % of a
+  cell.
+* **The integrator.** An action applies an impulse to the velocity and the position follows the
+  velocity: `v <- damping * (v + 0.2 u + eps)`, `x <- x + v`, with `eps ~ N(0, 0.05 I)` and
+  `damping = 1.0` by default, i.e. none. Only the three stated constants then appear in the
+  dynamics; a damped point mass would need a fourth, unstated one. Restitution supplies the
+  dissipation: a wall hit flips the offending velocity component and scales it by 0.4.
+* **"Rooms".** The medium maze has no labelled rooms, so a room here is a **quadrant** of the
+  6x6 interior: the four 3x3 blocks, each intersected with the free cells. Every free cell then
+  belongs to exactly one room, each of the four is internally connected (checked in the tests),
+  and "a goal in a room different from all starts" means the goal is in a different quadrant,
+  which is what makes the episode require crossing the maze. The alternative -- connected
+  components after removing the maze's cut vertices -- was rejected after measuring it: it leaves
+  10 of the 26 free cells in no room at all (see `junctions`, kept as a diagnostic), so "a
+  different room" would be undefined for a start state in a corridor.
+
+The walls are axis-aligned unit squares, so a step is resolved per axis: this is a grid of boxes,
+not a mesh, and `_resolve` does the two one-dimensional tests rather than a general sweep.
 """
 from __future__ import annotations
 
-# BUILD: implement in the item named above. Keep the public names below.
+from dataclasses import dataclass, field
+
+import numpy as np
+
+# D4RL maze2d-medium: 1 = wall, 0 = free. 8 x 8 including the outer wall.
+MEDIUM_MAZE = np.array([
+    [1, 1, 1, 1, 1, 1, 1, 1],
+    [1, 0, 0, 1, 1, 0, 0, 1],
+    [1, 0, 0, 1, 0, 0, 0, 1],
+    [1, 1, 0, 0, 0, 1, 1, 1],
+    [1, 0, 0, 1, 0, 0, 0, 1],
+    [1, 0, 1, 0, 0, 1, 0, 1],
+    [1, 0, 0, 0, 1, 0, 0, 1],
+    [1, 1, 1, 1, 1, 1, 1, 1],
+], dtype=bool)
+
+IMPULSE = 0.2                  # cell widths, per action
+RESTITUTION = 0.4              # wall
+VELOCITY_NOISE = 0.05          # N(0, 0.05 I) -- a variance of 0.05 (see `sigma` below)
+COLLISION_RADIUS = 0.08        # ||s^i - s^j|| < 0.08 ends the episode with reward -1
+HORIZON = 50
+N_AGENTS = (1, 2, 3, 4, 6, 8)
+GOAL_TOLERANCE = 1.0           # "within one cell width of its goal"
+NOOP = 0
+# action 0 = no-op, then N, S, E, W. Row 0 is the top of the array, so "north" is -y.
+MOVES = np.array([[0.0, 0.0], [0.0, -1.0], [0.0, 1.0], [1.0, 0.0], [-1.0, 0.0]])
+ACTION_NAMES = ("no-op", "N", "S", "E", "W")
+N_ACTIONS = len(MOVES)
+
+
+@dataclass
+class Maze:
+    """A wall layout, with the free cells and rooms it induces."""
+
+    walls: np.ndarray = field(default_factory=lambda: MEDIUM_MAZE.copy())
+
+    def __post_init__(self) -> None:
+        self.walls = np.asarray(self.walls, dtype=bool)
+        self._rooms = None
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return self.walls.shape
+
+    def is_wall(self, row: int, col: int) -> bool:
+        r, c = int(np.floor(row)), int(np.floor(col))
+        if r < 0 or c < 0 or r >= self.walls.shape[0] or c >= self.walls.shape[1]:
+            return True
+        return bool(self.walls[r, c])
+
+    def free_cells(self) -> np.ndarray:
+        """(n, 2) array of (row, col) indices of the free cells."""
+        return np.argwhere(~self.walls)
+
+    def cell_centre(self, cell) -> np.ndarray:
+        """The continuous position at the centre of a cell, in (x, y) = (col, row) units."""
+        row, col = np.asarray(cell).T
+        return np.stack([col + 0.5, row + 0.5], axis=-1).astype(float)
+
+    def cell_of(self, pos) -> np.ndarray:
+        """The (row, col) cell containing each (x, y) position."""
+        pos = np.atleast_2d(np.asarray(pos, dtype=float))
+        return np.stack([np.floor(pos[:, 1]), np.floor(pos[:, 0])], axis=-1).astype(int)
+
+    # --------------------------------------------------------------------------- rooms
+    def junctions(self) -> np.ndarray:
+        """Free cells whose removal would disconnect the maze: the corridors between rooms.
+
+        A cut vertex of the free-cell adjacency graph, found by removing one cell at a time and
+        asking whether the rest is still connected. The maze has 36 free cells, so the direct
+        test is cheaper than an articulation-point algorithm and much easier to read.
+        """
+        cells = [tuple(c) for c in self.free_cells()]
+        out = []
+        for cell in cells:
+            rest = [c for c in cells if c != cell]
+            if rest and not _connected(rest):
+                out.append(cell)
+        return np.array(out, dtype=int).reshape(-1, 2)
+
+    def rooms(self) -> np.ndarray:
+        """`(rows, cols)` int array: a room id per free cell, -1 for walls (D-24).
+
+        The quadrants of the interior, in reading order: 0 is north-west, 1 north-east, 2
+        south-west, 3 south-east.
+        """
+        if self._rooms is not None:
+            return self._rooms
+        rows, cols = self.walls.shape
+        mid_r, mid_c = rows / 2.0, cols / 2.0
+        labels = np.full(self.walls.shape, -1, dtype=int)
+        for r, c in self.free_cells():
+            labels[r, c] = 2 * int(r >= mid_r) + int(c >= mid_c)
+        self._rooms = labels
+        return labels
+
+    def room_cells(self, room: int) -> np.ndarray:
+        return np.argwhere(self.rooms() == int(room))
+
+    def room_of(self, pos) -> np.ndarray:
+        """Room id of each position; -1 in a junction or a wall."""
+        cells = self.cell_of(pos)
+        return self.rooms()[cells[:, 0], cells[:, 1]]
+
+    @property
+    def n_rooms(self) -> int:
+        return int(self.rooms().max()) + 1
+
+
+def _neighbours(cell) -> list:
+    r, c = cell
+    return [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]
+
+
+def _connected(cells) -> bool:
+    cells = set(map(tuple, cells))
+    stack = [next(iter(cells))]
+    seen = {stack[0]}
+    while stack:
+        for nb in _neighbours(stack.pop()):
+            if nb in cells and nb not in seen:
+                seen.add(nb)
+                stack.append(nb)
+    return len(seen) == len(cells)
+
+
+# ------------------------------------------------------------------------------- dynamics
+@dataclass
+class MazeConfig:
+    """The stated constants. `damping` and `sigma_mode` are the two readings D-24 records."""
+
+    n_agents: int = 2
+    horizon: int = HORIZON
+    impulse: float = IMPULSE
+    restitution: float = RESTITUTION
+    velocity_noise: float = VELOCITY_NOISE
+    collision_radius: float = COLLISION_RADIUS
+    goal_tolerance: float = GOAL_TOLERANCE
+    damping: float = 1.0            # 1.0 = none; only the stated constants then act
+    noise_is_variance: bool = True  # "N(0, 0.05 I)": 0.05 is the variance, so sd = sqrt(0.05)
+    noise_scale_fn: object = None   # E7: action noise that depends on where the agent is
+
+    @property
+    def sigma(self) -> float:
+        return float(np.sqrt(self.velocity_noise) if self.noise_is_variance
+                     else self.velocity_noise)
+
+
+@dataclass
+class MazeState:
+    pos: np.ndarray                 # (n_agents, 2) continuous (x, y)
+    vel: np.ndarray                 # (n_agents, 2)
+    collided: bool = False
+    steps: int = 0
+
+    def copy(self) -> MazeState:
+        return MazeState(self.pos.copy(), self.vel.copy(), self.collided, self.steps)
+
+    def flat(self) -> np.ndarray:
+        """The observation: positions and velocities of every agent, concatenated."""
+        return np.concatenate([self.pos.reshape(-1), self.vel.reshape(-1)]).astype(np.float32)
+
+
+def _resolve(maze: Maze, pos: np.ndarray, vel: np.ndarray, restitution: float
+             ) -> tuple[np.ndarray, np.ndarray]:
+    """Move one agent by `vel`, bouncing off walls with `restitution`, one axis at a time.
+
+    Walls are unit squares on a grid, so a move that would end inside one is undone on the
+    offending axis only and that velocity component is reflected and scaled. Resolving the axes
+    separately is what lets an agent slide along a wall instead of sticking to it.
+    """
+    pos, vel = pos.astype(float).copy(), vel.astype(float).copy()
+    for axis in (0, 1):             # 0 = x (column), 1 = y (row)
+        trial = pos.copy()
+        trial[axis] += vel[axis]
+        row, col = (trial[1], trial[0])
+        if maze.is_wall(row, col):
+            vel[axis] = -restitution * vel[axis]
+        else:
+            pos = trial
+    return pos, vel
+
+
+def step(maze: Maze, state: MazeState, actions, rng: np.random.Generator,
+         cfg: MazeConfig | None = None) -> MazeState:
+    """One step for every agent: impulse, velocity noise, wall bounce, then the collision test.
+
+    `actions` is one action index per agent (0 = no-op, then N, S, E, W). A collision between any
+    two agents ends the episode, which is why `collided` is on the state and not only on the
+    return value.
+    """
+    cfg = cfg or MazeConfig(n_agents=state.pos.shape[0])
+    if state.collided:
+        return state.copy()
+    actions = np.asarray(actions).reshape(-1)
+    if actions.size != state.pos.shape[0]:
+        raise ValueError(f"{actions.size} actions for {state.pos.shape[0]} agents")
+    nxt = state.copy()
+    noise = rng.normal(scale=cfg.sigma, size=state.vel.shape)
+    if cfg.noise_scale_fn is not None:                     # E7: plan-dependent noise
+        noise = noise * np.asarray(cfg.noise_scale_fn(state.pos)).reshape(-1, 1)
+    for i in range(state.pos.shape[0]):
+        v = state.vel[i] + cfg.impulse * MOVES[int(actions[i])] + noise[i]
+        v = cfg.damping * v
+        nxt.pos[i], nxt.vel[i] = _resolve(maze, state.pos[i], v, cfg.restitution)
+    nxt.steps = state.steps + 1
+    nxt.collided = bool(_any_collision(nxt.pos, cfg.collision_radius))
+    return nxt
+
+
+def _any_collision(pos: np.ndarray, radius: float) -> bool:
+    if pos.shape[0] < 2:
+        return False
+    d = np.linalg.norm(pos[:, None, :] - pos[None, :, :], axis=-1)
+    iu = np.triu_indices(pos.shape[0], k=1)
+    return bool((d[iu] < radius).any())
+
+
+def rollout(maze: Maze, state: MazeState, plan, rng: np.random.Generator,
+            cfg: MazeConfig | None = None) -> tuple[MazeState, np.ndarray]:
+    """Apply a `(T, n_agents)` plan. Returns the end state and the positions along the way.
+
+    A collision freezes the episode: later actions change nothing, which is "ends the episode"
+    expressed in a fixed-length open-loop plan (`lem:openloop`: there are no intermediate
+    observations to react to anyway).
+    """
+    cfg = cfg or MazeConfig(n_agents=state.pos.shape[0])
+    plan = np.asarray(plan).reshape(-1, state.pos.shape[0])
+    trace = [state.pos.copy()]
+    cur = state
+    for t in range(plan.shape[0]):
+        cur = step(maze, cur, plan[t], rng, cfg)
+        trace.append(cur.pos.copy())
+    return cur, np.stack(trace)
+
+
+# ------------------------------------------------------------------------------- episodes
+def sample_episode(maze: Maze, rng: np.random.Generator, cfg: MazeConfig | None = None,
+                   max_tries: int = 1000) -> tuple[MazeState, np.ndarray]:
+    """Start positions and goals, with "goals in a room different from all starts" (D-24).
+
+    One goal per agent, all in the same room, and every start in a different room from it.
+    Positions are uniform inside their cell, so start states are continuous and not a lattice.
+    """
+    cfg = cfg or MazeConfig()
+    n = cfg.n_agents
+    rooms = list(range(maze.n_rooms))
+    for _ in range(max_tries):
+        goal_room = int(rng.choice(rooms))
+        start_rooms = [r for r in rooms if r != goal_room]
+        goal_cells = maze.room_cells(goal_room)
+        start_cells = np.concatenate([maze.room_cells(r) for r in start_rooms])
+        if len(goal_cells) < 1 or len(start_cells) < n:
+            continue
+        goals = _uniform_in_cells(goal_cells, rng, n)
+        starts = _uniform_in_cells(start_cells, rng, n, replace=False)
+        if _any_collision(starts, cfg.collision_radius):
+            continue
+        if _any_collision(goals, cfg.collision_radius):
+            continue
+        state = MazeState(pos=starts, vel=np.zeros((n, 2)))
+        return state, goals
+    raise RuntimeError("could not place starts and goals; is the maze too small for n_agents?")
+
+
+def _uniform_in_cells(cells: np.ndarray, rng: np.random.Generator, n: int,
+                      replace: bool = True) -> np.ndarray:
+    idx = rng.choice(len(cells), size=n, replace=replace or len(cells) < n)
+    chosen = np.asarray(cells)[idx]
+    offset = rng.uniform(0.15, 0.85, size=(n, 2))     # not on a cell boundary
+    return np.stack([chosen[:, 1] + offset[:, 0], chosen[:, 0] + offset[:, 1]], axis=-1)
+
+
+def sample_uniform_plan(rng: np.random.Generator, n_agents: int = 2,
+                        horizon: int = HORIZON) -> np.ndarray:
+    return rng.integers(0, N_ACTIONS, size=(horizon, n_agents))
+
+
+# -------------------------------------------------------------------------------- scoring
+def success(state: MazeState, goals: np.ndarray, tolerance: float = GOAL_TOLERANCE) -> bool:
+    """appendix: "every agent ends within one cell width of its goal with no collision"."""
+    if state.collided:
+        return False
+    return bool((np.linalg.norm(state.pos - np.asarray(goals), axis=-1) <= tolerance).all())
+
+
+def log_reward(state: MazeState, goals: np.ndarray) -> float:
+    """`-||x_T - x*||^2` over the stacked agent positions, the task family's reward in logs."""
+    return float(-np.sum((state.pos - np.asarray(goals)) ** 2))
+
+
+def reward(state: MazeState, goals: np.ndarray) -> float:
+    """appendix: a collision "gives reward -1"; otherwise `exp(-||x_T-x*||^2)` (D-25).
+
+    The appendix states the collision's -1 and not the other branch, so the generic reward of the
+    task family is used for it. The two are on one scale: `exp(-.) > 0 > -1`, so a collision is
+    worse than any collision-free outcome, which is the ordering the sentence implies.
+    """
+    if state.collided:
+        return -1.0
+    return float(np.exp(log_reward(state, goals)))
