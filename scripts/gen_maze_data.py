@@ -45,7 +45,7 @@ from latentflow.envs.maze2d import (
     sample_uniform_plan,
     success,
 )
-from latentflow.utils.results import save_result
+from latentflow.utils.results import anonymise_path, save_result
 from latentflow.utils.seed import make_rng
 
 GOAL_DIRECTED_FRACTION = 0.5     # D-26, mirroring GRN-500's "half uniform and half expert"
@@ -167,7 +167,7 @@ def main() -> None:
                   "n_val_episodes": N_VAL_EPISODES}
         save_result(args.results_root, "maze-data", f"maze2d-{n}", "uniform+goal_directed",
                     args.shard, metrics, config, device="cpu", wall_time_s=wall,
-                    extra={"shard_path": str(out)})
+                    extra={"shard_path": anonymise_path(out)})
         print(f"[maze-data] N={n}: {per_shard} episodes in {wall:.1f}s "
               f"({metrics['cpu_seconds_per_episode'] * 1e3:.1f} ms CPU each), "
               f"data SR={stats['success_rate_of_the_data']:.3f}, "

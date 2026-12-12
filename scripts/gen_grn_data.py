@@ -52,7 +52,7 @@ from latentflow.envs.grn import (
     sample_uniform_plan,
     start_state_pool,
 )
-from latentflow.utils.results import save_result
+from latentflow.utils.results import anonymise_path, save_result
 from latentflow.utils.seed import make_rng
 
 TRAIN_PLANS = 30_000
@@ -341,8 +341,8 @@ def main() -> int:
         "n_genes": args.n_genes, "horizon": args.horizon, "micro_steps": args.micro_steps,
         "n_cells": args.n_cells,
         "n_plans": args.n_plans, "n_shards": args.n_shards, "shard": args.shard,
-        "record_every": args.record_every, "data_root": args.data_root,
-        "split_file": args.split_file,
+        "record_every": args.record_every, "data_root": anonymise_path(args.data_root),
+        "split_file": anonymise_path(args.split_file),
         # instruction 007 2: the split's SHA-256 travels with every shard and every record, so a
         # shard generated under a different split cannot be loaded under this one unnoticed.
         "split_sha256": None if comp is None else comp.fingerprint(),

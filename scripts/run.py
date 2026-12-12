@@ -59,7 +59,7 @@ from latentflow.planners import (
 from latentflow.planners.train import TBTrainConfig, train_tb
 from latentflow.utils.config import load_config
 from latentflow.utils.device import describe_device, get_device
-from latentflow.utils.results import save_result
+from latentflow.utils.results import anonymise_path, save_result
 from latentflow.utils.seed import derive_seed, seed_everything
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -425,7 +425,8 @@ def main() -> None:
                         if k not in ("x_T",)},
         "target_plan": target.plan.reshape(-1).tolist(),
         "wm_history_tail": wm_out["history"][-5:],
-        "data_root": str(data_root), "graph_n_edges": graph.n_edges,
+        # anonymised: a record is committed to a public repo and $SCRATCH carries the account
+        "data_root": anonymise_path(data_root), "graph_n_edges": graph.n_edges,
         # Which compositional split the shards were filtered against, and how many of them said
         # nothing (instruction 008 §4.1): a seed loaded from pre-D-22 shards is filtered at load
         # time and is just as valid, but the record has to say so rather than leave it to be
