@@ -18,7 +18,7 @@ B, T, K = 16, 3, 64
 
 def make_cfg(**kw) -> WorldModelConfig:
     base = {"obs_dim": 12, "measure_dim": 12, "dim_static": 8, "dim_int": 8,
-            "action_sizes": (7,), "horizon": T, "info_negatives": K, "encoder_layers": 1,
+            "action_sizes": (7,), "horizon": T, "info_k": K, "encoder_layers": 1,
             "encoder_width": 32, "predictor_width": 32, "info_critic_width": 32,
             "variance_head_width": 32}
     base.update(kw)

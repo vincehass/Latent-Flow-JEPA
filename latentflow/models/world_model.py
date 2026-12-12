@@ -14,7 +14,10 @@ Four details of that equation are easy to get wrong, so each has a test in
   `D sg[f_target(o_T)]` against `x_T`, so the decoder learns to read out the measured quantity
   from a *real* end embedding. It gets no gradient from the end-point term.
 * **The VC penalty covers the whole latent**, "so that neither block can collapse"
-  (main.tex §4). It is computed on the concatenated `[z_s, z_int]`, never per block.
+  (main.tex §4). It is computed on the concatenated `[z_s, z_int]`, never per block. eq. (wmloss)
+  writes `L_VC(z)` without saying which `z`; it is taken on `z_0 = f(o_0)`, the online encoder's
+  output in the batch (the end observation is only ever seen through the stop-gradded target
+  encoder, so it carries no gradient to regularise). Recorded as D-12.
 * **InfoNCE reaches the encoder only through `z_int`** (main.tex §5, after `def:info`). This is
   not automatic: `z_tilde_int = Pi g(z, A)` is a function of the *whole* `z`, so without care
   gradients would flow back into `z_s` through the predictor. The static block is therefore
@@ -66,7 +69,11 @@ class WorldModelConfig:
     vc_gamma: float = 1.0                   # search {0.1, 1, 10}
     vc_std_target: float = 1.0              # VICReg hinge target
     info_lambda: float = 0.1                # search {1e-3, 1e-2, 1e-1, 1}; prelim. 1e-1
-    info_negatives: int = 64                # K = 64 negatives from rho
+    info_k: int = 64                        # K = total candidates: 1 positive + K-1
+                                            # negatives from rho. The InfoNCE ceiling is
+                                            # log K. tab:hparams says "K=64 negatives",
+                                            # main.tex says K-1 negatives; we follow
+                                            # main.tex (docs/PAPER_TODO.md #4).
     info_sigma: float = 0.1                 # search {0.01, 0.1}
     info_critic_width: int = 256            # critic: 2-layer MLP
     ema: float = 0.996                      # search {0.99, 0.996, 0.999}
@@ -97,6 +104,13 @@ class WorldModelConfig:
         if isinstance(pred, dict):          # configs/methods/lf_gfn.yaml nests these
             flat["predictor_layers"] = pred.get("layers", cls.predictor_layers)
             flat["predictor_width"] = pred.get("width", cls.predictor_width)
+            # tab:hparams fixes GELU. Fail loudly rather than ignore a different request.
+            act = str(pred.get("activation", "gelu")).lower()
+            if act != "gelu":
+                raise ValueError(
+                    f"predictor.activation={act!r}: only 'gelu' is implemented, and "
+                    "Table tab:hparams specifies GELU. Changing it is a protocol deviation."
+                )
         if isinstance(flat.get("action_sizes"), list):
             flat["action_sizes"] = tuple(flat["action_sizes"])
         return cls(**{k: v for k, v in flat.items() if k in known})
