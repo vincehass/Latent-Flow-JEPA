@@ -26,7 +26,9 @@ The appendix figures are *upper bounds* from the preliminary per-run budgets (5 
 | Item | Measured basis | Planned | Used | Status |
 |---|---|---|---|---|
 | GRN-500 data generation, uniform plans | **3.258 CPU-s per plan** and 1.346 CPU-s per graph, measured on **Fir** compute nodes by the M1.1 pilot (500 genes, 32 cells, 5 × 1,000 micro-steps, 700 plans in 10 array tasks) → 35,000 plans per seed = 31.67 CPU-h per seed | **316.7 CPU-h** (10 seeds) | 1.35 (the pilot itself) | **measured**, `results/_smoke/pilot-grn-cost/GRN-500/uniform/seed_*.json`. Under the 2,000 CPU-h go-ahead in ruling 002 §3, so BUILD proceeds without an E-4. Peak RSS 132 MB, so 1 GB per task is enough |
+| GRN-500 data, compositional top-up (D-22) | 12.51 % of uniform plans knock out a held-out gene pair (seed 0: 4,378 of 35,000), so 35,000 *admissible* plans need ≈40,000 raw ones. 4 extra shards per seed at the same 3.258 CPU-s per plan, with the generator skipping an inadmissible plan **before** its rollout | **≈55 CPU-h** (10 seeds) | 0 | submitted when the first 10 arrays finish. Found while wiring M1.5; cancelling and regenerating would have cost ≈100 CPU-h already spent plus 317 more, so the raw stream is extended instead. Generation total ≈372 CPU-h, still inside ruling 002 §3's 2,000 |
 | GRN-500 expert plans + τ calibration | greedy simulator oracle, 5 × 501 segments ≈ 0.72 CPU-h per episode (same measurement) | ≈ **2,200 CPU-h**, *not approved* | 0 | **blocked on ESC-003**: the appendix's exact DP is intractable. Nothing is run until it is answered |
+| M1.5 local pilot (M1, 60 genes) | the whole `scripts/run.py` path on a reduced task: 2,300 plans generated, three methods trained and evaluated | ≈0.5 CPU-h | 0.5 | **used**, on the M1, not on the allocation. Under `results/_smoke/`, never aggregated |
 | Maze2D-N data (5k+1k per N, 6 values of N) | not yet measured (M2.4) | | 0 | |
 | Perturb-seq preprocessing | not yet measured (M3.5) | | 0 | |
 

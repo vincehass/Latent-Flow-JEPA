@@ -1,7 +1,10 @@
 method:
   name: lf_cem
   population: 128
-  execute: mean             # mean | best_elite (E9)
+  execute: best_elite       # mean | best_elite. D-23: the main tables use the
+                            # stronger one; E9 is where the two are compared, on
+                            # mirror-symmetric PushT-2, which is the only place
+                            # the appendix asks for the mean.
   smoothing: 0.1
   variance_floor: 1.0e-3
 search_space:

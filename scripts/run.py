@@ -164,6 +164,12 @@ def main() -> None:
     ap.add_argument("--data-root", default=None)
     ap.add_argument("--results-root", default=None)
     ap.add_argument("--extra-config", action="append", default=[])
+    ap.add_argument("--wm-steps", type=int, default=None,
+                    help="override the phase-1 step budget (D-21); for pilots")
+    ap.add_argument("--tb-steps", type=int, default=None,
+                    help="override the phase-2 step budget (D-21); for pilots")
+    ap.add_argument("--episodes", type=int, default=None,
+                    help="override the number of test episodes; the protocol's 100 otherwise")
     ap.add_argument("--oracle-shoot", type=int, default=0,
                     help="diagnostic: also score K random plans per episode in the TRUE "
                          "environment and report the best. Not a method and never a table row; "
@@ -197,10 +203,12 @@ def main() -> None:
     n_genes, horizon = int(task["n_genes"]), int(task["horizon"])
     micro_steps, n_cells = int(task["micro_steps"]), int(task.get("n_cells", 32))
     protocol = cfg["protocol"]
-    n_episodes = SMOKE["episodes"] if args.smoke else int(protocol["episodes_per_seed"])
-    wm_steps = SMOKE["wm_steps"] if args.smoke else int(cfg["train"].get("steps", 20000))
-    tb_steps = SMOKE["tb_steps"] if args.smoke else int(cfg.get("planner", {})
-                                                        .get("steps", 2000))
+    n_episodes = args.episodes or (SMOKE["episodes"] if args.smoke
+                                   else int(protocol["episodes_per_seed"]))
+    wm_steps = args.wm_steps or (SMOKE["wm_steps"] if args.smoke
+                                 else int(cfg["train"].get("steps", 20000)))
+    tb_steps = args.tb_steps or (SMOKE["tb_steps"] if args.smoke
+                                 else int(cfg.get("planner", {}).get("steps", 2000)))
     # Two streams, because a `torch.Generator` belongs to one device: data shuffling and the
     # rho draws happen on CPU tensors, the planners sample on the run's device. Both are
     # derived from this run's seed, so the run stays reproducible on either device.
