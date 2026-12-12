@@ -16,7 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
-envs = ["mujoco>=3.1", "gymnasium>=0.29"]
+envs = ["mujoco==4.1.0", "gymnasium>=0.29"]
 bio = ["scanpy>=1.10", "anndata>=0.10", "pandas>=2.1"]
 
 [tool.setuptools.packages.find]
