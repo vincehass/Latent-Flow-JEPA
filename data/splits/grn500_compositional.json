@@ -1,0 +1,16 @@
+{
+  "n_genes": 500,
+  "n_pairs_total": 124750,
+  "n_held_out_pairs": 1650,
+  "seed": 0,
+  "genes_with_no_training_pair": 0,
+  "held_out_pairs_per_gene_min": 1,
+  "held_out_pairs_per_gene_max": 14,
+  "held_out_pairs_per_gene_mean": 6.6,
+  "marginal_ratio_held_out_min": 0.15151515151515152,
+  "marginal_ratio_held_out_max": 2.1212121212121215,
+  "marginal_ratio_train_min": 0.9849715678310316,
+  "marginal_ratio_train_max": 1.0113728675873275,
+  "marginal_difference_mean_abs": 0.3077062255372573,
+  "marginal_difference_max_abs": 1.13624055338109
+}

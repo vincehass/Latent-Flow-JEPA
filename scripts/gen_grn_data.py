@@ -1,0 +1,333 @@
+#!/usr/bin/env python
+"""GRN-500 end-point dataset generation, and the CPU-cost pilot behind the BUDGET row (M1.1).
+
+The appendix (section Tasks, GRN-500) asks for 30,000 training and 5,000 validation plans per
+seed, half uniform and half from the expert, storing only `(o_0, a_{0:4}, o_5)`. This script
+generates the **uniform** half and measures what generation costs. The expert half is blocked on
+the DP expert (see ESCALATIONS.md); `--source` will take `expert` once that exists.
+
+Two modes, same code path:
+
+* `--mode pilot` (default): roll out `--n-plans` plans, write no dataset, and record CPU seconds
+  per plan / per micro-step / per graph, peak RSS, the reward scale and a convergence curve for
+  the 1,000 micro-steps. The record goes to `results/_smoke/` -- it is a cost measurement, never
+  a paper number.
+* `--mode data`: roll out plans and write the end-point dataset shard to `--out`.
+
+    python scripts/gen_grn_data.py --mode pilot --graph-seed 0 --n-plans 60 --shard 0
+
+The last positional-looking argument is `--shard`, which `slurm/fir_cpu_array.sbatch` appends as
+`$SLURM_ARRAY_TASK_ID`, so the array index selects the shard of the plan stream.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import resource
+import time
+from pathlib import Path
+
+# 500-element numpy ops gain nothing from threads and a thread pool would corrupt the
+# per-plan CPU-second measurement, which is the point of the pilot.
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
+import numpy as np  # imported after the env block above on purpose
+
+from latentflow.envs.grn import (
+    HORIZON,
+    MICRO_STEPS,
+    N_CELLS,
+    N_GENES,
+    N_POOL_CELLS,
+    draw_start_cells,
+    initial_cells,
+    integrate,
+    log_reward,
+    profile,
+    rollout_plan,
+    sample_graph,
+    sample_uniform_plan,
+    start_state_pool,
+)
+from latentflow.utils.results import save_result
+from latentflow.utils.seed import make_rng
+
+TRAIN_PLANS = 30_000
+VAL_PLANS = 5_000
+# The appendix asks for "30,000 training and 5,000 validation plans" per seed. The split is by
+# position in the plan stream: index < 30,000 is training, the rest validation. The stream is
+# `make_rng(graph_seed, "grn-plan", index)`, so the split is a property of the index and does not
+# depend on how the generation was sharded.
+TRAIN_PLAN_INDEX_BELOW = TRAIN_PLANS
+
+
+def graph_fingerprint(graph) -> str:
+    """A hash of the calibrated network, so VERIFY can confirm every shard built the same graph."""
+    h = hashlib.sha256()
+    for part in (graph.edge_reg, graph.edge_target, graph.edge_k_abs, graph.edge_hill,
+                 graph.edge_half, graph.basal, graph.decay, graph.noise_q, graph.steady_state):
+        h.update(np.ascontiguousarray(np.asarray(part, dtype=np.float64)).tobytes())
+    return h.hexdigest()[:16]
+
+
+def peak_rss_mb() -> float:
+    """Peak RSS of this process. ru_maxrss is bytes on macOS, kibibytes on Linux."""
+    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return raw / (1024**2) if os.uname().sysname == "Darwin" else raw / 1024
+
+
+def target_profile(graph, graph_seed: int, micro_steps: int, horizon: int,
+                   n_cells: int) -> np.ndarray:
+    """One reference `x*` per seed, used **only** to report the reward scale in the pilot.
+
+    It is not part of the dataset: `app:tasks` stores `(o_0, a_{0:4}, o_5)` and nothing else, and
+    the evaluation episodes draw their own targets from the separate `eval_seed`. Having one here
+    is what lets the pilot say what `log R` looks like (ESC-004).
+    """
+    rng = make_rng(graph_seed, "grn-target")
+    plan = sample_uniform_plan(rng, n_genes=graph.n_genes, horizon=horizon)
+    cells, _ = rollout_plan(graph, plan, rng, micro_steps=micro_steps, n_cells=n_cells)
+    return profile(cells)
+
+
+def convergence_curve(traces: np.ndarray) -> dict:
+    """Does a 1,000-micro-step segment finish relaxing, and is 1,000 steps enough?
+
+    `traces` is (n_plans, n_segments, n_records, n_genes) of *profiles*. Three numbers, because
+    the obvious one is misleading: the chemical Langevin equation has a stationary **distribution**,
+    not a fixed point, so a profile never stops moving and distance-to-the-endpoint can never
+    reach 0.
+
+    * `start_to_end_rel`: ||x_first - x_last|| / ||x_last|| within a segment -- how far the
+      profile travels over the whole segment.
+    * `half_to_half_rel`: ||mean(first half) - mean(second half)|| / ||mean(second half)|| --
+      whether the profile's *level* is still moving. Small means the segment has relaxed and the
+      rest is fluctuation; large means 1,000 micro-steps is not enough.
+    * the curve of distance-to-the-endpoint, for the record, with its floor estimated from the
+      records before the last (which is identically 0 and would drag the floor down).
+    """
+    flat = traces.reshape(-1, traces.shape[-2], traces.shape[-1])
+    last = flat[:, -1:, :]
+    d = np.linalg.norm(flat - last, axis=-1) / np.maximum(np.linalg.norm(last, axis=-1), 1e-12)
+    curve = np.median(d, axis=0)
+    n_rec = flat.shape[1]
+    half = n_rec // 2
+    m1, m2 = flat[:, :half].mean(axis=1), flat[:, half:].mean(axis=1)
+    half_to_half = np.linalg.norm(m1 - m2, axis=-1) / np.maximum(np.linalg.norm(m2, axis=-1), 1e-12)
+    start_to_end = d[:, 0]
+    tail = curve[max(1, n_rec * 4 // 5):max(2, n_rec - 1)]
+    floor = float(np.mean(tail)) if tail.size else float("nan")
+    return {
+        "curve_median_rel_distance_to_segment_end": [float(v) for v in curve],
+        "noise_floor_rel": floor,
+        "start_to_end_rel_median": float(np.median(start_to_end)),
+        "half_to_half_rel_median": float(np.median(half_to_half)),
+        "half_to_half_rel_q90": float(np.quantile(half_to_half, 0.9)),
+    }
+
+
+def convergence_probe(graph, graph_seed: int, micro_steps: int, n_cells: int,
+                      n_plans: int, windows: int = 3) -> dict:
+    """Is 1,000 micro-steps enough for a knockout to finish taking effect?
+
+    Apply one knockout and integrate `windows` consecutive segments of `micro_steps` without any
+    further intervention, then compare each window's mean profile with the last window's. If the
+    relaxation finished inside the first window, window 1 already agrees with window 3 to within
+    the fluctuation that separates window 2 from window 3 -- the latter is the noise yardstick,
+    since nothing happens between them. If it did not, window 1 sits further away.
+    """
+    rng = make_rng(graph_seed, "grn-convergence-probe")
+    rel = []
+    for _ in range(n_plans):
+        gene = int(rng.integers(0, graph.n_genes))
+        knocked = np.zeros(graph.n_genes, dtype=bool)
+        knocked[gene] = True
+        x = initial_cells(graph, n_cells)
+        means = []
+        for _w in range(windows):
+            x, tr = integrate(x, graph, micro_steps, rng, knocked,
+                              record_every=max(1, micro_steps // 20))
+            means.append(tr.mean(axis=0))
+        means = np.asarray(means)
+        ref = means[-1]
+        rel.append(np.linalg.norm(means - ref, axis=-1) / np.linalg.norm(ref))
+    rel = np.asarray(rel)                                  # (n_plans, windows)
+    med = np.median(rel, axis=0)
+    return {
+        "probe_windows": windows,
+        "probe_window_rel_distance_to_last_median": [float(v) for v in med],
+        # window-to-window fluctuation with nothing happening: the yardstick
+        "probe_noise_yardstick_rel": float(med[-2]) if windows >= 2 else float("nan"),
+        "probe_first_window_rel": float(med[0]),
+        "probe_relaxed_within_one_window": bool(windows >= 2 and med[0] <= 2.0 * med[-2]),
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--mode", choices=["pilot", "data"], default="pilot")
+    ap.add_argument("--graph-seed", type=int, default=0, help="seed k: one fixed graph per seed")
+    ap.add_argument("--n-plans", type=int, default=60, help="plans this shard rolls out")
+    ap.add_argument("--n-shards", type=int, default=1)
+    ap.add_argument("--source", choices=["uniform"], default="uniform",
+                    help="expert plans are blocked on the DP expert (ESCALATIONS.md)")
+    ap.add_argument("--n-genes", type=int, default=N_GENES)
+    ap.add_argument("--horizon", type=int, default=HORIZON)
+    ap.add_argument("--micro-steps", type=int, default=MICRO_STEPS)
+    ap.add_argument("--n-cells", type=int, default=N_CELLS, help="cells per condition (D-14)")
+    ap.add_argument("--n-pool-cells", type=int, default=N_POOL_CELLS,
+                    help="start-state pool per graph seed (D-17)")
+    ap.add_argument("--convergence-probe", type=int, default=0,
+                    help="pilot: also run this many 3-window knockout probes (is 1,000 enough?)")
+    ap.add_argument("--record-every", type=int, default=0,
+                    help="pilot: record the state every N micro-steps for the convergence curve")
+    ap.add_argument("--results-root", default="results/_smoke")
+    ap.add_argument("--data-root", default="data/grn500",
+                    help="--mode data: the shard path is <root>/seed_<k>/shard_<s>.npz, so the "
+                         "array index can decide the file name (use $SCRATCH on Fir)")
+    ap.add_argument("--out", default=None,
+                    help="--mode data: an explicit .npz path, overriding --data-root")
+    ap.add_argument("--save-cells", action="store_true",
+                    help="also store the final cell population; the DE-gene F1 column needs it, "
+                         "so the compositional eval set is generated with this on")
+    ap.add_argument("--shard", type=int, default=0, help="appended by fir_cpu_array.sbatch")
+    ap.add_argument("--split-file", default=None,
+                    help="data/splits/grn500_compositional.npz: skip any plan whose knockouts "
+                         "contain a held-out gene pair, so the shard holds only plans admissible "
+                         "in training (app:tasks, D-22). About 12.5%% of uniform plans are "
+                         "skipped, and skipping them before the rollout is what makes it cheap")
+    ap.add_argument("--split", choices=["stream", "train", "validation"], default="stream",
+                    help="'stream' writes whatever plan indices this shard owns and records which "
+                         "of them are training (index < 30,000); the other two are for re-running "
+                         "one side of the split on its own")
+    args = ap.parse_args()
+
+    t_graph = time.process_time()
+    w_graph = time.perf_counter()
+    # Per-shard workdir: every array task builds the same graph from the same seed, but they
+    # would otherwise write SERGIO's input files to the same path at the same time.
+    graph = sample_graph(args.graph_seed, n_genes=args.n_genes,
+                         workdir=Path("scratch") / f"grn_graph_{args.graph_seed}_{args.shard}")
+    cpu_graph_s = time.process_time() - t_graph
+    wall_graph_s = time.perf_counter() - w_graph
+
+    t_pool = time.process_time()
+    pool = start_state_pool(graph, args.graph_seed, args.n_pool_cells, args.micro_steps)
+    cpu_pool_s = time.process_time() - t_pool
+    x_star = target_profile(graph, args.graph_seed, args.micro_steps, args.horizon,
+                            args.n_cells)
+
+    t0 = time.process_time()
+    w0 = time.perf_counter()
+    comp = None
+    if args.split_file:
+        from latentflow.envs.grn_split import CompositionalSplit
+        comp = CompositionalSplit.load(args.split_file)
+    plans, ends, traces, log_rewards, populations, starts = [], [], [], [], [], []
+    kept_indices, n_skipped = [], 0
+    for i in range(args.n_plans):
+        idx = args.shard * args.n_plans + i      # disjoint slices of one plan stream
+        rng = make_rng(args.graph_seed, "grn-plan", idx)
+        plan = sample_uniform_plan(rng, n_genes=args.n_genes, horizon=args.horizon)
+        if comp is not None and not comp.plans_are_training(plan.reshape(1, -1))[0]:
+            n_skipped += 1                        # a held-out pair: not admissible in training
+            continue
+        kept_indices.append(idx)
+        start = draw_start_cells(pool, rng, args.n_cells)       # this episode's o_0 (D-17)
+        starts.append(profile(start).astype(np.float32))
+        cells, tr = rollout_plan(graph, plan, rng, x0=start, micro_steps=args.micro_steps,
+                                 n_cells=args.n_cells, record_every=args.record_every)
+        x_T = profile(cells)
+        plans.append(plan.reshape(-1))
+        ends.append(x_T.astype(np.float32))
+        log_rewards.append(log_reward(x_T, x_star))
+        if args.save_cells:
+            populations.append(cells.astype(np.float32))
+        if tr is not None:
+            traces.append(tr.reshape(args.horizon, -1, args.n_genes))
+    cpu_plans_s = time.process_time() - t0
+    wall_plans_s = time.perf_counter() - w0
+
+    plans_arr = np.asarray(plans, dtype=np.int16)
+    ends_arr = np.asarray(ends, dtype=np.float32)
+
+    n_rolled = len(plans)                     # args.n_plans, less any skipped by the split
+    metrics = {
+        "n_plans": args.n_plans,
+        "n_plans_rolled_out": n_rolled,
+        "n_plans_skipped_held_out_pair": n_skipped,
+        "cpu_s_per_plan": cpu_plans_s / max(n_rolled, 1),
+        "cpu_s_per_micro_step": cpu_plans_s / max(n_rolled * args.horizon * args.micro_steps, 1),
+        "cpu_s_per_graph_incl_steady_state": cpu_graph_s,
+        "cpu_s_per_start_state_pool": cpu_pool_s,
+        "wall_s_per_graph_incl_steady_state": wall_graph_s,
+        "wall_s_per_plan": wall_plans_s / max(n_rolled, 1),
+        "peak_rss_mb": peak_rss_mb(),
+        "log_reward_median": float(np.median(log_rewards)),
+        "log_reward_max": float(np.max(log_rewards)),
+        "bytes_per_plan_stored": float(plans_arr.itemsize * args.horizon
+                                       + 2 * ends_arr.itemsize * args.n_genes),
+        # a seed needs 35,000 *admissible* plans, so the raw stream must be longer (D-22)
+        "admissible_fraction": n_rolled / max(args.n_plans, 1) if comp is not None else 1.0,
+        "n_cells": args.n_cells,
+        # projections: one graph per seed, 30,000 train + 5,000 validation plans, 10 seeds
+        "projected_cpu_h_per_seed": (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
+                                     * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
+        "projected_cpu_h_all_10_seeds": 10 * (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
+                                              * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
+    }
+    if traces:
+        metrics.update(convergence_curve(np.asarray(traces)))
+    if args.convergence_probe:
+        metrics.update(convergence_probe(graph, args.graph_seed, args.micro_steps,
+                                         args.n_cells, args.convergence_probe))
+
+    config = {
+        "mode": args.mode, "source": args.source, "graph_seed": args.graph_seed,
+        "n_genes": args.n_genes, "horizon": args.horizon, "micro_steps": args.micro_steps,
+        "n_cells": args.n_cells,
+        "n_plans": args.n_plans, "n_shards": args.n_shards, "shard": args.shard,
+        "record_every": args.record_every, "data_root": args.data_root,
+        "split_file": args.split_file,
+        # instruction 007 2: the split's SHA-256 travels with every shard and every record, so a
+        # shard generated under a different split cannot be loaded under this one unnoticed.
+        "split_sha256": None if comp is None else comp.fingerprint(),
+        "n_edges": graph.n_edges, "mean_in_degree": graph.mean_in_degree,
+        "graph_fingerprint": graph_fingerprint(graph),
+    }
+
+    if args.mode == "data":
+        out = Path(args.out or (Path(args.data_root) / f"seed_{args.graph_seed}"
+                                / f"shard_{args.shard}.npz"))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        indices = (np.asarray(kept_indices, dtype=np.int64) if comp is not None
+                   else np.arange(args.shard * args.n_plans,
+                                  args.shard * args.n_plans + args.n_plans))
+        # app:tasks: "Only (o_0, a_{0:4}, o_5) is stored for end-point training."
+        payload = {"o_0": np.asarray(starts), "plans": plans_arr, "o_T": ends_arr,
+                   "unperturbed_profile": graph.steady_state.astype(np.float32),
+                   "x_star_diagnostic": x_star.astype(np.float32),
+                   "log_reward_diagnostic": np.asarray(log_rewards),
+                   "plan_index": indices,
+                   "is_train": indices < TRAIN_PLAN_INDEX_BELOW,
+                   "split_sha256": np.array("" if comp is None else comp.fingerprint())}
+        if populations:
+            payload["cells_T"] = np.asarray(populations)
+        np.savez_compressed(out, **payload)
+        metrics["shard_bytes_on_disk"] = float(out.stat().st_size)
+
+    # `stem="shard"`: this index is a shard of one graph seed, not a run seed, and
+    # `latentflow/stats/aggregate.py` reads `seed_*.json` (VERIFY report 006, note 4).
+    path = save_result(args.results_root, "pilot-grn-cost", f"GRN-{args.n_genes}", args.source,
+                       args.shard, metrics, config, device="cpu",
+                       wall_time_s=wall_graph_s + wall_plans_s, stem="shard")
+    print(json.dumps({"result": str(path), **{k: v for k, v in metrics.items()
+                                              if not k.startswith("curve_")}}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
