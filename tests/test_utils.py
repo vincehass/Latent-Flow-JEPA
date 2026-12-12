@@ -57,7 +57,7 @@ def test_a_record_never_carries_the_cluster_account_in_a_path(monkeypatch):
 
     # a path under $HOME, and one the variables do not cover: the user name still goes
     assert anonymise_path("/home/someuser/x") == "$HOME/x"
-    assert "someuser" not in anonymise_path("/project/6050865/someuser/Latent-Flow-JEPA/d")
+    assert "someuser" not in anonymise_path("/project/1234567/someuser/Latent-Flow-JEPA/d")
     assert anonymise_path(None) is None
     assert anonymise_path("/tmp/local/data") == "/tmp/local/data"   # nothing to hide, nothing lost
 
