@@ -18,11 +18,19 @@ Three variants, differing only in what a head may condition on:
 
 Trajectory balance (`def:tb`) with a **learned log Z**, trained on a mixture `nu` of on-policy
 samples and a fraction `epsilon` of uniformly random plans, with `beta` annealed linearly 1 to 16
-(`tab:hparams`). `log Z` is stored as one scalar **per agent** so that `log Z = sum_i log Z^i`
+(`tab:hparams`). `log Z` is stored as one value **per agent** so that `log Z = sum_i log Z^i`
 holds by construction, which is what `lem:localglobal`'s per-agent residual
 `delta_i = log Z^i + sum_{k in K_i} log pi - (1/N) log R~` needs; `per_agent_residuals` returns
 them as the diagnostics main.tex asks for ("we minimise the global loss and report the per-agent
 losses as diagnostics").
+
+`log Z` is a *function of `z_0`* when the planner is amortised (`logz_head=True`), because
+`prop:tb` gives `Z = sum_u R~(u)` and the reward depends on the start state. `app:cost` settles
+that the amortised form is the one the paper means: "the planner is trained once and reused", and
+one planning call costs `c_enc + K T (c_pred + N c_head)` -- an encoder pass and `K` samples, with
+no training in it (D-20). With `logz_head=False`, `log Z` is a bare per-agent parameter, which is
+right for a *fixed* conditioning -- the coordination game of `sec:background`, where `prop:tb`
+and `lem:localglobal` are checked against exactly enumerated values.
 
 Execution rules (main.tex section Planner): rule **S** executes one sample; rule **B** draws
 `K=32` samples and executes the one the model scores highest.
@@ -59,6 +67,7 @@ class PlannerConfig:
     beta_end: float = BETA_END
     exec_k: int = EXEC_K
     action_embed_dim: int = 32
+    logz_head: bool = False       # True: log Z is a learned function of z_0 (amortised, D-20)
 
     @property
     def n_agents(self) -> int:
@@ -154,6 +163,11 @@ class GFlowNetPlanner(nn.Module):
 
         # log Z per agent, so log Z = sum_i log Z^i holds exactly (lem:localglobal).
         self.log_z_per_agent = nn.Parameter(torch.zeros(n))
+        # amortised: log Z^i(z_0). The parameter above stays as the head's offset, so a planner
+        # with the head still satisfies log Z = sum_i log Z^i, and so that loading a
+        # parameter-only checkpoint into a head planner starts from the same value.
+        self.logz_net = (_mlp(c.latent_dim, n, c.head_layers, c.head_width)
+                         if c.logz_head else None)
 
         self.time_embed = nn.Embedding(t, c.action_embed_dim)
         if c.variant == "joint":
@@ -183,7 +197,37 @@ class GFlowNetPlanner(nn.Module):
     # ------------------------------------------------------------------------ log Z
     @property
     def log_z(self) -> torch.Tensor:
+        """The single `log Z` of a planner with no head; for an amortised one, its offset.
+
+        An amortised planner has no one `log Z` -- it has `log Z(z_0)` -- so reading this on one
+        raises rather than returning the offset, which would silently be the wrong number.
+        """
+        if self.logz_net is not None:
+            raise AttributeError("this planner's log Z depends on z_0: use log_z_of(z0)")
         return self.log_z_per_agent.sum()
+
+    def log_z_per_agent_of(self, z0: torch.Tensor) -> torch.Tensor:
+        """(B, N) per-agent `log Z^i`, conditioned on `z_0` when there is a head."""
+        base = self.log_z_per_agent[None, :]
+        if self.logz_net is None:
+            return base.expand(z0.shape[0], -1)
+        return base + self.logz_net(z0)
+
+    def log_z_of(self, z0: torch.Tensor) -> torch.Tensor:
+        """(B,) `log Z(z_0) = sum_i log Z^i(z_0)` (`lem:localglobal` holds by construction)."""
+        return self.log_z_per_agent_of(z0).sum(dim=-1)
+
+    def logz_parameters(self) -> list:
+        """The parameters `tab:hparams` gives their own learning rate `logz_lr`."""
+        params = [self.log_z_per_agent]
+        if self.logz_net is not None:
+            params += list(self.logz_net.parameters())
+        return params
+
+    def policy_parameters(self) -> list:
+        """Everything else: the parameters trained at the optimiser row's lr."""
+        logz = {id(p) for p in self.logz_parameters()}
+        return [p for p in self.parameters() if id(p) not in logz]
 
     def beta_at(self, step: int, total_steps: int) -> float:
         """Linear annealing of beta from `beta_start` to `beta_end` (`tab:hparams`)."""
@@ -312,14 +356,15 @@ class GFlowNetPlanner(nn.Module):
         where the annealing schedule lives.
         """
         out = self.forward(z0, plans)
-        residual = self.log_z + out["log_prob"] - log_reward
+        log_z = self.log_z_of(z0)
+        residual = log_z + out["log_prob"] - log_reward
         loss = (residual ** 2).mean()
         with torch.no_grad():
             per_agent = self.per_agent_residuals(out["log_prob_per_agent"].detach(),
-                                                 log_reward.detach())
+                                                 log_reward.detach(), z0)
             diag = {
                 "tb_loss": float(loss.detach()),
-                "log_z": float(self.log_z.detach()),
+                "log_z": float(log_z.detach().mean()),
                 "residual_mean": float(residual.detach().mean()),
                 "per_agent_loss": [float(v) for v in (per_agent ** 2).mean(dim=0)],
                 # lem:localglobal: the global residual is exactly the sum of the per-agent ones
@@ -329,11 +374,20 @@ class GFlowNetPlanner(nn.Module):
         return loss, diag
 
     def per_agent_residuals(self, log_prob_per_agent: torch.Tensor,
-                            log_reward: torch.Tensor) -> torch.Tensor:
-        """`lem:localglobal`: delta_i = log Z^i + sum_{k in K_i} log pi - (1/N) log R~."""
+                            log_reward: torch.Tensor,
+                            z0: torch.Tensor | None = None) -> torch.Tensor:
+        """`lem:localglobal`: delta_i = log Z^i + sum_{k in K_i} log pi - (1/N) log R~.
+
+        `z0` is needed only by an amortised planner, whose `log Z^i` depends on it.
+        """
         n = self.cfg.n_agents
-        return (self.log_z_per_agent[None, :] + log_prob_per_agent
-                - log_reward[:, None] / n)
+        if z0 is None:
+            if self.logz_net is not None:
+                raise ValueError("an amortised planner's per-agent log Z needs z0")
+            log_z_i = self.log_z_per_agent[None, :]
+        else:
+            log_z_i = self.log_z_per_agent_of(z0)
+        return log_z_i + log_prob_per_agent - log_reward[:, None] / n
 
     @torch.no_grad()
     def own_plan_log_probs(self, z0: torch.Tensor, own_plans: torch.Tensor,

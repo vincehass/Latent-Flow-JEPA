@@ -5,12 +5,19 @@ with probability epsilon); roll out z_T(u); compute log R~(u); take a gradient s
 increase beta by the annealing schedule."
 
 `tab:hparams` gives log Z its own learning rate (`logz_lr`, searched over {1e-2, 1e-3}) separately
-from the policy's, which is the usual GFlowNet practice and the reason `log_z_per_agent` is a
-parameter rather than a head output. The policy uses the optimiser row of `tab:hparams`
-(Adam, lr 3e-4 cosine to 0, clip 1.0).
+from the policy's, which is the usual GFlowNet practice. The policy uses the optimiser row of
+`tab:hparams` (Adam, lr 3e-4 cosine to 0, clip 1.0).
+
+`z0` may be **one** start latent -- the fixed conditioning used for the coordination game, where
+`prop:tb` is checked against an enumerated `Z` -- or a **pool** of start latents, which is the
+amortised planner the paper's results use: "the planner is trained once and reused" (`app:cost`),
+so phase 2 sees the distribution of start states and planning is a forward sample (D-20). With a
+pool, each step draws `batch_size` start latents with replacement, so one TB batch spans many
+start states and `log Z` must be conditioned on `z_0` (`PlannerConfig.logz_head`).
 """
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 
 import torch
@@ -34,30 +41,44 @@ class TBTrainConfig:
 def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
              cfg: TBTrainConfig | None = None, log_prior_fn=None,
              generator: torch.Generator | None = None) -> list[dict]:
-    """Train `planner` in place. `log_r_hat_fn(plans) -> (B,)` is the *untempered* model log-reward.
+    """Train `planner` in place. Returns the per-step diagnostics, including the per-agent losses
+    `lem:localglobal` asks to be reported.
 
-    `z0` is one start latent, shape (1, latent_dim) or (latent_dim,). Returns the per-step
-    diagnostics, including the per-agent losses `lem:localglobal` asks to be reported.
+    `z0` is either one start latent -- shape (latent_dim,) or (1, latent_dim) -- or a pool of
+    them, (M, latent_dim) with M > 1, in which case each step draws `batch_size` of them.
+
+    `log_r_hat_fn` is the *untempered* model log-reward. It is called as
+    `log_r_hat_fn(z0_batch, plans) -> (B,)` with `z0_batch` (B, latent_dim); a callable that
+    takes only `plans` is also accepted, for a fixed conditioning. Likewise `log_prior_fn`.
     """
     cfg = cfg or TBTrainConfig()
-    z0 = z0.reshape(1, -1)
+    z0 = z0.reshape(1, -1) if z0.dim() == 1 else z0
+    pool = z0.shape[0] > 1
+    if pool and planner.cfg.logz_head is False:
+        raise ValueError("a pool of start latents needs a conditional log Z "
+                         "(PlannerConfig.logz_head=True): Z = sum_u R~(u | z_0) depends on z_0")
     pc = planner.cfg
-    policy_params = [p for n, p in planner.named_parameters() if n != "log_z_per_agent"]
     opt = torch.optim.Adam([
-        {"params": policy_params, "lr": cfg.policy_lr},
-        {"params": [planner.log_z_per_agent], "lr": pc.logz_lr},
+        {"params": planner.policy_parameters(), "lr": cfg.policy_lr},
+        {"params": planner.logz_parameters(), "lr": pc.logz_lr},
     ])
     sched = (torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=cfg.steps, eta_min=0.0)
              if cfg.cosine_to_zero else None)
     history = []
     for step in range(cfg.steps):
         beta = planner.beta_at(step, cfg.steps)
-        plans = planner.sample(z0, cfg.batch_size, epsilon=pc.explore_eps, generator=generator)
+        if pool:
+            rows = torch.randint(0, z0.shape[0], (cfg.batch_size,), generator=generator)
+            z_batch = z0[rows]
+        else:
+            z_batch = z0.expand(cfg.batch_size, -1)
+        plans = planner.sample(z_batch, cfg.batch_size, epsilon=pc.explore_eps,
+                              generator=generator)
         with torch.no_grad():
-            log_r = log_r_hat_fn(plans)
-            log_prior = None if log_prior_fn is None else log_prior_fn(plans)
+            log_r = _call(log_r_hat_fn, z_batch, plans)
+            log_prior = None if log_prior_fn is None else _call(log_prior_fn, z_batch, plans)
             log_rt = tempered_log_reward(log_r, beta, log_prior, pc.prior_beta0)
-        loss, diag = planner.tb_loss(z0.expand(cfg.batch_size, -1), plans, log_rt)
+        loss, diag = planner.tb_loss(z_batch, plans, log_rt)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(planner.parameters(), cfg.grad_clip)
@@ -70,3 +91,10 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
             print(f"step {step:6d} beta {beta:6.2f} tb {diag['tb_loss']:.5f} "
                   f"logZ {diag['log_z']:.4f}")
     return history
+
+
+def _call(fn, z0: torch.Tensor, plans: torch.Tensor) -> torch.Tensor:
+    """Call `fn(z0, plans)`, or `fn(plans)` for the fixed-conditioning form."""
+    n = len([p for p in inspect.signature(fn).parameters.values()
+             if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)])
+    return fn(z0, plans) if n >= 2 else fn(plans)

@@ -1,0 +1,171 @@
+"""From a trained world model to a `plan_fn` the evaluation loop can call (item M1.5).
+
+`alg:lf`, Planning: "Given `o_0`: compute `z_0 = f(o_0)`; sample `u ~ q(.|z_0)` (rule S) or keep
+the best of K samples (rule B); execute `u`." That is what every function here returns: a
+callable that takes one episode, reads only `o_0`, and gives back a plan. The world model is
+frozen throughout (`alg:lf`, Phase 2: "Freeze the world model"), which `freeze` enforces.
+
+The three planners differ in *when* their compute is spent, which is exactly what E11 measures:
+
+* **LF-GFN** (`fit_amortised_gfn` then `gfn_plan_fn`): trained once per (task, seed) over a pool
+  of training start latents, then one forward sample per episode (D-20).
+* **LF-CEM** and **LF-Shoot** (`cem_plan_fn`, `shoot_plan_fn`): no training; every episode pays
+  the full search, `I * M` model rollouts for CEM and `K` for shooting.
+
+The model reward is `app:notation`'s: `R_hat = exp(-||D z_T - x*||^2)`, with the variance-aware
+form `log R_hat_var = log R_hat - tr(D Sigma D^T)` of `prop:endpoint`(c) available through
+`use_variance` (E5). No planner ever sees the true environment.
+"""
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import torch
+
+from ..models.world_model import WorldModel
+from .cem import CEMConfig, CEMPlanner
+from .gfn import GFlowNetPlanner, PlannerConfig
+from .shoot import ShootingConfig, ShootingPlanner
+from .train import TBTrainConfig, train_tb
+
+
+def freeze(model: WorldModel) -> WorldModel:
+    """Phase 2's "freeze the world model": no gradients, eval mode, in place."""
+    model.eval()
+    for p in model.parameters():
+        p.requires_grad_(False)
+    return model
+
+
+def _frozen_step(model: WorldModel):
+    """The predictor as the planner's `step_fn(z, action)`, under `no_grad`.
+
+    The heads are trained through their own parameters, never through the world model, so the
+    latent the prefix produces carries no gradient: that is "freeze the world model" in practice.
+    """
+    def step(z: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            return model.step(z, action)
+    return step
+
+
+def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, device=None):
+    """`log R_hat(z_0, u) = -||D g(z_0, u) - x*||^2`, as a callable `(z0, plans) -> (B,)`.
+
+    Accepts `z0` of shape (B, d) or (d,) and `plans` (B, T, N). With `use_variance`, subtracts
+    `tr(D Sigma_omega D^T)` -- `prop:endpoint`(c)'s variance-aware reward, which needs a model
+    whose variance head is enabled.
+    """
+    device = device or next(model.parameters()).device
+    x_star_t = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
+
+    def log_r(z0: torch.Tensor, plans: torch.Tensor) -> torch.Tensor:
+        z0 = z0.reshape(1, -1) if z0.dim() == 1 else z0
+        if z0.shape[0] != plans.shape[0]:
+            z0 = z0.expand(plans.shape[0], -1)
+        with torch.no_grad():
+            z_T = model.rollout(z0, plans)
+            sigma = model.predicted_variance(z0, z_T=z_T) if use_variance else None
+            return model.log_reward(z_T, x_star_t, sigma_diag=sigma)
+
+    return log_r
+
+
+def encode_profile(model: WorldModel, o_0, device=None) -> torch.Tensor:
+    """`z_0 = f(o_0)` for one observation, as a (1, d) tensor."""
+    device = device or next(model.parameters()).device
+    o = torch.as_tensor(np.asarray(o_0), dtype=torch.float32, device=device).reshape(1, -1)
+    with torch.no_grad():
+        return model.encode(o)
+
+
+def start_latents(model: WorldModel, observations, batch_size: int = 512,
+                  device=None) -> torch.Tensor:
+    """`z_0` for a stack of training start observations: the pool phase 2 is amortised over."""
+    device = device or next(model.parameters()).device
+    obs = torch.as_tensor(np.asarray(observations), dtype=torch.float32, device=device)
+    out = []
+    with torch.no_grad():
+        for i in range(0, obs.shape[0], batch_size):
+            out.append(model.encode(obs[i:i + batch_size]))
+    return torch.cat(out)
+
+
+# ------------------------------------------------------------------------------- LF-GFN
+def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
+                      planner_cfg: PlannerConfig | dict | None = None,
+                      tb_cfg: TBTrainConfig | None = None, use_variance: bool = False,
+                      generator: torch.Generator | None = None) -> tuple[GFlowNetPlanner, list]:
+    """Phase 2 on a pool of start latents: train the planner once, for reuse (`app:cost`).
+
+    The planner's `step_fn` is the frozen predictor, which is what makes a centralised head see
+    "the latent `z_t`, computed from the prefix by the frozen world model".
+    """
+    freeze(model)
+    cfg = planner_cfg if isinstance(planner_cfg, PlannerConfig) else PlannerConfig.from_dict(
+        planner_cfg or {})
+    if pool.shape[0] > 1 and not cfg.logz_head:
+        cfg = replace_logz_head(cfg)
+    planner = GFlowNetPlanner(cfg, step_fn=_frozen_step(model)).to(pool.device)
+    history = train_tb(planner, pool, model_log_reward(model, x_star, use_variance,
+                                                       pool.device),
+                       tb_cfg, generator=generator)
+    return planner, history
+
+
+def replace_logz_head(cfg: PlannerConfig) -> PlannerConfig:
+    """`logz_head=True`, keeping everything else: an amortised `log Z` depends on `z_0` (D-20).
+
+    `configs/methods/lf_gfn.yaml` does not carry this flag -- it is not a hyper-parameter but a
+    consequence of training over a pool of start states -- so `fit_amortised_gfn` sets it.
+    """
+    return dataclasses.replace(cfg, logz_head=True)
+
+
+def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str = "S",
+                k: int | None = None, use_variance: bool = False,
+                generator: torch.Generator | None = None):
+    """One planning call: encode `o_0`, then rule S (one sample) or rule B (best of K)."""
+    log_r = model_log_reward(model, x_star, use_variance)
+
+    def plan_fn(episode) -> np.ndarray:
+        z0 = encode_profile(model, episode.o_0)
+        scorer = (lambda plans: log_r(z0, plans)) if rule.upper() == "B" else None
+        plan = planner.act(z0, scorer, rule=rule, k=k, generator=generator)
+        return plan.cpu().numpy()
+
+    return plan_fn
+
+
+# ------------------------------------------------------------- LF-CEM and LF-Shoot
+def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: bool = False,
+                generator: torch.Generator | None = None):
+    """CEM over plans, scored by the same frozen world model (`prop:cem`, E9)."""
+    freeze(model)
+    log_r = model_log_reward(model, x_star, use_variance)
+    planner = CEMPlanner(cem_cfg)
+
+    def plan_fn(episode) -> np.ndarray:
+        z0 = encode_profile(model, episode.o_0)
+        out = planner.plan(lambda plans: log_r(z0, plans), device=z0.device,
+                           generator=generator)
+        return out["plan"].cpu().numpy()
+
+    return plan_fn
+
+
+def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
+                  use_variance: bool = False, generator: torch.Generator | None = None):
+    """Random shooting: `n_shoots` plans, execute the best the model scores."""
+    freeze(model)
+    log_r = model_log_reward(model, x_star, use_variance)
+    planner = ShootingPlanner(shoot_cfg)
+
+    def plan_fn(episode) -> np.ndarray:
+        z0 = encode_profile(model, episode.o_0)
+        out = planner.plan(lambda plans: log_r(z0, plans), device=z0.device,
+                           generator=generator)
+        return out["plan"].cpu().numpy()
+
+    return plan_fn
