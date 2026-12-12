@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-12_008_instruction.md (merge main up the stack, Fir pilot unheld with logging, top-ups, ESC-006 with Vincent)
+Latest instruction: reports/orchestrator/2026-12-12_009_instruction.md (M2.4 merge main, D-5 approved pending VERIFY, D-34 = published GEARS, ESC-005/006 with Vincent)
