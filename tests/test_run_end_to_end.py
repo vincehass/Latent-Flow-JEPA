@@ -177,3 +177,82 @@ def test_phase_1_only_writes_the_world_model_metrics_and_builds_no_planner(data_
         assert forbidden not in m, f"{forbidden} reached a phase-1-only record"
     assert "per_episode" not in rec["extra"] and "phase2_curves" not in rec["extra"]
 
+
+
+def _tuning_run(data_root: Path, results_root: Path, *extra: str) -> dict:
+    """Configuration 0 of a tuning sweep: seed 100, half budget, validation episode set."""
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+         "--method", "lf_gfn", "--seed", "100", "--smoke", "--wm-steps", "20", "--tb-steps", "10",
+         "--data-root", str(data_root), "--results-root", str(results_root), "--no-wm-cache",
+         # the fixture generates graph seed 0 only, and what is under test is which EPISODE set a
+         # tuning run draws from, not which graph its data comes from. Pinning the tuning data
+         # seed to 0 also means the two runs below share a graph and a start-state pool, so the
+         # targets they produce differ because of the episode seed and nothing else.
+         "tune.config_index=0", "tune.data_seed=0", "protocol.validation_episodes=2",
+         *extra, *TASK,
+         "timing.timed_calls=5", "timing.warmup_calls=2", "device=cpu"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
+    path = results_root / "_smoke/e2e/GRN-60/lf_gfn/seed_100.json"
+    assert path.is_file(), out.stdout[-2000:]
+    return json.loads(path.read_text())
+
+
+@requires_sergio
+def test_a_tuning_run_is_scored_on_the_validation_episode_set_not_the_test_one(data_root,
+                                                                              tmp_path):
+    """ESC-008 / instruction 014, the part that matters most: which episodes selection sees.
+
+    A planner configuration chosen on the episodes it is later reported on is chosen on the test
+    set. So a tuning run must draw its episodes and its target from `protocol.validation_seed`,
+    and a final run must still draw them from `eval_seed`. Both halves are checked, because a
+    change that pointed BOTH at the validation seed would satisfy the first on its own and would
+    silently replace the paper's test set.
+    """
+    from latentflow.utils.config import load_config
+    from latentflow.utils.tuning import PLANNER_SELECTION_METRIC, PLANNER_SELECTION_TIEBREAK
+    cfg = load_config(ROOT / "configs/base.yaml", ROOT / "configs/methods/lf_gfn.yaml",
+                      ROOT / "configs/tasks/grn500.yaml", overrides=["seed=0"])
+    validation_seed = int(cfg["protocol"]["validation_seed"])
+    eval_seed = int(cfg["eval_seed"])
+
+    tuned = _tuning_run(data_root, tmp_path / "tune")
+    tune = tuned["extra"]["tune"]
+    assert tune["episode_set"] == "validation"
+    assert tune["episode_seed"] == validation_seed != eval_seed
+    # `--smoke` fixes the episode count for a tuning run and a final run alike, so this is the
+    # smoke count and not `protocol.validation_episodes`. That the real budget is 50 against the
+    # test set's 100 is pinned by
+    # tests/test_selection_rule.py::test_the_validation_episode_budget_matches_the_half_budget_tuning_envelope
+    # -- a config-level check, because running 50 real episodes here would not be a test.
+    assert tune["n_episodes"] == len(tuned["extra"]["per_episode"]["distance"])
+    # the rule travels with the record, so a selector cannot apply the world model's direction
+    assert tune["selection_metric"] == PLANNER_SELECTION_METRIC
+    assert tune["selection_maximise"] is True
+    assert tune["selection_tiebreak"] == PLANNER_SELECTION_TIEBREAK
+
+    # the selection keys exist under names that can only mean the validation set
+    assert tuned["metrics"]["val_episode_distance_mean"] == tuned["metrics"]["distance_mean"]
+    # tau does not exist yet (ESC-003 is closed on the method, not on the number), so
+    # `grn_metrics` leaves `success_rate` out and the primary selection key is absent rather
+    # than filled with a stand-in. When tau lands, this flips -- and the assertion says so.
+    assert ("val_episode_success_rate" in tuned["metrics"]) == (
+        "success_rate" in tuned["metrics"])
+
+    # and a final run is still scored on the test episodes, with no validation key at all
+    final = run_one("lf_gfn", data_root, tmp_path / "final", "--no-wm-cache", "device=cpu")
+    assert "tune" not in final["extra"]
+    assert "val_episode_distance_mean" not in final["metrics"]
+
+
+@requires_sergio
+def test_the_validation_and_test_episode_sets_do_not_share_a_target(data_root, tmp_path):
+    """Disjoint seeds are only half of it: the two sets must actually differ.
+
+    If they coincided, every planner configuration would be selected on the exact episodes it is
+    reported on while every seed, every field and every log still read correctly.
+    """
+    tuned = _tuning_run(data_root, tmp_path / "tune")
+    final = run_one("lf_gfn", data_root, tmp_path / "final", "--no-wm-cache", "device=cpu")
+    assert tuned["extra"]["target_plan"] != final["extra"]["target_plan"]

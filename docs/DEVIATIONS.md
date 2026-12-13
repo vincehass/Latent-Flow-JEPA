@@ -292,13 +292,51 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
      LF-Shoot 1). `app:common`'s "20" is therefore not met for any LF method, for the reason
      already recorded in `docs/PAPER_TODO.md` #29 -- a grid smaller than 20 is enumerated whole --
      but the ruling makes it true of every LF row rather than of two.
-  2. **Nothing can currently select among those planner configurations.** `SELECTION_METRIC` is a
-     phase-1 metric and a frozen world model makes it identical across them, measured to the last
-     bit. `ESC-008` is open on which metric should; until it is ruled,
-     `scripts/select_config.py` refuses such a sweep rather than returning configuration 0.
+  2. **What selects among those planner configurations is a second deviation.** `SELECTION_METRIC`
+     is a phase-1 metric and a frozen world model makes it identical across them, measured to the
+     last bit. ESC-008 raised it and ORCHESTRATOR instruction 014 ruled it: planner configurations
+     are selected on a **validation episode set**. See DEV-009, which also records that the metric
+     that ruling names does not exist yet.
   3. The world model is tuned **without reference to any planner**, so it is the best end-point
      predictor rather than the model the best plan is found under. That is the intended reading of
      D-18 and it is what makes the comparison fair, but it is a choice and the paper must say it.
 - Approved by: Vincent 2026-12-13, through ORCHESTRATOR instruction 013
 - Paper text to update: `docs/PAPER_TODO.md` #34
 
+## DEV-009 — planner configurations are selected on a validation episode set, which `app:common` does not define
+- What the appendix says: `app:common` says the 20 configurations are "selected on validation" and
+  names no metric for it. Read with D-18, which names `val_end_point_relative`, the only selection
+  quantity the appendix and the decisions together define is a **phase-1** one.
+- What we do instead: a configuration that trains a **planner** is selected on a validation episode
+  set — start states and a target drawn from `protocol.validation_seed` (54321), scored by the
+  **true simulator** — on the task's primary pre-registered metric, success rate, with mean final
+  distance as the tie-break. A `--phase1-only` world-model sweep keeps D-18's
+  `val_end_point_relative`. Which rule applies follows from whether the run builds a planner at
+  all, and each tuning record states the rule it was written under
+  (`extra.tune.selection_metric`), so a selector cannot apply one sweep's rule to another's.
+- Why: with one world model shared across a planner grid (DEV-008), the phase-1 metric is identical
+  across every configuration to the last bit — measured: four LF-GFN configurations all returned
+  `val_end_point_relative = 0.29459766032660406` while `tb_loss_final` ranged over 15.9–25.4 — so
+  "selection" was configuration 0 wearing a protocol's name. A planner can only be compared on
+  something a planner moves.
+- The three properties that make this a validation set and not a second test set:
+  1. **Disjoint seeds.** 54321 is not `eval_seed` (12345), not one of the ten run seeds 0–9, and
+     not one of the tuning seeds 100–119, so no episode a configuration is selected on is an
+     episode it is scored on.
+  2. **Admissible compositions only.** The validation target plan is redrawn until the
+     compositional split accepts it. The *test* target is deliberately a held-out composition —
+     that is what `tab:cipe`'s seen/unseen gap measures — and selecting on a held-out composition
+     would tune against the compositions the paper reports as unseen.
+  3. **Inside the tuning envelope.** 50 episodes, half of `episodes_per_seed`, matching
+     `tuning_budget_fraction`. These are real simulator rollouts and that count is the cost.
+- **What is still blocked, and this is the part to read.** The metric the ruling names, success
+  rate, **does not exist in any record yet**. SR needs τ; τ is D-29's greedy oracle calibrated on
+  200 validation episodes per seed; ESC-003 is closed on the *method* and the number has never been
+  computed (≈1,440 CPU-h, not scheduled). So `grn_metrics` leaves `success_rate` out rather than
+  filling in a stand-in, `val_episode_success_rate` is absent, and `scripts/select_config.py`
+  **refuses** a planner sweep by name. It does not fall through to the tie-break: mean final
+  distance is not the pre-registered primary metric, and a cell selected on it would not be
+  comparable with one selected on SR. No LF planner sweep can be selected until τ is calibrated or
+  ORCHESTRATOR rules otherwise.
+- Approved by: ORCHESTRATOR instruction 014, 2026-12-13 (ESC-008, option 1)
+- Paper text to update: `docs/PAPER_TODO.md` #36
