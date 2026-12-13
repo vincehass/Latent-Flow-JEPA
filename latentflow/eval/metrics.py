@@ -54,6 +54,23 @@ def success_maze_per_agent(final_positions: np.ndarray, goals: np.ndarray,
     return np.linalg.norm(np.asarray(final_positions) - np.asarray(goals), axis=-1) <= cell_width
 
 
+def collision_rate(collided) -> float:
+    """Maze2D-N: the fraction of episodes in which any two agents collided.
+
+    VERIFY report 020 note 1 asks for this beside `SR_agent`, and the reason is that the
+    per-agent rate carries no collision term (D-41, DEV-007): an agent parked on its goal in a
+    collided episode scores 1 per-agent and 0 jointly. The two therefore come apart as N grows --
+    measured at D-40's constants, `SR_agent` is 0.149 at N = 8 where gating on collisions gives
+    0.066, because 0.635 of those episodes collide. A per-agent number printed without this one
+    beside it reads as better coordination than it is, so wherever E6 reads its curve off
+    `SR_agent` this goes in the same table.
+    """
+    flags = np.asarray(collided, dtype=bool)
+    if flags.size == 0:
+        raise ValueError("no episodes")
+    return float(flags.mean())
+
+
 def success_pusht(block_positions: np.ndarray, goal_positions: np.ndarray,
                   tol: float = PUSHT_SUCCESS_TOL) -> np.ndarray:
     """PushT: "block position within 0.05 (normalised units) of the goal"."""
