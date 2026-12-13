@@ -11,6 +11,7 @@ the committed split file. The count sizes the D-22 top-up exactly (ORCHESTRATOR 
     python scripts/count_admissible.py --shards 20            # what is on disk now
     python scripts/count_admissible.py --shards 24            # with the top-up
     python scripts/count_admissible.py --from-disk $SCRATCH/.../data/grn500   # the real shards
+    python scripts/count_admissible.py --from-disk ... --seed-list 100        # the tuning seed
 
 The index model above assumes every shard holds a contiguous run of the plan stream, admissible or
 not. That was true of the first 20 shards per seed; the **D-22 top-up shards were generated with
@@ -71,21 +72,46 @@ def admissible_on_disk(comp: CompositionalSplit, data_root: str, seed: int) -> t
     return len(shards), stored, kept
 
 
+def seeds_to_count(args: argparse.Namespace) -> list[int]:
+    """Which graph seeds to count: 0..seeds-1, or exactly the seeds `--seed-list` names.
+
+    The tuning seed (`tune.data_seed`, 100) needs the same count as an evaluation seed: phase 1
+    loads `n_train_plans` + `n_val_plans` from whichever seed it trains on, and
+    `protocol.tuning_budget_fraction` scales the step count, not the dataset (scripts/run.py).
+    It is not in `range(10)`, so counting it needs the list form.
+    """
+    if args.seed_list is None:
+        return list(range(args.seeds))
+    return [int(s) for s in args.seed_list.split(",") if s.strip()]
+
+
 def report_from_disk(comp: CompositionalSplit, args: argparse.Namespace) -> None:
     t0, metrics = time.time(), {}
+    seeds = seeds_to_count(args)
     print(f"split {comp.fingerprint()[:12]}, {comp.n_held_out} held-out pairs; counting the "
           f"stored plans under {args.from_disk}; {NEEDED} admissible needed per seed")
-    print(f"{'seed':>5} {'shards':>7} {'stored':>8} {'admissible':>11} {'margin':>8}")
+    print(f"{'seed':>5} {'shards':>7} {'stored':>8} {'admissible':>11} {'margin':>8} "
+          f"{'held-out stored':>16}")
     shortest = None
-    for seed in range(args.seeds):
+    leaked = 0
+    for seed in seeds:
         n_shards, stored, kept = admissible_on_disk(comp, args.from_disk, seed)
         if n_shards == 0:
             raise SystemExit(f"no shards for seed {seed} under {args.from_disk}")
         metrics[f"shards_seed{seed}"] = n_shards
         metrics[f"stored_seed{seed}"] = stored
         metrics[f"admissible_seed{seed}"] = kept
+        # A shard generated with --split-file skips an inadmissible plan before rolling it out, so
+        # every stored plan should already be admissible and this difference should be 0. A shard
+        # generated without it stores the inadmissible plans too and the loader filters at load
+        # time (D-22), so a positive difference is expected there and is not a leak. The number is
+        # recorded either way; which case a seed is in is a property of how it was generated.
+        metrics[f"held_out_stored_seed{seed}"] = stored - kept
+        leaked += stored - kept
         shortest = kept if shortest is None else min(shortest, kept)
-        print(f"{seed:5d} {n_shards:7d} {stored:8d} {kept:11d} {kept - NEEDED:+8d}", flush=True)
+        print(f"{seed:5d} {n_shards:7d} {stored:8d} {kept:11d} {kept - NEEDED:+8d} "
+              f"{stored - kept:16d}", flush=True)
+    metrics["held_out_stored_total"] = leaked
     metrics["admissible_min_over_seeds"] = shortest
     metrics["margin_min_over_seeds"] = shortest - NEEDED
     enough = shortest >= NEEDED
@@ -96,7 +122,8 @@ def report_from_disk(comp: CompositionalSplit, args: argparse.Namespace) -> None
                        "compositional_split_on_disk", 0, metrics,
                        {"split_file": anonymise_path(args.split_file),
                         "split_sha256": comp.fingerprint(),
-                        "data_root": anonymise_path(args.from_disk), "seeds": args.seeds,
+                        "data_root": anonymise_path(args.from_disk),
+                        "seeds": seeds_to_count(args),
                         "needed": NEEDED, "counted": "stored plans, not the index model"},
                        device="cpu", wall_time_s=time.time() - t0)
     print(f"-> {path}")
@@ -114,8 +141,17 @@ def main() -> None:
     ap.add_argument("--n-genes", type=int, default=500)
     ap.add_argument("--horizon", type=int, default=5)
     ap.add_argument("--seeds", type=int, default=N_SEEDS)
+    ap.add_argument("--seed-list", default=None,
+                    help="comma-separated graph seeds to count instead of 0..--seeds-1, e.g. "
+                         "--seed-list 100 for the tuning dataset. --from-disk only")
     ap.add_argument("--results-root", default="results/_smoke")
     args = ap.parse_args()
+
+    if args.seed_list is not None and not args.from_disk:
+        # The index model reconstructs the plan stream from `make_rng(graph_seed, ...)`, so it
+        # could count seed 100 too -- but it would say how many plans WOULD be admissible, not how
+        # many are on disk, and for the tuning seed only the latter gates the sweep.
+        raise SystemExit("--seed-list needs --from-disk")
 
     comp = CompositionalSplit.load(args.split_file)
     if args.from_disk:
