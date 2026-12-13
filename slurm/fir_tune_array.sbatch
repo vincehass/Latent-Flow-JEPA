@@ -38,5 +38,13 @@ source "$VENV/bin/activate"
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export LF_DEVICE=cuda
 J=$SLURM_ARRAY_TASK_ID
+# PHASE1=1 sweeps the world model alone (`--phase1-only`, D-42/DEV-008): phase 1 never sees the
+# planner, so one world-model sweep serves all five LF methods instead of each repeating it. The
+# run writes the world-model metrics and builds no planner. Everything else about the task --
+# config index, seed 100+J, half budget -- is unchanged, so the two sweeps are directly comparable.
+# `if`, not `[ ... ] && ...`: under `set -e` a bare test that fails is the last command of the
+# statement, so PHASE1=0 would abort the job instead of running the full two-phase sweep.
+PHASE1_ARG=()
+if [ "${PHASE1:-0}" = "1" ]; then PHASE1_ARG+=(--phase1-only); fi
 python scripts/run.py --experiment "${EXP}_tune" --task "$TASK" --method "$METHOD" --seed $((100 + J)) \
-  tune.config_index=$J
+  ${PHASE1_ARG[@]+"${PHASE1_ARG[@]}"} tune.config_index=$J

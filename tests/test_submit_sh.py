@@ -191,3 +191,77 @@ def test_every_template_pins_pythonpath_to_the_checkout_it_runs_from(template):
     assert lines.index('export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"') > \
         lines.index('source "$VENV/bin/activate"'), template
 
+
+
+def test_the_tuning_array_passes_phase1_through_and_defaults_it_to_off(tmp_path):
+    """PHASE1=1 is how the shared world-model sweep is launched (D-42/DEV-008).
+
+    It has to default to 0, because every LF planner sweep and every baseline sweep goes through
+    this same kind and must keep running both phases.
+    """
+    root, env = sandbox(tmp_path, account="test-account")
+    off = run(root, env, "tune", "main1", "grn500", "lf_gfn")
+    line = next(ln for ln in off.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "PHASE1=0" in line
+
+    on = run(root, dict(env, PHASE1="1"), "tune", "main1", "grn500", "world_model")
+    line = next(ln for ln in on.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "PHASE1=1" in line
+
+
+def test_the_tuning_template_survives_phase1_unset_under_set_e(tmp_path):
+    """`[ ... ] && arr+=(...)` would abort the job when PHASE1 is 0 or unset.
+
+    The template runs under `set -euo pipefail`, so a bare failing test as the last command of a
+    statement exits non-zero. That would have turned every ordinary two-phase sweep into an
+    immediate failure while the phase-1 sweep worked, which is the worst possible way round.
+    """
+    template = (REPO / "slurm/fir_tune_array.sbatch").read_text()
+    start = template.index("PHASE1_ARG=()")
+    end = template.index("python scripts/run.py", start)
+    snippet = template[start:end]
+    for value in ("0", "1", None):
+        env = dict(os.environ)
+        env.pop("PHASE1", None)
+        if value is not None:
+            env["PHASE1"] = value
+        res = subprocess.run(
+            [bash, "-c", "set -euo pipefail\n" + snippet
+             + '\necho "ARGS:${PHASE1_ARG[@]+${PHASE1_ARG[@]}}"'],
+            check=False, capture_output=True, text=True, env=env)
+        assert res.returncode == 0, f"PHASE1={value}: {res.stderr}"
+        expected = "ARGS:--phase1-only" if value == "1" else "ARGS:"
+        assert res.stdout.strip() == expected
+
+
+def test_submit_sh_pins_pythonpath_before_it_sizes_a_tuning_array(tmp_path):
+    """submit.sh runs tuning_plan.py on the login node, so it needs the same pin as the templates.
+
+    `latentflow` is installed editable into the shared venv behind a finder pinned to ONE checkout.
+    Without the pin the configuration count -- which decides how many array tasks a sweep gets --
+    comes from whatever branch that other checkout is on, while every task runs this checkout's
+    code. It showed up as ModuleNotFoundError only because the pinned branch happened to predate
+    `latentflow.utils.tuning`.
+    """
+    text = (REPO / "slurm/submit.sh").read_text()
+    export = text.index('export PYTHONPATH="$PWD')
+    # anchor on the invocation, not the string "tuning_plan.py": the comment above the export
+    # names the script too, and matching that made this test pass on the broken ordering
+    sizing = text.index("N_CONFIGS=$(")
+    assert export < sizing, "PYTHONPATH must be exported before the array is sized"
+    # and before anything else that could import latentflow
+    assert text.index("source slurm/fir.env") < export
+
+
+def test_the_sizing_interpreter_sees_the_checkout_on_pythonpath(tmp_path):
+    """Not just that the line is there: that the value reaches the interpreter submit.sh calls."""
+    root, env = sandbox(tmp_path, account="test-account")
+    # a stub that reports whether the repo copy is on PYTHONPATH, in place of the real count
+    for name in ("python3", "python"):
+        p = root / "bin" / name
+        p.write_text('#!/bin/bash\ncase ":$PYTHONPATH:" in *":$PWD:"*) echo 7 ;; *) echo nope ;; esac\n')
+        p.chmod(0o755)
+    res = run(root, env, "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=0-6" in line, res.stderr

@@ -1,0 +1,36 @@
+{
+  "config": {
+    "counted": "stored plans, not the index model",
+    "data_root": "$SCRATCH_DIR/data/grn500",
+    "needed": 35000,
+    "seeds": [
+      100
+    ],
+    "split_file": "data/splits/grn500_compositional.npz",
+    "split_sha256": "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
+  },
+  "config_hash": "621db2ef07e7",
+  "created": "2026-12-13T09:03:47-0700",
+  "device": "cpu",
+  "experiment": "grn500-admissible",
+  "git_dirty": false,
+  "git_sha": "dfcff78adf4f308c2479bd956c6015593bd6e50e",
+  "host": "fc30554",
+  "index_kind": "seed",
+  "method": "compositional_split_on_disk",
+  "metrics": {
+    "admissible_min_over_seeds": 36679,
+    "admissible_seed100": 36679,
+    "every_seed_has_enough": 1.0,
+    "held_out_stored_seed100": 0,
+    "held_out_stored_total": 0,
+    "margin_min_over_seeds": 1679,
+    "shards_seed100": 24,
+    "stored_seed100": 36679
+  },
+  "seed": 100,
+  "slurm_array_task_id": null,
+  "slurm_job_id": "10380568",
+  "task": "GRN-500",
+  "wall_time_s": 0.20969700813293457
+}

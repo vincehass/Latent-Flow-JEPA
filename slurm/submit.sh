@@ -4,6 +4,7 @@
 #
 #   slurm/submit.sh seeds main1 grn500 lf_gfn "world_model.info_lambda=0.1"
 #   slurm/submit.sh tune  main1 grn500 lf_gfn
+#   PHASE1=1 slurm/submit.sh tune main1 grn500 world_model   # the shared world-model sweep
 #   slurm/submit.sh one   main1 grn500 lf_gfn ""  0
 #   slurm/submit.sh cpu   "python scripts/gen_grn_data.py --graph-seed"  0-9
 #   slurm/submit.sh cpu1  "python scripts/count_admissible.py --from-disk $SCRATCH_DIR/data/grn500"
@@ -14,6 +15,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source slurm/fir.env
+# The same pin the templates carry, needed here too and for the same reason. This script does not
+# only submit: `tune` runs scripts/tuning_plan.py --count on the LOGIN NODE to size the array. With
+# `latentflow` installed editable into the shared venv behind a finder pinned to one checkout, that
+# count would come from whatever branch that other checkout is on -- so a sweep could be sized from
+# a different method's search_space while every array task ran this checkout's code. It surfaced as
+# ModuleNotFoundError only because the pinned branch predates latentflow.utils.tuning; had the
+# module been there, the array would have been silently the wrong size.
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 # Guard on the VALUE, not on the file: slurm/fir.env itself contains the literal
 # "<FIR_ACCOUNT>" as a fallback, so grepping the file always matched and every submission
 # was refused (VERIFY report 003, blocking issue 2).
@@ -87,7 +96,7 @@ case $KIND in
              esac
              echo "tuning $METHOD on $TASK: $N_CONFIGS configuration(s)" >&2
              sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
-               --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD" \
+               --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",PHASE1="${PHASE1:-0}" \
                slurm/fir_tune_array.sbatch ;;
       one)   sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
                --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",SEED="${6:-0}",OVR="$OVR" \
