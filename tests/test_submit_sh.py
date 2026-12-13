@@ -168,15 +168,26 @@ def test_the_single_cpu_template_appends_no_array_index(tmp_path):
     assert not any("SLURM_ARRAY_TASK_ID" in ln for ln in body)
 
 
-@pytest.mark.parametrize("template", ["fir_gpu_probe.sbatch", "fir_cpu_one.sbatch"])
-def test_the_worktree_templates_pin_pythonpath_to_the_checkout_they_run_from(template):
-    """Both new templates are submitted from a git worktree, so that the queued 8-hour pilot's
-    checkout is left alone. `latentflow` is installed editable into the shared venv with a finder
-    pinned to the main checkout, so without PYTHONPATH an `import latentflow` from a worktree
-    resolves to whatever branch that other checkout happens to be on -- and the record's git_sha
-    would name a commit whose library code never ran. That is a provenance bug that no result
-    would show.
+@pytest.mark.parametrize("template",
+                         sorted(p.name for p in (REPO / "slurm").glob("*.sbatch")))
+def test_every_template_pins_pythonpath_to_the_checkout_it_runs_from(template):
+    """`latentflow` is installed editable into the shared venv with a finder pinned to ONE
+    checkout, so a job submitted from a git worktree -- which is how the queued 8-hour pilot's
+    checkout is left undisturbed -- imports the library from whatever branch that other checkout
+    happens to be on, and the record's git_sha names a commit whose library code never ran.
+
+    Parametrised over the directory rather than a list, because this was first fixed in the two
+    new templates only and job 10369408 then failed in `fir_cpu_array.sbatch`, which nobody had
+    thought about. It failed loudly only because the function it wanted did not exist on the other
+    branch; had it existed the run would have silently produced a record attributing its numbers to
+    the wrong commit. A template added later must not be able to miss this.
     """
     body = (REPO / "slurm" / template).read_text()
-    assert 'export PYTHONPATH="$PWD' in body
+    assert 'export PYTHONPATH="$PWD' in body, (
+        f"{template} does not pin PYTHONPATH, so a job submitted from a worktree would import "
+        f"latentflow from another checkout")
+    # after the venv is activated, or the activation would put its own path first
+    lines = [ln.strip() for ln in body.splitlines()]
+    assert lines.index('export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"') > \
+        lines.index('source "$VENV/bin/activate"'), template
 
