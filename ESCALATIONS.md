@@ -2,6 +2,59 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-008 — instruction 013 froze the world model, and nothing left can select a planner configuration  [OPEN]
+- Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_022_instruction-013.md`
+- Trigger: E-2 (a pre-registered element — `app:common`'s "selected on the validation split" — has
+  no reading that does what instruction 013 asks of it).
+- **What instruction 013 ruled, and what it collides with.** The ruling has two halves. The first,
+  "tune the `world_model` block once, on the world model's own validation objective", is exactly
+  D-18 and is implemented on this branch. The second, "each LF method's 20 tuning configurations
+  then vary only its planner block, with the world model frozen", has no selection rule behind it:
+  `SELECTION_METRIC` is `val_end_point_relative`, a **phase-1** metric, and a planner cannot move
+  it. The sweep would run, cost GPU-hours, and return configuration 0 every time.
+- **Measured, not reasoned.** Four LF-GFN configurations differing only in `planner.logz_lr` and
+  `planner.explore_eps`, on a 60-gene smoke task, sharing one world-model cache key
+  (`5604aaf8a2d8`, one miss then three hits):
+
+  | config | `val_end_point_relative` | `tb_loss_final` |
+  |---|---|---|
+  | logz_lr 1e-2, eps 0.05 | 0.29459766032660406 | 25.40716779232025 |
+  | logz_lr 1e-2, eps 0.1  | 0.29459766032660406 | 25.28513423204422 |
+  | logz_lr 1e-3, eps 0.05 | 0.29459766032660406 | 15.901884788274765 |
+  | logz_lr 1e-3, eps 0.1  | 0.29459766032660406 | 16.051926648616792 |
+
+  The selection metric is identical **to the last bit** across all four while the planner
+  demonstrably differs. This is not a near-tie that a tolerance would resolve: with the world model
+  frozen and the cache shared, phase 1 is the same computation, so the metric is the same number by
+  construction.
+- **What BUILD has done about it meanwhile.** Nothing that hides it: `selection_is_degenerate`
+  refuses a sweep in which every configuration carries the identical metric, and
+  `scripts/select_config.py` exits non-zero and names this entry. A planner sweep selected on a
+  phase-1 metric now fails loudly instead of returning configuration 0 under a protocol's name.
+  The world-model sweep is unaffected — its 20 configurations do move the metric — so the half of
+  the ruling that is well defined is implemented and runnable today.
+- **What is needed: the metric that selects a planner configuration.** `app:common` does not name
+  one, and the repository has no validation-split quantity a planner can move — every task metric
+  is computed on the evaluation episodes drawn from `eval_seed`, and selecting on those would be
+  selecting on test data. Three options, with BUILD's reading of each:
+  1. **A validation episode set** (BUILD's recommendation). Draw episodes from a validation seed
+     disjoint from `eval_seed` and from the ten run seeds, and select planner configurations on the
+     task metric over them. It is the only option that is genuinely "the validation split", it
+     keeps test data untouched, and it costs one extra episode set per (method, seed). It adds a
+     quantity the appendix does not name, so it needs this ruling and a DEVIATIONS entry.
+  2. **Select on the model log-reward** achieved on validation start latents. Cheap and already
+     computed, but it is a planner's own reward, which the first half of this very ruling forbids
+     for the world model, and it would favour whichever planner best exploits the learned model
+     rather than the one that solves the task.
+  3. **Do not tune the planner at all.** Fix each planner block at its `tab:hparams` prelim. value
+     and say so. Honest and cheap, but `app:common` pre-registers a 20-configuration sweep per
+     (method, task), so dropping it is E-5 territory and would need to be stated in the paper.
+- Until it is ruled: the world-model sweep can be submitted and the LF methods' planner sweeps
+  cannot be selected. The grids are small enough that this is not the critical path — after the
+  freeze LF-GFN, LF-GFN-product and LF-Joint have 4 planner configurations each, LF-CEM 4 and
+  LF-Shoot 1 — but it does block the final runs, which need a selected configuration.
+- Answer (Vincent/ORCHESTRATOR, date):
+
 ## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [OPEN]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_021_M2.2-fix.md`
 - Trigger: E-1 (access). The standing entry `PROTOCOL.md` §7 provides for.

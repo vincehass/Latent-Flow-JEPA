@@ -1,0 +1,43 @@
+# The shared world model's own tuning row -- ORCHESTRATOR instruction 013.
+#
+# NOT a method, and not a row of `tab:grn`. For each (task, seed) the five LF methods share ONE
+# world model, so the `world_model` block is tuned once here instead of five times inside the LF
+# methods' own sweeps. It is run with `scripts/run.py --phase1-only`, which trains phase 1,
+# measures its end-point metrics and stops: no planner is built and no episode is evaluated, so
+# the record physically cannot carry a planner's reward for a selection rule to reach for. The
+# winner is selected on D-18's `val_end_point_relative`, the world model's own validation
+# objective, which is what `app:common`'s "selected on the validation split" names for phase 1.
+#
+# Deliberately not called `lf_*`: `tests/test_configs.py` treats every `lf_*.yaml` as a method row
+# of the comparison and asserts things about its planner that do not apply to a tuning row. The
+# file still resolves like any other method, so `latentflow.utils.wm_cache.model_class` returns
+# "lf" for it and the checkpoints this sweep writes are the ones the LF methods then load -- the
+# sweep does not pay a phase 1 that the final runs then pay again.
+#
+# DEV-008 records the deviation; `docs/PAPER_TODO.md` #34 is the sentence the paper owes.
+method:
+  name: world_model
+world_model:
+  # Identical to every LF method's block, which `tests/test_configs.py` pins: these are the values
+  # being tuned, and the defaults are tab:hparams' prelim. column.
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  vc_gamma: 1.0
+  info_lambda: 0.1
+  info_k: 64
+  info_sigma: 0.1
+  ema: 0.996
+  variance_head: false
+planner:
+  # Never read: --phase1-only returns before any planner is constructed. It is here because the
+  # per-gene reward flag is a task-level fact that every GRN-500 method config declares, and
+  # `tests/test_configs.py` checks every config in this directory for it.
+  log_reward_per_gene: true
+search_space:               # exactly the five world-model keys the LF methods used to each tune
+  world_model.ema: [0.99, 0.996, 0.999]
+  world_model.decoder_weight_eta: [0.1, 1.0]
+  world_model.vc_gamma: [0.1, 1.0, 10.0]
+  world_model.info_lambda: [1.0e-3, 1.0e-2, 1.0e-1, 1.0]
+  world_model.info_sigma: [0.01, 0.1]

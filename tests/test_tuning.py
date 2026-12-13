@@ -25,6 +25,7 @@ from latentflow.utils.tuning import (
     sampler_seed,
     scale_budget,
     select_best,
+    selection_is_degenerate,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -169,50 +170,139 @@ def test_selection_refuses_records_trained_without_a_validation_split():
 
 
 def test_run_py_applies_the_configuration_halves_the_budget_and_checks_the_seed(tmp_path):
-    """The whole mechanism, through the real CLI the sbatch template calls."""
-    def run(*args):
+    """The whole mechanism, through the real CLI the sbatch template calls.
+
+    The 20-configuration sweep is `world_model`, not `lf_gfn`: instruction 013 tunes the
+    `world_model` block once for all five LF methods, so each LF method's own sweep is its planner
+    block alone and LF-GFN has 4 configurations, not 20. Both are exercised here, because the
+    index check has to hold for a long sweep and a short one alike.
+    """
+    def run(method, *args):
         return subprocess.run([sys.executable, str(ROOT / "scripts/run.py"),
-                               "--experiment", "t", "--task", "grn500", "--method", "lf_gfn",
+                               "--experiment", "t", "--task", "grn500", "--method", method,
                                *args], check=False, capture_output=True, text=True, cwd=ROOT)
 
-    ok = run("--seed", "107", "--dry-run", "tune.config_index=7")
-    assert ok.returncode == 0
+    ok = run("world_model", "--seed", "107", "--dry-run", "tune.config_index=7")
+    assert ok.returncode == 0, ok.stderr
     assert "tuning configuration 7 of 20" in ok.stdout
 
-    wrong_seed = run("--seed", "3", "--dry-run", "tune.config_index=7")
+    short = run("lf_gfn", "--seed", "103", "--dry-run", "tune.config_index=3")
+    assert short.returncode == 0, short.stderr
+    assert "tuning configuration 3 of 4" in short.stdout
+
+    wrong_seed = run("world_model", "--seed", "3", "--dry-run", "tune.config_index=7")
     assert wrong_seed.returncode != 0
     assert "must run at seed 107" in wrong_seed.stderr + wrong_seed.stdout
 
-    too_far = run("--seed", "140", "--dry-run", "tune.config_index=40")
+    too_far = run("world_model", "--seed", "140", "--dry-run", "tune.config_index=40")
     assert too_far.returncode != 0
 
+    # 4 configurations, so index 4 is out of range for LF-GFN even though it is fine for the
+    # world-model sweep. This is the case that would silently run a planner sweep off the end.
+    off_the_end = run("lf_gfn", "--seed", "104", "--dry-run", "tune.config_index=4")
+    assert off_the_end.returncode != 0
+    assert "has 4 configuration(s)" in off_the_end.stderr + off_the_end.stdout
+
     # the override the sbatch template used to pass, which named nothing
-    bogus = run("--seed", "0", "--dry-run", "protocol.budget_fraction=0.5")
+    bogus = run("lf_gfn", "--seed", "0", "--dry-run", "protocol.budget_fraction=0.5")
     assert bogus.returncode != 0
     assert "no config file declares" in bogus.stderr + bogus.stdout
 
 
 def test_select_config_refuses_a_partial_array(tmp_path):
     # GRN-500, not grn500: a result is filed under the task's size (utils.results.task_label)
-    cell = tmp_path / "t" / "GRN-500" / "lf_gfn"
+    cell = tmp_path / "t" / "GRN-500" / "world_model"
     cell.mkdir(parents=True)
     for j in (0, 1):
         rec = _record(j, 0.5 - 0.1 * j)
         rec["metrics"]["n_val_examples"] = 5000
         (cell / f"seed_{tuning_seed(j)}.json").write_text(json.dumps(rec))
-    assert len(load_tuning_records(tmp_path, "t", "GRN-500", "lf_gfn")) == 2
+    assert len(load_tuning_records(tmp_path, "t", "GRN-500", "world_model")) == 2
     out = subprocess.run([sys.executable, str(ROOT / "scripts/select_config.py"),
-                          "--experiment", "t", "--task", "grn500", "--method", "lf_gfn",
-                          "--results-root", str(tmp_path)],
+                          "--experiment", "t", "--task", "grn500",
+                          "--method", "world_model", "--results-root", str(tmp_path)],
                          check=False, capture_output=True, text=True, cwd=ROOT)
     assert out.returncode != 0
     assert "2 of 20" in out.stderr + out.stdout
 
     allowed = subprocess.run([sys.executable, str(ROOT / "scripts/select_config.py"),
-                              "--experiment", "t", "--task", "grn500", "--method", "lf_gfn",
+                              "--experiment", "t", "--task", "grn500",
+                              "--method", "world_model",
                               "--results-root", str(tmp_path), "--allow-incomplete"],
                              check=False, capture_output=True, text=True, cwd=ROOT)
     assert allowed.returncode == 0, allowed.stderr
     written = json.loads((cell / "selected.json").read_text())
     assert written["selected_config_index"] == 1          # 0.4 beats 0.5
     assert written["n_records"] == 2 and written["expected_records"] == 20
+
+
+# ------------------------------------------------- instruction 013: the shared world model
+def test_a_sweep_whose_metric_sees_nothing_it_varied_is_refused_not_tie_broken():
+    """ESC-008, and the reason `selection_is_degenerate` is not folded into `select_best`.
+
+    Instruction 013 froze the world model and left each LF method's sweep varying its planner
+    block alone, while `SELECTION_METRIC` is `val_end_point_relative` -- a phase-1 metric that no
+    planner can move. Measured on a 60-gene smoke task: four LF-GFN configurations differing in
+    `logz_lr` and `explore_eps` returned val_end_point_relative = 0.29459766032660406 to the last
+    bit, sharing one world-model cache key, while `tb_loss_final` ranged over 15.9-25.4. Under
+    `select_best`'s tie-break alone that sweep would return configuration 0 and look tuned.
+    """
+    identical = [_record(j, 0.29459766032660406) for j in range(4)]
+    assert selection_is_degenerate(identical) == 0.29459766032660406
+    # `select_best` keeps its documented contract: a tie goes to the lowest index. That is the
+    # right answer for two configurations that merely score alike, and the wrong one here, which
+    # is exactly why the check lives beside it rather than inside it.
+    assert select_best(identical)["extra"]["tune"]["config_index"] == 0
+
+    varied = [_record(0, 0.8), _record(1, 0.4), _record(2, 0.6)]
+    assert selection_is_degenerate(varied) is None
+    # a genuine tie between *different* numbers is not degenerate
+    assert selection_is_degenerate([_record(0, 0.5), _record(1, 0.5), _record(2, 0.4)]) is None
+    assert selection_is_degenerate([_record(0, 0.5)]) == 0.5      # one record: the caller decides
+
+
+def test_select_config_refuses_a_sweep_that_distinguishes_nothing(tmp_path):
+    """The same check through the CLI that actually selects a tuning array."""
+    cell = tmp_path / "t" / "GRN-500" / "lf_gfn"
+    cell.mkdir(parents=True)
+    for j in range(4):
+        rec = _record(j, 0.29459766032660406)
+        rec["metrics"]["n_val_examples"] = 5000
+        (cell / f"seed_{tuning_seed(j)}.json").write_text(json.dumps(rec))
+    out = subprocess.run([sys.executable, str(ROOT / "scripts/select_config.py"),
+                          "--experiment", "t", "--task", "grn500", "--method", "lf_gfn",
+                          "--results-root", str(tmp_path)],
+                         check=False, capture_output=True, text=True, cwd=ROOT)
+    assert out.returncode != 0
+    assert "distinguishes none of them" in out.stderr + out.stdout
+    assert "ESC-008" in out.stderr + out.stdout
+
+
+def test_the_world_model_block_is_tuned_once_and_no_lf_method_tunes_it():
+    """Instruction 013: one world model per (task, seed) for all five LF methods.
+
+    If an LF method kept a `world_model.*` key in its own search space, five sweeps would each
+    train their own world model and `tab:grn` would stop comparing planners on a common model --
+    which is the one thing that table is for.
+    """
+    wm = load_config(ROOT / "configs/base.yaml", ROOT / "configs/methods/world_model.yaml",
+                     ROOT / "configs/tasks/grn500.yaml", overrides=["seed=0"])
+    assert set(wm["search_space"]) == {
+        "world_model.ema", "world_model.decoder_weight_eta", "world_model.vc_gamma",
+        "world_model.info_lambda", "world_model.info_sigma"}
+    assert len(sample_configs(wm["search_space"], int(wm["protocol"]["tuning_configs"]),
+                              sampler_seed("world_model", "grn500"))) == 20
+
+    for method in ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot"):
+        cfg = load_config(ROOT / "configs/base.yaml", ROOT / f"configs/methods/{method}.yaml",
+                          ROOT / "configs/tasks/grn500.yaml", overrides=["seed=0"])
+        space = cfg.get("search_space", {}) or {}
+        assert not [k for k in space if k.startswith("world_model.")], \
+            f"{method} still tunes the world model"
+
+    # and the external baselines keep their own, as published (instruction 013)
+    for baseline in ("hwm", "sigreg_wm", "pldm", "latdiff"):
+        cfg = load_config(ROOT / "configs/base.yaml", ROOT / f"configs/methods/{baseline}.yaml",
+                          ROOT / "configs/tasks/grn500.yaml", overrides=["seed=0"])
+        assert cfg.get("search_space"), f"{baseline} lost its search space"
+

@@ -138,3 +138,42 @@ def test_phase_2_is_identical_on_a_cache_hit_and_a_cache_miss(data_root, tmp_pat
     # planner's initialisation would show up first.
     assert hit["extra"]["per_episode"] == miss["extra"]["per_episode"]
     assert hit["extra"]["phase2_curves"] == miss["extra"]["phase2_curves"]
+
+
+@requires_sergio
+def test_phase_1_only_writes_the_world_model_metrics_and_builds_no_planner(data_root, tmp_path):
+    """The world-model sweep of instruction 013.
+
+    `--phase1-only` is what makes "tuned on the world model's own validation objective, never on a
+    planner's reward" structural rather than promised: the record it writes holds no planner metric
+    at all, so no selection rule can reach for one by accident. It must also produce the *same*
+    world model as a full run, or the sweep would be tuning something the final runs do not use --
+    which is checked here against the cache key and the validation loss together.
+    """
+    # `device=cpu` on both: phase 1 is bit-reproducible on CPU and is **not** on MPS, where this
+    # comparison came out 0.890153829052508 against 0.8901538850187678 -- a 6e-8 relative gap, the
+    # same order as the MPS non-determinism already recorded. Pinning the device is what makes the
+    # equality below a statement about the two code paths rather than about the backend.
+    full = run_one("lf_gfn", data_root, tmp_path / "full", "--no-wm-cache", "device=cpu")
+
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+         "--method", "lf_gfn", "--seed", "0", "--smoke", "--phase1-only", "--wm-steps", "20",
+         "--data-root", str(data_root), "--results-root", str(tmp_path / "p1"),
+         "--no-wm-cache", *TASK, "device=cpu"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
+    rec = json.loads((tmp_path / "p1" / "_smoke/e2e/GRN-60/lf_gfn/seed_0.json").read_text())
+
+    m = rec["metrics"]
+    assert rec["extra"]["phase1_only"] is True
+    # the same world model, to the last bit: the sweep tunes what the final runs will load
+    assert m["val_end_point_relative"] == full["metrics"]["val_end_point_relative"]
+    assert m["train_end_point_relative"] == full["metrics"]["train_end_point_relative"]
+    assert m["wm_steps"] == full["metrics"]["wm_steps"] == 20
+    # and not one planner or evaluation number, so none can be selected on
+    for forbidden in ("distance_mean", "log_reward_mean", "tb_loss_final", "log_z_final",
+                      "plan_seconds_median", "n_episodes", "phase2_seconds", "eval_seconds"):
+        assert forbidden not in m, f"{forbidden} reached a phase-1-only record"
+    assert "per_episode" not in rec["extra"] and "phase2_curves" not in rec["extra"]
+
