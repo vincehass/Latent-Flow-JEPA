@@ -76,9 +76,18 @@ planner:
   # `tests/test_baselines.py::test_the_per_gene_reward_leaves_rank_based_planners_alone_and_moves_pldms`.
   # What hides the effect at GRN-500's own scale is the reward *spread* there, about 380 nats,
   # which saturates the softmax at both temperatures below under either reading. That is a
-  # property of the spread and has to be re-checked on the real task. Either way the
-  # `temperature` grid below is stated in log-reward units, so D-5 must be read in the new ones
-  # (BUILD report 019 2.3).
+  # property of the spread and has to be re-checked on the real task.
+  #
+  # Instruction 012 3, answered: the `temperature` grid above **is read in these per-gene units,
+  # with its two published values unchanged**. Measured over 500 plans at GRN-500's 380-nat
+  # spread (`scripts/diagnose_tb_scale.py --mode mppi`), both grid temperatures make the MPPI
+  # softmax an argmax under either reading -- effective sample size 1.00, 1.00, 1.00 and 1.08 out
+  # of 500 -- so dividing the grid by G would change no plan here and would replace the only two
+  # numbers PLDM's paper states with numbers we made up. What follows from the same measurement
+  # and belongs in the paper (PAPER_TODO #31): on GRN-500 this planner is a 500-sample argmax,
+  # not the softmax its paper describes, at every temperature in the grid, and the sweep cannot
+  # tell 0.0025 from 0.005. Non-degenerate per-gene temperatures start around 0.05-0.5; widening
+  # the grid is ORCHESTRATOR's call and BUILD has not done it.
   #
   # This flag divides by the observation width, so it is a GRN-500 setting. A Maze2D-N or PushT-2
   # task config must pass `planner.log_reward_per_gene=false` until the same measurement is made

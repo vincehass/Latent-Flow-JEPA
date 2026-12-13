@@ -25,7 +25,6 @@ import argparse
 import hashlib
 import json
 import os
-import resource
 import time
 from pathlib import Path
 
@@ -52,7 +51,7 @@ from latentflow.envs.grn import (
     sample_uniform_plan,
     start_state_pool,
 )
-from latentflow.utils.results import anonymise_path, save_result
+from latentflow.utils.results import anonymise_path, peak_rss_mb, save_result
 from latentflow.utils.seed import make_rng
 
 TRAIN_PLANS = 30_000
@@ -71,12 +70,6 @@ def graph_fingerprint(graph) -> str:
                  graph.edge_half, graph.basal, graph.decay, graph.noise_q, graph.steady_state):
         h.update(np.ascontiguousarray(np.asarray(part, dtype=np.float64)).tobytes())
     return h.hexdigest()[:16]
-
-
-def peak_rss_mb() -> float:
-    """Peak RSS of this process. ru_maxrss is bytes on macOS, kibibytes on Linux."""
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return raw / (1024**2) if os.uname().sysname == "Darwin" else raw / 1024
 
 
 def target_profile(graph, graph_seed: int, micro_steps: int, horizon: int,

@@ -25,31 +25,32 @@
     "velocity_noise": 0.05
   },
   "config_hash": "1f9f5b82ce37",
-  "created": "2026-12-13T02:04:04+0200",
+  "created": "2026-12-13T05:32:38+0200",
   "device": "cpu",
   "experiment": "maze-data",
   "extra": {
     "shard_path": "data/maze2d/n_1/shard_0.npz"
   },
   "git_dirty": true,
-  "git_sha": "ede5a9089655e7441a19b910a10379ee525728a9",
+  "git_sha": "2f8157999eafd9cfcd7d13c0b50d0e4c39ef4254",
   "host": "MacBookPro",
   "index_kind": "seed",
   "method": "uniform+goal_directed",
   "metrics": {
     "collision_rate_of_the_data": 0.0,
-    "cpu_seconds_per_episode": 0.0004210076666666667,
-    "cpu_seconds_total": 2.526046,
+    "cpu_seconds_per_episode": 0.00041309816666666667,
+    "cpu_seconds_total": 2.478589,
     "episodes": 6000.0,
     "mean_reward_of_the_data": 0.07467315068997596,
-    "peak_rss_mb": 208.234375,
+    "peak_rss_mb": 209.078125,
+    "per_agent_success_rate_of_the_data": 0.0795,
     "shard_bytes_on_disk": 287033.0,
     "success_rate_of_the_data": 0.0795,
-    "wall_seconds_total": 2.551862955093384
+    "wall_seconds_total": 2.4906270503997803
   },
   "seed": 0,
   "slurm_array_task_id": null,
   "slurm_job_id": null,
   "task": "maze2d-1",
-  "wall_time_s": 2.551862955093384
+  "wall_time_s": 2.4906270503997803
 }

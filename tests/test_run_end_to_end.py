@@ -99,3 +99,42 @@ def test_the_diagnostics_are_opt_in_and_land_in_extra(data_root, tmp_path):
     plain = run_one("lf_shoot", data_root, tmp_path / "plain")
     assert "log_reward_target_replay_mean" not in plain["metrics"]
     assert "diagnostic_oracle_shoot" not in plain["extra"]
+
+
+@requires_sergio
+def test_phase_2_is_identical_on_a_cache_hit_and_a_cache_miss(data_root, tmp_path):
+    """VERIFY report 019's blocking issue: sharing a world model must not change the result.
+
+    Phase 1's training advances the global torch RNG and a cache hit advances nothing, so before
+    `run.py` re-seeded phase 2 the planner was initialised from a different stream on the two
+    paths. VERIFY measured LF-GFN's `distance_mean` at 19.917 when it trained its own world model
+    and 21.093 when it loaded the identical weights, each exactly reproducible -- so a final
+    number depended on which method reached the node first. LF-GFN because it is the method whose
+    phase 2 is a training loop; CEM draws from its own generator and never showed the bug.
+
+    `device=cpu` because this test is about bits and MPS phase 1 is not bit-reproducible (BUILD
+    report 020 3.3, about 1e-7 relative). The two runs write to separate results roots so that
+    neither can read the other's record, and share one cache directory so the second one hits.
+    """
+    cache = tmp_path / "cache"
+    miss = run_one("lf_gfn", data_root, tmp_path / "miss", "--wm-cache", str(cache), "device=cpu")
+    hit = run_one("lf_gfn", data_root, tmp_path / "hit", "--wm-cache", str(cache), "device=cpu")
+
+    # Without this the test could pass by taking the same path twice.
+    assert miss["extra"]["world_model_cache"]["hit"] is False
+    assert hit["extra"]["world_model_cache"]["hit"] is True
+    assert miss["extra"]["world_model_cache"]["key"] == hit["extra"]["world_model_cache"]["key"]
+    assert hit["extra"]["world_model_cache"]["trained_by"] == "lf_gfn"
+
+    # Everything but the clock. `plan_call_flops` is a count, so it stays in.
+    compared = [k for k, v in miss["metrics"].items()
+                if isinstance(v, (int, float)) and "seconds" not in k]
+    assert "distance_mean" in compared and "tb_loss_final" in compared, compared
+    differ = {k: (miss["metrics"][k], hit["metrics"][k]) for k in compared
+              if hit["metrics"][k] != miss["metrics"][k]}
+    assert differ == {}, differ
+
+    # The per-episode arrays and the phase-2 series, which are where a one-bit difference in the
+    # planner's initialisation would show up first.
+    assert hit["extra"]["per_episode"] == miss["extra"]["per_episode"]
+    assert hit["extra"]["phase2_curves"] == miss["extra"]["phase2_curves"]

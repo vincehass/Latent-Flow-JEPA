@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import resource
 import subprocess
 import time
 from pathlib import Path
@@ -18,6 +19,19 @@ REQUIRED_FIELDS = (
     "experiment", "task", "method", "seed", "metrics", "config", "config_hash",
     "git_sha", "git_dirty", "device", "slurm_job_id", "wall_time_s", "created",
 )
+
+
+def peak_rss_mb() -> float:
+    """Peak RSS of this process, in MB on either platform.
+
+    `resource.getrusage().ru_maxrss` is **bytes** on macOS and **kibibytes** on Linux, so the
+    same arithmetic is wrong by 1024x on one of them. It lived in `scripts/gen_grn_data.py`;
+    `scripts/gen_maze_data.py` inlined the macOS reading and so recorded a Maze2D peak RSS 1024x
+    too small on Fir (ORCHESTRATOR instruction 012 5). A script cannot import another script, so
+    the one correct version lives here, where every generator and every run can reach it.
+    """
+    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return raw / (1024**2) if os.uname().sysname == "Darwin" else raw / 1024
 
 
 def git_state(repo: str | Path = ".") -> tuple[str, bool]:

@@ -1,0 +1,16 @@
+# Maze2D-N, the task-level settings that are already decided. **Not the task definition**: item
+# M2.4 landed the environment (`latentflow/envs/maze2d.py`, D-40's damping 0.8 and sd 0.05) and
+# the dataset, and `scripts/run.py` still refuses `--task maze2d`. What this file exists for
+# today is the one line below, which ORCHESTRATOR instruction 012 2 asks for before the task's
+# first run; whoever completes the task adds n_agents, horizon, the episode counts and the rest
+# here, and must not drop the planner block while doing it.
+task:
+  name: maze2d
+
+planner:
+  # D-39/DEV-004's division is by the observation width, i.e. a gene count, and it is measured on
+  # GRN-500 only. A Maze2D observation is a position, so the same division would be a different
+  # measurement. This layer is loaded after the method config and therefore wins over the `true`
+  # that every method config declares for GRN-500; `latentflow.planners.per_gene_reward` refuses
+  # the run outright if this line is ever lost.
+  log_reward_per_gene: false

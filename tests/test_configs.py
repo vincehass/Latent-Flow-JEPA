@@ -98,3 +98,61 @@ def test_run_py_resolves_every_method_config(method):
         cwd=ROOT, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     assert method in out.stdout
+
+
+# ---------------------------------------------------------------- the task layer (instruction 012)
+TASK_FILES = sorted((ROOT / "configs/tasks").glob("*.yaml"))
+# The one key the task layer is meant to take back from the method layer. Every method config
+# declares it `true` because GRN-500 is where all nine methods are scored; Maze2D-N and PushT-2
+# have no gene count to divide by, so their task config turns it off (instruction 012 §2).
+INTENDED_OVERRIDES = {("planner", "log_reward_per_gene")}
+
+
+def _leaves(node, prefix=()):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _leaves(v, (*prefix, k))
+    else:
+        yield prefix
+
+
+def test_the_task_layer_and_the_method_layer_do_not_overlap():
+    """`scripts/run.py` loads base, then the method, then the task, so the task wins.
+
+    That order only matters where the two layers collide, and the collision has to be a decision
+    somebody took rather than an accident: a method config quietly overriding a task's horizon,
+    or a task config quietly overriding one method's learning rate, would break equal treatment
+    in a way no results check could see. So the overlap is pinned to exactly the key that
+    instruction 012 §2 needs, and every other collision fails this test.
+    """
+    method_keys = {k for p in METHOD_FILES for k in _leaves(load(p))}
+    task_keys = {k for p in TASK_FILES for k in _leaves(load(p))}
+    assert method_keys & task_keys == INTENDED_OVERRIDES, method_keys & task_keys
+
+
+@pytest.mark.parametrize("task", [p.stem for p in TASK_FILES])
+@pytest.mark.parametrize("method", [p.stem for p in METHOD_FILES])
+def test_the_per_gene_reward_is_on_for_grn500_and_off_for_every_other_task(task, method):
+    """Resolved the way `run.py` resolves it, for all 9 x |tasks| pairs, not read off one file."""
+    from latentflow.planners import per_gene_reward
+    from latentflow.utils.config import load_config
+    cfg = load_config(ROOT / "configs/base.yaml", ROOT / f"configs/methods/{method}.yaml",
+                      ROOT / f"configs/tasks/{task}.yaml")
+    assert per_gene_reward(cfg) is (task == "grn500"), (task, method)
+
+
+def test_a_per_gene_reward_on_a_task_that_never_measured_it_is_refused():
+    """The guard behind the config, for the case where a future task config loses the line.
+
+    VERIFY blocks any Maze2D or PushT-2 record with the flag set; a run that cannot write such a
+    record is the stronger guarantee, so `per_gene_reward` raises instead of returning True.
+    """
+    from latentflow.planners import PER_GENE_TASKS, per_gene_reward
+    assert PER_GENE_TASKS == ("grn500",)
+    cfg = {"planner": {"log_reward_per_gene": True}, "task": {"name": "maze2d"}}
+    with pytest.raises(SystemExit, match="observation width"):
+        per_gene_reward(cfg)
+    # off, or absent, is fine on any task
+    assert per_gene_reward({"planner": {"log_reward_per_gene": False},
+                            "task": {"name": "maze2d"}}) is False
+    assert per_gene_reward({"task": {"name": "pusht2"}}) is False

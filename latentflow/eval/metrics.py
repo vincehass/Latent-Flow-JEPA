@@ -41,6 +41,19 @@ def success_maze(final_positions: np.ndarray, goals: np.ndarray, cell_width: flo
     return within.all(axis=-1) & ~np.asarray(collided, dtype=bool)
 
 
+def success_maze_per_agent(final_positions: np.ndarray, goals: np.ndarray,
+                           cell_width: float) -> np.ndarray:
+    """Maze2D's per-agent SR flags, shape (episodes, n_agents) -- D-41, instruction 012.
+
+    `SR_agent` is `success_rate` of this, i.e. the mean over agents **and** episodes. It reports
+    beside the joint `success_maze`, which stays exactly as pre-registered: the joint rate is a
+    product over agents and so is floored at 0.000 from N = 4 up, which leaves E6's curve against
+    N with nothing to measure. See `latentflow.envs.maze2d.per_agent_success` for why there is no
+    collision term here and why the boundary is `<=`.
+    """
+    return np.linalg.norm(np.asarray(final_positions) - np.asarray(goals), axis=-1) <= cell_width
+
+
 def success_pusht(block_positions: np.ndarray, goal_positions: np.ndarray,
                   tol: float = PUSHT_SUCCESS_TOL) -> np.ndarray:
     """PushT: "block position within 0.05 (normalised units) of the goal"."""

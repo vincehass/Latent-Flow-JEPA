@@ -1,0 +1,14 @@
+# PushT-2, the task-level settings that are already decided. **Not the task definition**: item
+# M2.4 landed the environment (`latentflow/envs/pusht.py`, D-40's sd 0.01) and
+# `scripts/run.py` still refuses `--task pusht2`. What this file exists for today is the one line
+# below, which ORCHESTRATOR instruction 012 2 asks for before the task's first run; whoever
+# completes the task adds the horizon, the episode counts and the rest here, and must not drop
+# the planner block while doing it.
+task:
+  name: pusht2
+
+planner:
+  # As in configs/tasks/maze2d.yaml: a PushT-2 observation is a pose, not 500 genes, so D-39's
+  # per-gene division is not the measurement that was made (DEV-004). The task layer wins over
+  # the method layer, and `latentflow.planners.per_gene_reward` refuses the run if this is lost.
+  log_reward_per_gene: false

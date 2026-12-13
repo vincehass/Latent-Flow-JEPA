@@ -40,13 +40,14 @@ from latentflow.envs.maze2d import (
     MazeConfig,
     goal_directed_plan,
     impulse_schedule,
+    per_agent_success,
     reward,
     rollout,
     sample_episode,
     sample_uniform_plan,
     success,
 )
-from latentflow.utils.results import anonymise_path, save_result
+from latentflow.utils.results import anonymise_path, peak_rss_mb, save_result
 from latentflow.utils.seed import make_rng
 
 GOAL_DIRECTED_FRACTION = 0.5     # D-26, mirroring GRN-500's "half uniform and half expert"
@@ -65,6 +66,7 @@ def generate(n_agents: int, n_episodes: int, first_index: int, cfg: MazeConfig,
     maze = Maze()
     o0, plans, oT, goals, index, is_train = [], [], [], [], [], []
     n_success = 0
+    agent_flags: list[np.ndarray] = []
     rewards = []
     for i in range(n_episodes):
         idx = first_index + i
@@ -85,6 +87,7 @@ def generate(n_agents: int, n_episodes: int, first_index: int, cfg: MazeConfig,
         # the first N_TRAIN_EPISODES indices are training episodes and the next N_VAL are not.
         is_train.append(idx < N_TRAIN_EPISODES)
         n_success += int(success(end, goal, cfg.goal_tolerance))
+        agent_flags.append(per_agent_success(end, goal, cfg.goal_tolerance))
         rewards.append(reward(end, goal))
     return {
         "o_0": np.stack(o0).astype(np.float32),
@@ -94,6 +97,11 @@ def generate(n_agents: int, n_episodes: int, first_index: int, cfg: MazeConfig,
         "episode_index": np.asarray(index, dtype=np.int64),
         "is_train": np.asarray(is_train, dtype=bool),
         "_stats": {"success_rate_of_the_data": n_success / max(n_episodes, 1),
+                   # D-41 (ESC-007 answered, instruction 012): the joint rate above is a product
+                   # over agents and reads 0.000 from N = 4 up, so the per-agent rate goes beside
+                   # it in every record rather than being derivable only from a re-run.
+                   "per_agent_success_rate_of_the_data":
+                       float(np.mean(np.stack(agent_flags))) if agent_flags else 0.0,
                    "mean_reward_of_the_data": float(np.mean(rewards)),
                    "collision_rate_of_the_data":
                        float(np.mean([r < 0 for r in rewards]))},
@@ -158,7 +166,7 @@ def main() -> None:
             "cpu_seconds_total": cpu,
             "wall_seconds_total": wall,
             "episodes": float(per_shard),
-            "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 << 20),
+            "peak_rss_mb": peak_rss_mb(),
             "shard_bytes_on_disk": float(out.stat().st_size),
             **stats,
         }
@@ -183,6 +191,7 @@ def main() -> None:
         print(f"[maze-data] N={n}: {per_shard} episodes in {wall:.1f}s "
               f"({metrics['cpu_seconds_per_episode'] * 1e3:.1f} ms CPU each), "
               f"data SR={stats['success_rate_of_the_data']:.3f}, "
+              f"per-agent SR={stats['per_agent_success_rate_of_the_data']:.3f}, "
               f"collisions={stats['collision_rate_of_the_data']:.3f} -> {out}")
 
 

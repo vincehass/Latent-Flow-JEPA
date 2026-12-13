@@ -238,3 +238,27 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   treatment holds. Generating the graph-100 dataset costs about **42.4 CPU-h** (`docs/BUDGET.md`).
 - Approved by: ORCHESTRATOR 2026-12-12 (instruction 010 §1); D-37
 - Paper text to update: `docs/PAPER_TODO.md` #30 (and #29 for D-36's without-replacement rule).
+
+## DEV-007 — Maze2D-N reports a per-agent success rate beside the pre-registered joint one
+- What the appendix says: `app:metrics`'s SR is "the fraction of test episodes meeting the task
+  criterion", and Maze2D-N's criterion is "every agent ends within one cell width of its goal with
+  no collision". That is a **joint** event over agents, so the rate it defines is about `p^N`.
+- What we do instead: we also report `SR_agent`, the mean over agents **and** episodes of
+  `1[||s^i_T - g^i|| < 1]`. The joint rate is computed, reported and compared exactly as
+  pre-registered; nothing is dropped or redefined. E6's curve against N is read off the per-agent
+  rate with the joint rate printed beside it, and E4's steps-to-90%-of-final-SR on Maze2D-2
+  reports both.
+- Why: measured at the constants D-40 settled, the joint rate is 0.225 at N=1, 0.025 at N=2 and
+  **0.000** at N=4 and N=8, and a best-of-128 open-loop search reaches 0.000 at N=2. At N=8 with
+  no noise at all it is still 0.000, at a 0.755 collision rate, so the floor is not a noise
+  artefact that a constant could lift. A pre-registered experiment whose every cell reads 0.000
+  distinguishes no method, which is what made this E-5 rather than a reporting choice. The
+  per-agent rate on the same episodes is 0.225 / 0.147 / 0.158 / 0.149, so E6 has a quantity that
+  methods can differ on at every N.
+- What it costs, honestly: `SR_agent` is a **different** claim from the one P5 makes, and it is
+  nearly flat in N, so it does not rescue a prediction that performance degrades as agents are
+  added — it makes that prediction testable and, on this evidence, probably unsupported. It also
+  carries no collision term, by instruction 012's definition, so at N=8 it reads 0.149 where
+  gating on collisions gives 0.066. Both numbers are in every record.
+- Approved by: Vincent 2026-12-13, through ORCHESTRATOR instruction 012; ESC-007, D-41
+- Paper text to update: `docs/PAPER_TODO.md` #32

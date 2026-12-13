@@ -57,6 +57,7 @@ from latentflow.planners import (
     freeze,
     gfn_plan_fn,
     model_log_reward,
+    per_gene_reward,
     shoot_plan_fn,
     start_latents,
 )
@@ -124,7 +125,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
     # D-39 (ESC-006 answered, instruction 011): every method on GRN-500 is scored by the same
     # model reward. It is a no-op for every rank-based planner and not for PLDM's MPPI, so it is
     # read once here and passed to all of them rather than only where it changes a number.
-    per_gene = bool(cfg.get("planner", {}).get("log_reward_per_gene", False))
+    per_gene = per_gene_reward(cfg)
     if method in ("lf_gfn", "lf_gfn_product", "lf_joint"):
         variant = {"lf_gfn": "centralised", "lf_gfn_product": "product",
                    "lf_joint": "joint"}[method]
@@ -276,8 +277,14 @@ def main() -> None:
     ap.add_argument("overrides", nargs="*")
     args = ap.parse_args()
 
-    files = [ROOT / "configs/base.yaml", ROOT / f"configs/tasks/{args.task}.yaml",
-             ROOT / f"configs/methods/{args.method}.yaml", *args.extra_config]
+    # Layer order: base, then the method, then the **task**, then any --extra-config. The task
+    # comes last because a task owns task-level facts and a method config cannot know them:
+    # instruction 012 §2 needs `planner.log_reward_per_gene` false on Maze2D-N and PushT-2, which
+    # every method config declares true for GRN-500. The two layers have no key in common today
+    # (`tests/test_configs.py::test_the_task_layer_and_the_method_layer_do_not_overlap`), so this
+    # order changes no resolved config that has ever been run; it makes the override possible.
+    files = [ROOT / "configs/base.yaml", ROOT / f"configs/methods/{args.method}.yaml",
+             ROOT / f"configs/tasks/{args.task}.yaml", *args.extra_config]
     cfg = load_config(*files, overrides=[*args.overrides, f"seed={args.seed}"])
 
     # ----------------------------------------------------- the tuning protocol (`app:common`)
@@ -461,6 +468,17 @@ def main() -> None:
                     "wm_train_seconds": wm_seconds, "method_that_trained_it": args.method}
             wm_path = save_world_model(args.wm_cache, spec, model, meta)
             stage(f"phase 1 cached at {anonymise_path(wm_path)}")
+
+    # VERIFY report 019 §3: phase 2 must not depend on whether phase 1 trained here or was
+    # loaded from the shared cache. `train_world_model` advances the global torch RNG; a cache hit
+    # advances nothing. Every phase-2 draw that is not already on `gen_plan` -- the planner's own
+    # weight initialisation above all -- would then differ between the two paths, so a final
+    # number would depend on which method happened to reach a node first and could not be
+    # regenerated from the commit and the seed alone. Measured by VERIFY: LF-GFN gave
+    # `distance_mean` 19.917 trained and 21.093 loaded, both exactly reproducible. Re-seeding from
+    # a stream derived from the run seed makes the two paths bit-identical, which
+    # `tests/test_wm_cache.py::test_phase_2_is_identical_on_a_cache_hit_and_a_cache_miss` pins.
+    seed_everything(derive_seed(args.seed, "phase2"))
 
     # ------------------------------------------- phase 2 and the evaluation episodes
     stage(f"phase 1 done in {wm_seconds:.1f}s; building the task target and episodes")

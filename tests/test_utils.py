@@ -96,3 +96,26 @@ def test_anonymise_path_leaves_a_two_letter_user_name_alone(monkeypatch):
     monkeypatch.delenv("SCRATCH", raising=False)
     monkeypatch.setenv("HOME", "/home/ab")
     assert anonymise_path("/home/ab/data/abalone") == "$HOME/data/abalone"
+
+
+def test_peak_rss_is_read_in_the_right_unit_on_both_platforms(monkeypatch):
+    """`ru_maxrss` is bytes on macOS and kibibytes on Linux (instruction 012 §5).
+
+    `scripts/gen_maze_data.py` inlined the macOS reading, so its Maze2D peak RSS would have been
+    1024x too small on Fir. One helper now serves both generators; this pins the unit, because
+    the bug is invisible on the machine the code was written on -- on macOS the old expression
+    and the new one are the same arithmetic.
+    """
+    import os as _os
+    import resource as _resource
+
+    from latentflow.utils.results import peak_rss_mb
+
+    class Usage:
+        ru_maxrss = 3 * 1024 * 1024            # 3 MB in bytes, or 3 GiB in kibibytes
+
+    monkeypatch.setattr(_resource, "getrusage", lambda _who: Usage)
+    monkeypatch.setattr(_os, "uname", lambda: type("U", (), {"sysname": "Darwin"})())
+    assert peak_rss_mb() == pytest.approx(3.0)
+    monkeypatch.setattr(_os, "uname", lambda: type("U", (), {"sysname": "Linux"})())
+    assert peak_rss_mb() == pytest.approx(3072.0)
