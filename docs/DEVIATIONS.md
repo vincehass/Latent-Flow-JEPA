@@ -263,3 +263,36 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   gating on collisions gives 0.066. Both numbers are in every record.
 - Approved by: Vincent 2026-12-13, through ORCHESTRATOR instruction 012; ESC-007, D-41
 - Paper text to update: `docs/PAPER_TODO.md` #32
+
+## DEV-008 — the LF methods' tuning is read as **per planner**, with one world model tuned once
+- What the appendix says: `app:common` asks for "20 uniformly sampled configurations per (method,
+  task)". Read literally, each of the five LF methods samples 20 configurations over its whole
+  search space, and each of those 20 trains its own world model.
+- What we do instead: for each (task, seed) the five LF methods share **one** world model. The
+  `world_model` block is tuned once, in its own 20-configuration sweep
+  (`configs/methods/world_model.yaml`), on D-18's `val_end_point_relative` -- the world model's own
+  validation objective. Each LF method's own sweep then varies its **planner** block alone with
+  that world model frozen. The external baselines keep full per-method tuning, as published,
+  because each trains its own objective on the encoder and cannot share ours.
+- Why: `tab:grn` compares **planners**, and the five LF methods are "single-component
+  substitutions" of one another. If each tuned its own world model, five different world models
+  would be compared and the column would no longer isolate the planner -- which is the one thing it
+  exists to do. It also removes most of the phase-1 cost: the sweeps run `--phase1-only`, which
+  trains phase 1, measures it and stops, so no configuration of the world-model sweep pays for a
+  planner or for 100 episodes.
+- What it costs, honestly, in three parts:
+  1. **The planner sweeps shrank.** With the `world_model.*` keys removed, LF-GFN,
+     LF-GFN-product and LF-Joint have **4** planner configurations each, not 20 (LF-CEM 4,
+     LF-Shoot 1). `app:common`'s "20" is therefore not met for any LF method, for the reason
+     already recorded in `docs/PAPER_TODO.md` #29 -- a grid smaller than 20 is enumerated whole --
+     but the ruling makes it true of every LF row rather than of two.
+  2. **Nothing can currently select among those planner configurations.** `SELECTION_METRIC` is a
+     phase-1 metric and a frozen world model makes it identical across them, measured to the last
+     bit. `ESC-008` is open on which metric should; until it is ruled,
+     `scripts/select_config.py` refuses such a sweep rather than returning configuration 0.
+  3. The world model is tuned **without reference to any planner**, so it is the best end-point
+     predictor rather than the model the best plan is found under. That is the intended reading of
+     D-18 and it is what makes the comparison fair, but it is a choice and the paper must say it.
+- Approved by: Vincent 2026-12-13, through ORCHESTRATOR instruction 013
+- Paper text to update: `docs/PAPER_TODO.md` #34
+

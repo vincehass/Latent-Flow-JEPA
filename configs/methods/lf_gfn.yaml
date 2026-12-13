@@ -29,10 +29,9 @@ planner:
   beta: {start: 1, end: 16, schedule: linear}
   prior_beta0: 0.0          # main results use no prior (E3 varies this)
 search_space:               # tuned, app:impl Table tab:hparams
-  world_model.ema: [0.99, 0.996, 0.999]
-  world_model.decoder_weight_eta: [0.1, 1.0]
-  world_model.vc_gamma: [0.1, 1.0, 10.0]
-  world_model.info_lambda: [1.0e-3, 1.0e-2, 1.0e-1, 1.0]
-  world_model.info_sigma: [0.01, 0.1]
+  # The five `world_model.*` keys that used to be here are tuned once, for all five LF methods
+  # together, in `configs/methods/world_model.yaml` (ORCHESTRATOR instruction 013, DEV-008). What
+  # is left is this method's own planner block, which is what "a single-component substitution"
+  # means: the comparison in `tab:grn` is between planners on a common world model.
   planner.logz_lr: [1.0e-2, 1.0e-3]
   planner.explore_eps: [0.05, 0.1]
