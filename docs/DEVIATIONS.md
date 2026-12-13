@@ -244,8 +244,14 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   criterion", and Maze2D-N's criterion is "every agent ends within one cell width of its goal with
   no collision". That is a **joint** event over agents, so the rate it defines is about `p^N`.
 - What we do instead: we also report `SR_agent`, the mean over agents **and** episodes of
-  `1[||s^i_T - g^i|| < 1]`. The joint rate is computed, reported and compared exactly as
-  pre-registered; nothing is dropped or redefined. E6's curve against N is read off the per-agent
+  `1[||s^i_T - g^i|| <= 1]`. The joint rate is computed, reported and compared exactly as
+  pre-registered; nothing is dropped or redefined.
+- **The boundary is `<=`, where instruction 012 writes `<`** (VERIFY report 020 note 2). The code
+  uses `<=` so that the per-agent flag and the pre-registered joint `success_maze` agree on an
+  agent sitting exactly one cell width away: with `<` a single agent could fail per-agent while the
+  joint criterion it is quoted beside passes it, and the two rates would not be commensurable. The
+  measure-zero boundary makes no difference to any number measured so far. **The paper must print
+  `<=`**, not `<`, so that its formula is the code's: `docs/PAPER_TODO.md` #32. E6's curve against N is read off the per-agent
   rate with the joint rate printed beside it, and E4's steps-to-90%-of-final-SR on Maze2D-2
   reports both.
 - Why: measured at the constants D-40 settled, the joint rate is 0.225 at N=1, 0.025 at N=2 and

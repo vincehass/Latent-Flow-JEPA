@@ -477,7 +477,9 @@ def main() -> None:
     # regenerated from the commit and the seed alone. Measured by VERIFY: LF-GFN gave
     # `distance_mean` 19.917 trained and 21.093 loaded, both exactly reproducible. Re-seeding from
     # a stream derived from the run seed makes the two paths bit-identical, which
-    # `tests/test_wm_cache.py::test_phase_2_is_identical_on_a_cache_hit_and_a_cache_miss` pins.
+    # `tests/test_run_end_to_end.py::test_phase_2_is_identical_on_a_cache_hit_and_a_cache_miss`
+    # pins. (That file, not `tests/test_wm_cache.py`, which covers the key and the
+    # round-trip: the test needs two whole runs, so it belongs with the end-to-end ones.)
     seed_everything(derive_seed(args.seed, "phase2"))
 
     # ------------------------------------------- phase 2 and the evaluation episodes

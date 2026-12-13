@@ -21,6 +21,7 @@ from latentflow.eval import (
     break_even_calls,
     cipe,
     cjas,
+    collision_rate,
     count_flops,
     de_gene_f1,
     de_genes,
@@ -533,6 +534,30 @@ def test_the_per_agent_rate_carries_no_collision_term_and_the_joint_one_does():
     goals = np.zeros((1, 2, 2))
     assert success_rate(success_maze_per_agent(pos, goals, 0.5)) == pytest.approx(1.0)
     assert success_rate(success_maze(pos, goals, 0.5, [True])) == pytest.approx(0.0)
+
+
+def test_the_collision_rate_is_reported_on_the_same_episodes_as_the_per_agent_rate():
+    """VERIFY report 020 note 1: the two numbers only mean something together.
+
+    The per-agent rate is blind to collisions, so a run in which every agent reaches its goal and
+    every episode collides scores a perfect 1.000 per-agent and 0.000 jointly. That pair is the
+    worst possible coordination result and the best possible per-agent one, which is exactly why
+    `tab:twoagent` has to print the collision rate beside it (`docs/PAPER_TODO.md` #33).
+    """
+    pos = np.zeros((4, 2, 2))
+    goals = np.zeros((4, 2, 2))
+    collided = [True, True, True, True]
+    assert success_rate(success_maze_per_agent(pos, goals, 0.5)) == pytest.approx(1.0)
+    assert success_rate(success_maze(pos, goals, 0.5, collided)) == pytest.approx(0.0)
+    assert collision_rate(collided) == pytest.approx(1.0)
+    assert collision_rate([True, False, False, False]) == pytest.approx(0.25)
+    assert collision_rate(np.zeros(8, dtype=bool)) == pytest.approx(0.0)
+
+
+def test_the_collision_rate_refuses_an_empty_episode_set():
+    """Like `success_rate`: a mean over nothing is not 0.0, and must not be reported as one."""
+    with pytest.raises(ValueError):
+        collision_rate([])
 
 
 def test_the_per_agent_flags_agree_with_the_environment_s_own_scoring():
