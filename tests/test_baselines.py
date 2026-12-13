@@ -522,3 +522,61 @@ def test_the_per_gene_reward_leaves_rank_based_planners_alone_and_moves_pldms():
     # and where the softmax is not saturated, the same division changes the weights outright
     assert not torch.allclose(torch.softmax(scores / 400.0, dim=0),
                               torch.softmax(scores / N_GENES_GRN / 400.0, dim=0), atol=1e-4)
+
+
+def test_pldms_temperature_grid_is_a_superset_of_its_two_published_values():
+    """ORCHESTRATOR instruction 013 widened the grid; the published values must survive it.
+
+    Widening a baseline's search range is the kind of change that can quietly turn "tuned in the
+    ranges the paper gives" into a claim that is not true, so what is pinned here is that the
+    paper's own two temperatures are still in the grid and that the two added ones are the ones
+    DEV-003 says they are. The budget is unchanged at 20 configurations, so this costs no GPU
+    time -- it changes which 20 are drawn.
+    """
+    from latentflow.utils.config import load_config
+    from latentflow.utils.tuning import sample_configs, sampler_seed
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    cfg = load_config(root / "configs/base.yaml", root / "configs/methods/pldm.yaml",
+                      root / "configs/tasks/grn500.yaml", overrides=["seed=0"])
+    grid = cfg["search_space"]["baseline.temperature"]
+    assert 0.0025 in grid and 0.005 in grid, "a published temperature was dropped"
+    assert sorted(grid) == [0.0025, 0.005, 0.05, 0.5]
+    configs = sample_configs(cfg["search_space"], int(cfg["protocol"]["tuning_configs"]),
+                             sampler_seed("pldm", "grn500"))
+    assert len(configs) == 20
+    # Every value must actually be reachable, or widening the grid bought nothing: a sweep that
+    # never draws 0.05 or 0.5 is the degenerate two-point sweep under a longer name.
+    assert set(grid) == {c["baseline.temperature"] for c in configs}
+
+
+def test_the_added_temperatures_are_where_the_mppi_softmax_stops_being_an_argmax():
+    """The measurement DEV-003 cites as the reason for the two added values.
+
+    The published pair is checked just above to saturate at GRN-500's spread. This checks the
+    other half of the claim -- that 0.05 and 0.5 do not -- because the justification for widening
+    the grid is precisely that the softmax becomes non-degenerate there. If this ever fails, the
+    two added values tune nothing either and DEV-003's reasoning has to be rewritten rather than
+    the grid kept.
+
+    What is pinned here is the **ordering and the degeneracy**, not the effective sample sizes
+    themselves: those depend on the reward distribution, and on this synthetic stand-in they come
+    out smaller than on the real task. The measured GRN-500 figures -- ESS 1.00, 1.08, 17.7, 473.3
+    of 500 -- are in `results/_smoke/tb-scale-mppi/`, written by
+    `scripts/diagnose_tb_scale.py --mode mppi`, and nothing here should be quoted in their place.
+    """
+    gen = torch.Generator().manual_seed(22)
+    scores = torch.randn(500, generator=gen) * 95.0          # ~380 nats peak to peak
+    per_gene = scores / N_GENES_GRN
+    ess = {}
+    for temperature in (0.0025, 0.005, 0.05, 0.5):
+        w = torch.softmax(per_gene / temperature, dim=0)
+        ess[temperature] = float(1.0 / (w * w).sum())        # effective sample size of 500
+    assert ess[0.0025] < 1.5 and ess[0.005] < 1.5, ess       # an argmax: one plan takes it all
+    assert ess[0.05] > 2.0, ess                              # more than one plan carries weight
+    assert ess[0.5] > 100.0, ess                             # a broad softmax over the 500
+    # `<=` at the saturated end on purpose: both published temperatures put the whole weight
+    # on one plan, so their effective sample sizes are both exactly 1.0 and cannot be
+    # ordered. That they are indistinguishable is the finding, not a defect in the test.
+    assert ess[0.0025] <= ess[0.005] < ess[0.05] < ess[0.5]
+

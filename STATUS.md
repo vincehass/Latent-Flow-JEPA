@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-13_013_instruction.md (D-38 = (a), shared WM, PLDM grid widened; waiting on Fir reconnect)
+Latest instruction: reports/orchestrator/2026-12-13_014_instruction.md (ESC-008: select planners on a validation episode set)
