@@ -118,8 +118,12 @@ def report_from_disk(comp: CompositionalSplit, args: argparse.Namespace) -> None
     metrics["every_seed_has_enough"] = float(enough)
     print(f"\nthinnest seed: {shortest} admissible, {shortest - NEEDED:+d} against the "
           f"{NEEDED} app:tasks asks for -- {'ENOUGH' if enough else 'NOT ENOUGH'}")
+    # The record index is the FIRST seed counted, not a hard 0: the evaluation seeds and the
+    # tuning seed are two different measurements, and with a fixed 0 the second one written
+    # silently overwrote the first (both landed on seed_0.json). The evaluation run starts at
+    # seed 0, so its path is unchanged and the record VERIFY 023 confirmed still matches.
     path = save_result(args.results_root, "grn500-admissible", "GRN-500",
-                       "compositional_split_on_disk", 0, metrics,
+                       "compositional_split_on_disk", seeds[0], metrics,
                        {"split_file": anonymise_path(args.split_file),
                         "split_sha256": comp.fingerprint(),
                         "data_root": anonymise_path(args.from_disk),

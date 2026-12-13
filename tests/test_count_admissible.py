@@ -101,6 +101,8 @@ def test_from_disk_records_the_held_out_count_per_seed_and_in_total(tmp_path, ca
     written = list((tmp_path / "results").rglob("seed_*.json"))
     assert len(written) == 1
     rec = json.loads(written[0].read_text())
+    # named for the first seed counted, so the tuning-seed run cannot overwrite the eval one
+    assert written[0].name == "seed_0.json"
     m = rec["metrics"]
     assert m["held_out_stored_seed0"] == 2
     assert m["held_out_stored_seed100"] == 0
@@ -125,3 +127,31 @@ def test_the_needed_threshold_is_the_sum_the_grn_task_config_asks_for():
     import yaml
     task = yaml.safe_load((ROOT / "configs/tasks/grn500.yaml").read_text())["task"]
     assert CA.NEEDED == int(task["n_train_plans"]) + int(task["n_val_plans"])
+
+
+def test_the_tuning_seed_record_does_not_overwrite_the_evaluation_seed_record(tmp_path):
+    """Both runs used to land on seed_0.json, so whichever ran second won.
+
+    The evaluation count and the tuning count answer different questions about different data and
+    both are cited, so they need separate paths. Writing one over the other left a record whose
+    `config.seeds` and whose numbers disagreed with every report that quoted it.
+    """
+    comp, split_path = _split(tmp_path)
+    root = tmp_path / "data"
+    _write_shard(root, 0, 0, np.array([[1, 3], [2, 4]], dtype=np.int64))
+    _write_shard(root, 100, 0, np.array([[3, 5]], dtype=np.int64))
+    results = tmp_path / "results"
+
+    for seed_list in ("0", "100"):
+        args = _Args(seed_list=seed_list, from_disk=str(root))
+        args.split_file = str(split_path)
+        args.results_root = str(results)
+        CA.report_from_disk(comp, args)
+
+    written = sorted(q.name for q in results.rglob("seed_*.json"))
+    assert written == ["seed_0.json", "seed_100.json"]
+    by_name = {q.name: json.loads(q.read_text()) for q in results.rglob("seed_*.json")}
+    assert by_name["seed_0.json"]["config"]["seeds"] == [0]
+    assert by_name["seed_100.json"]["config"]["seeds"] == [100]
+    assert by_name["seed_0.json"]["metrics"]["stored_seed0"] == 2
+    assert by_name["seed_100.json"]["metrics"]["stored_seed100"] == 1

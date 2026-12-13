@@ -4,6 +4,7 @@
 #
 #   slurm/submit.sh seeds main1 grn500 lf_gfn "world_model.info_lambda=0.1"
 #   slurm/submit.sh tune  main1 grn500 lf_gfn
+#   PHASE1=1 slurm/submit.sh tune main1 grn500 world_model   # the shared world-model sweep
 #   slurm/submit.sh one   main1 grn500 lf_gfn ""  0
 #   slurm/submit.sh cpu   "python scripts/gen_grn_data.py --graph-seed"  0-9
 #   slurm/submit.sh cpu1  "python scripts/count_admissible.py --from-disk $SCRATCH_DIR/data/grn500"
@@ -87,7 +88,7 @@ case $KIND in
              esac
              echo "tuning $METHOD on $TASK: $N_CONFIGS configuration(s)" >&2
              sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
-               --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD" \
+               --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",PHASE1="${PHASE1:-0}" \
                slurm/fir_tune_array.sbatch ;;
       one)   sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
                --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",SEED="${6:-0}",OVR="$OVR" \
