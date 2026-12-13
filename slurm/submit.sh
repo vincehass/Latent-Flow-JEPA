@@ -15,6 +15,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source slurm/fir.env
+# The same pin the templates carry, needed here too and for the same reason. This script does not
+# only submit: `tune` runs scripts/tuning_plan.py --count on the LOGIN NODE to size the array. With
+# `latentflow` installed editable into the shared venv behind a finder pinned to one checkout, that
+# count would come from whatever branch that other checkout is on -- so a sweep could be sized from
+# a different method's search_space while every array task ran this checkout's code. It surfaced as
+# ModuleNotFoundError only because the pinned branch predates latentflow.utils.tuning; had the
+# module been there, the array would have been silently the wrong size.
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 # Guard on the VALUE, not on the file: slurm/fir.env itself contains the literal
 # "<FIR_ACCOUNT>" as a fallback, so grepping the file always matched and every submission
 # was refused (VERIFY report 003, blocking issue 2).

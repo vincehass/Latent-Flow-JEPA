@@ -232,3 +232,36 @@ def test_the_tuning_template_survives_phase1_unset_under_set_e(tmp_path):
         assert res.returncode == 0, f"PHASE1={value}: {res.stderr}"
         expected = "ARGS:--phase1-only" if value == "1" else "ARGS:"
         assert res.stdout.strip() == expected
+
+
+def test_submit_sh_pins_pythonpath_before_it_sizes_a_tuning_array(tmp_path):
+    """submit.sh runs tuning_plan.py on the login node, so it needs the same pin as the templates.
+
+    `latentflow` is installed editable into the shared venv behind a finder pinned to ONE checkout.
+    Without the pin the configuration count -- which decides how many array tasks a sweep gets --
+    comes from whatever branch that other checkout is on, while every task runs this checkout's
+    code. It showed up as ModuleNotFoundError only because the pinned branch happened to predate
+    `latentflow.utils.tuning`.
+    """
+    text = (REPO / "slurm/submit.sh").read_text()
+    export = text.index('export PYTHONPATH="$PWD')
+    # anchor on the invocation, not the string "tuning_plan.py": the comment above the export
+    # names the script too, and matching that made this test pass on the broken ordering
+    sizing = text.index("N_CONFIGS=$(")
+    assert export < sizing, "PYTHONPATH must be exported before the array is sized"
+    # and before anything else that could import latentflow
+    assert text.index("source slurm/fir.env") < export
+
+
+def test_the_sizing_interpreter_sees_the_checkout_on_pythonpath(tmp_path):
+    """Not just that the line is there: that the value reaches the interpreter submit.sh calls."""
+    root, env = sandbox(tmp_path, account="test-account")
+    # a stub that reports whether the repo copy is on PYTHONPATH, in place of the real count
+    for name in ("python3", "python"):
+        p = root / "bin" / name
+        p.write_text('#!/bin/bash\ncase ":$PYTHONPATH:" in *":$PWD:"*) echo 7 ;; *) echo nope ;; esac\n')
+        p.chmod(0o755)
+    res = run(root, env, "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=0-6" in line, res.stderr
