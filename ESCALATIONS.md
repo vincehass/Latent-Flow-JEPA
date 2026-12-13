@@ -163,6 +163,16 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   3. *Shorten the horizon.* Does not work (drift 1.11 cells at T=5), and T is what E6's cost
      scaling is measured over.
   4. *Make the task closed-loop.* Contradicts `lem:openloop` and the whole method. Not proposed.
+- **The answer must cover PushT-2 as well** (added by BUILD 2026-12-12, after VERIFY report 013
+  note 3). `app:tasks` writes PushT-2's observation noise in the same shape, `N(0, 0.01 I)`, and
+  `latentflow/envs/pusht.py` reads it the same literal way, `noise_is_variance=True` -- so the
+  standard deviation is **0.1**, twice PushT-2's 0.05 success radius and a tenth of the arena.
+  Nothing there is inconsistent with Maze2D; it is the identical reading of the identical
+  notation, which is exactly why one answer should settle both. PushT-2 is **not** blocked by
+  this: its noise is on the *observation*, not on the dynamics, so it does not accumulate over
+  the horizon and the calibrated success rates (0.000 for one pusher, 0.700 for two) hold under
+  either reading. But if the Maze2D answer is "sd", PushT-2's sd becomes 0.01 and every PushT-2
+  `o_T` changes too, so the answer should say whether it applies to one task or to the notation.
 - Work continuing meanwhile: yes. `MazeConfig` carries `velocity_noise`, `noise_is_variance` and
   `damping` as parameters, every number above is reproducible from
   `scripts/diagnose_maze_noise.py`, and the committed default stays the **literal** reading
