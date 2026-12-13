@@ -1,5 +1,32 @@
 # Slurm templates for Fir (Digital Research Alliance of Canada)
 
+## Submitting from a git worktree, and the two things a worktree does not have
+
+A job submitted while the main checkout is pinned to another branch -- which is how the queued
+8-hour pilot's code is left undisturbed -- should be submitted from a `git worktree`, not by
+checking out a branch over the top of it. A worktree needs **three** things that cloning a branch
+does not give you, and two of them are git-ignored, so they are invisible until a job dies:
+
+1. `slurm/fir.env.local` -- git-ignored by design (it holds the account and the paths). Copy it
+   from the main checkout: `cp "$R/slurm/fir.env.local" "$W/slurm/"`.
+2. `third_party/SERGIO` -- git-ignored because it is GPL-3.0 and this repository is MIT, so it is
+   never committed. **Symlink** the main checkout's pinned clone rather than cloning again, or the
+   two trees can drift off the pinned commit (`a6190b7`):
+   `ln -s "$R/third_party/SERGIO" "$W/third_party/SERGIO"`.
+   Job 10370409's two predecessors died on this and on the point below.
+3. `PYTHONPATH`. Every template in this directory exports `PYTHONPATH="$PWD"` after activating the
+   venv, and that line is not optional: `latentflow` is installed editable into the shared venv
+   with a finder pinned to **one** checkout, so without it a job run from a worktree executes that
+   worktree's `scripts/` against the other checkout's `latentflow/`. Job 10369408 did exactly that
+   and died on `ImportError: cannot import name 'anonymise_path'` -- loudly only because the other
+   branch happened to predate the function. Had it existed there, 24 tasks would have produced
+   42 CPU-h of data whose `git_sha` named the wrong commit, and no result would have shown it.
+   `tests/test_submit_sh.py` asserts the line is in every `*.sbatch`, parametrised over the
+   directory so a new template cannot miss it.
+
+Nothing else differs: `data/splits/grn500_compositional.npz` is committed, and the data and
+results roots are on `$SCRATCH_DIR`, which both trees share.
+
 ## Recorded Fir facts (B0.2, 2026-12-11)
 
 Discovered on the login node and written into the templates. The **account name and username are

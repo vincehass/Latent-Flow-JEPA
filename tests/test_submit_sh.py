@@ -70,6 +70,8 @@ def test_refuses_when_the_account_is_still_the_placeholder(tmp_path):
     ("one", ("main1", "grn500", "lf_gfn", "", "3"), "fir_gpu.sbatch"),
     ("seeds", ("main1", "grn500", "lf_gfn", "ovr=1"), "fir_seeds_array.sbatch"),
     ("tune", ("main1", "grn500", "lf_gfn"), "fir_tune_array.sbatch"),
+    ("probe", ("grn500", "lf_gfn", "det"), "fir_gpu_probe.sbatch"),
+    ("cpu1", ("python scripts/count_admissible.py --from-disk /x",), "fir_cpu_one.sbatch"),
 ])
 def test_each_kind_submits_its_template_with_the_account(tmp_path, kind, args, template):
     root, env = sandbox(tmp_path, account="test-account")
@@ -127,3 +129,65 @@ def test_unknown_kind_is_rejected(tmp_path):
     res = run(root, env, "nonsense")
     assert res.returncode == 1
     assert "STUB-SBATCH" not in res.stdout
+
+
+def test_the_probe_kind_passes_the_determinism_flag_through_as_an_env_var(tmp_path):
+    """`det` is the fourth positional argument and becomes DET=1 in the job's environment.
+
+    It is a positional rather than a flag because `slurm/submit.sh` reads its arguments by
+    position throughout; what matters is that asking for the determinism repeat and not asking
+    for it reach the template differently, since a probe run twice costs twice as much GPU time.
+    """
+    root, env = sandbox(tmp_path, account="test-account")
+    with_det = run(root, env, "probe", "grn500", "lf_gfn", "det")
+    without = run(root, env, "probe", "grn500", "lf_gfn")
+    assert with_det.returncode == 0 and without.returncode == 0, with_det.stderr
+    on = next(ln for ln in with_det.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    off = next(ln for ln in without.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "DET=1" in on and "DET=0" in off
+    assert "METHOD=lf_gfn" in on and "TASK=grn500" in on
+
+
+def test_the_single_cpu_template_appends_no_array_index(tmp_path):
+    """The reason `fir_cpu_one.sbatch` exists at all.
+
+    `fir_cpu_array.sbatch` runs `$CMD "$SLURM_ARRAY_TASK_ID"`, which is right for per-seed
+    generation and wrong for `scripts/count_admissible.py --from-disk`, which takes no index and
+    would exit 2 on an unrecognised positional argument.
+    """
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "cpu1", "python scripts/count_admissible.py --from-disk /x")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array" not in line
+    assert "fir_cpu_one.sbatch" in line
+    # Executable lines only: the template's own comment names $SLURM_ARRAY_TASK_ID to explain
+    # which trap it exists to avoid, and a plain substring check reads that as the bug.
+    body = [ln for ln in (root / "slurm" / "fir_cpu_one.sbatch").read_text().splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")]
+    assert not any("SLURM_ARRAY_TASK_ID" in ln for ln in body)
+
+
+@pytest.mark.parametrize("template",
+                         sorted(p.name for p in (REPO / "slurm").glob("*.sbatch")))
+def test_every_template_pins_pythonpath_to_the_checkout_it_runs_from(template):
+    """`latentflow` is installed editable into the shared venv with a finder pinned to ONE
+    checkout, so a job submitted from a git worktree -- which is how the queued 8-hour pilot's
+    checkout is left undisturbed -- imports the library from whatever branch that other checkout
+    happens to be on, and the record's git_sha names a commit whose library code never ran.
+
+    Parametrised over the directory rather than a list, because this was first fixed in the two
+    new templates only and job 10369408 then failed in `fir_cpu_array.sbatch`, which nobody had
+    thought about. It failed loudly only because the function it wanted did not exist on the other
+    branch; had it existed the run would have silently produced a record attributing its numbers to
+    the wrong commit. A template added later must not be able to miss this.
+    """
+    body = (REPO / "slurm" / template).read_text()
+    assert 'export PYTHONPATH="$PWD' in body, (
+        f"{template} does not pin PYTHONPATH, so a job submitted from a worktree would import "
+        f"latentflow from another checkout")
+    # after the venv is activated, or the activation would put its own path first
+    lines = [ln.strip() for ln in body.splitlines()]
+    assert lines.index('export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"') > \
+        lines.index('source "$VENV/bin/activate"'), template
+
