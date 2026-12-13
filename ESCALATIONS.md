@@ -2,7 +2,88 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-006 — GRN-500's model reward spans ~380 nats, so trajectory balance cannot converge at any pre-registered beta  [OPEN]
+## ESC-007 — ESC-005's answer fixes Maze2D-N at N=1 only; SR is a **joint** metric, so E6 and `tab:twoagent`'s Maze2D-2 column still read 0.000 for N >= 2  [OPEN]
+- Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_019_esc-answers.md`
+- Trigger: E-5 (a pre-registered experiment -- **E6**, SR against N -- and a pre-registered table
+  column cannot be produced as a quantity that distinguishes methods). This is **not** a reopening
+  of ESC-005: its answer did exactly what it promised on the quantity it was about (idle drift
+  2.89 -> 1.07 cell widths, as predicted). What it could not do is something the noise constant
+  does not control, and that was BUILD's omission in framing ESC-005, not Vincent's in answering
+  it.
+- What is blocked: **E6** (SR against N, P5) and the Maze2D-2 column of `tab:twoagent`, plus
+  **E4**'s steps-to-90%-of-final-SR on Maze2D-2 since it is defined off that SR. **Not** blocked:
+  the 36,000 episodes, which are generated and measured below and need no regeneration under any
+  option here except (c); `lem:openloop`; P5's `C(N)` planning-cost claim, which is a cost and not
+  a reward; and every GRN-500 and PushT-2 item.
+- The measurement. After D-40, 200 episodes per cell, one open-loop goal-directed plan each
+  (`scripts/diagnose_maze_noise.py --mode all`,
+  `results/_smoke/maze-noise-diagnostic/maze2d/open_loop_all_h50_d0.8_sd/seed_0.json`):
+
+  | sigma per step | N=1 | N=2 | N=4 | N=8 |
+  |---|---|---|---|---|
+  | 0 (no noise at all) | 0.510 | 0.280 | 0.045 | **0.000** |
+  | 0.01 | 0.465 | 0.240 | 0.045 | 0.005 |
+  | **0.05 (the answered constant)** | **0.225** | **0.025** | **0.000** | **0.000** |
+
+  and the best-of-128 search that bounds what any open-loop planner can reach, re-measured on 60
+  episodes because at 12 it was too noisy to read -- it ranked the *largest* noise above the
+  answered one (`--mode search --search-episodes 60`, `open_loop_search_h50_d0.8_sd`):
+
+  | sigma per step | N=1 | N=2 |
+  |---|---|---|
+  | 0 | 0.950 | 0.450 |
+  | 0.01 | 0.700 | 0.267 |
+  | **0.05 (the answered constant)** | **0.217** | **0.000** |
+
+- Why the noise constant cannot fix it, which is the part ESC-005 missed. `app:metrics` SR on
+  Maze2D-N is a **joint** event: every agent must end within one cell of its own goal. So if the
+  per-agent probability is `p`, the column is about `p^N`, and `p = 0.225` gives 0.05 at N=2 and
+  5e-5 at N=4 however the noise is read. Three consequences the table above shows directly:
+  1. At the answered noise a best-of-128 search reaches **0.000** at N=2. The 0.025 of a single
+     plan is not a floor a search can lift, because selection on 4 noise draws cannot find a plan
+     robust to a drift of 1.07 cells -- the single-plan 0.225 and the search 0.217 at N=1 are the
+     same number, so 0.22 is the **noise ceiling**, not a search budget.
+  2. At **N=8 with no noise at all** SR is already 0.000 and the collision rate is **0.755**. So
+     for large N the binding constraint is the collision rule (`||s^i - s^j|| < 0.08` ends the
+     episode) and the conjunction, neither of which ESC-005 was about.
+  3. The generated data says the same thing. Across the 6,000 episodes per N actually written
+     (half goal-directed at epsilon = 0.1, half uniform), the fraction that succeed is 0.0795
+     (N=1), 0.0058 (N=2), **0.0003** (N=3), and **0.0000** at N=4, 6 and 8. For N >= 4 the
+     training set contains no goal-reaching end state at all, which is exactly the coverage
+     problem D-26's goal-directed half exists to prevent.
+- What is needed, exactly: whether E6 and the Maze2D-2 column are reported as measured (mostly
+  0.000), or whether something other than the noise constant changes.
+- Recommended answer: **report per-agent SR alongside the joint SR on Maze2D-N, and keep the
+  joint SR exactly as pre-registered.** `SR_agent = mean over agents and episodes of
+  1[||s^i_T - g^i|| < 1]` is measurable at every N from the episodes already generated, costs
+  nothing, and is the quantity that still separates methods when the joint event has collapsed;
+  the joint column stays in the table next to it, so nothing pre-registered is dropped or
+  redefined. It **is** a new metric, so it is E-5 and Vincent's call, and the paper must say that
+  E6's curve is read off the per-agent rate with the joint rate reported beside it.
+- Alternatives, with their costs:
+  1. *Report it as measured and say so.* Costs nothing. E6's SR-against-N is then 0.225 / 0.025 /
+     0.000 / 0.000 for the best open-loop plan and no method can differ from another at N >= 4, so
+     the experiment distinguishes nothing over most of its range; the paper must say that the
+     curve is a floor, and P5's SR claim is unsupported rather than tested. This is a legitimate
+     outcome -- an unsupported pre-registered prediction is a result -- and BUILD will report it
+     this way if that is the answer.
+  2. *Raise the goal tolerance above one cell width.* Changes a pre-registered constant in
+     `app:metrics`, and a tolerance wide enough to make N=8 non-zero (roughly `p ~ 0.8`, so about
+     2.5 cells on a 6-cell interior) makes N=1 nearly free. Not recommended.
+  3. *Relax the collision rule* (a smaller radius, or collisions that do not end the episode).
+     This is what binds at N >= 4 with no noise, so it is the option that would actually move those
+     cells, but `app:tasks` states the radius and `app:metrics` states the -1 termination, and it
+     would change every stored `o_T` -- the only option here that costs a regeneration (measured
+     at 0.015 CPU-h, so the cost is bookkeeping, not compute).
+  4. *Shorten the horizon or place goals nearer.* Both change the task `app:tasks` states, and the
+     horizon is what E6's cost scaling is measured over. Not recommended.
+- Work continuing meanwhile: yes, all of it. The 36,000 episodes are generated under the answered
+  constants and are correct under every option but (3); the environment, the data loader and the
+  metrics are written and tested; `scripts/diagnose_maze_noise.py` reproduces every number here.
+  No Maze2D number is published until this is answered.
+- Answer (Vincent/ORCHESTRATOR, date):
+
+## ESC-006 — GRN-500's model reward spans ~380 nats, so trajectory balance cannot converge at any pre-registered beta  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_013_M1.5.md`
 - Trigger: E-5 (the remedy changes the **temperature** at which the pre-registered beta acts, and
   without it `prop:tb`'s premise and **E5** (P4) cannot be tested at all)
@@ -94,9 +175,40 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   and defaults to the literal reward, and `scripts/diagnose_tb_scale.py` reproduces every number
   above. The GPU pilot that Gate G1 needs is held, as VERIFY 009 directs; cost measurements that
   do not depend on the sampler (phase-1 time per step, FLOPs, evaluation time) can still be made.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **Vincent, 2026-12-12: per-gene reward accepted
+  (ORCHESTRATOR instruction 011).** Recorded as **D-39** and **DEV-004**;
+  `docs/PAPER_TODO.md` #26. `planner.log_reward_per_gene: true` is now the default in **every**
+  GRN-500 method config, not only the three LF-GFN ones, so that no two methods are scored by
+  two different reward functions.
+- Measured after the answer (BUILD report 019 2, `scripts/diagnose_tb_scale.py --mode per_gene`,
+  `results/_smoke/tb-scale-per-gene/synthetic-9-plan-tree/trajectory_balance/seed_0.json`), with
+  GRN-500's measured scale -- `log R_hat` median -1,164.8, spread 380 nats -- in the 9-plan tree
+  and `beta` annealed 1 -> `beta_end` as pre-registered:
 
-## ESC-005 — Maze2D-N's stated velocity noise makes the task uncontrollable open-loop, so every Maze2D metric is vacuous  [OPEN]
+  | reward | beta_end | tempered spread (nats) | TB loss, final | TB loss, tail mean | residual (nats) | residual / beta |
+  |---|---|---|---|---|---|---|
+  | literal | 16 | 6,080 | 6.36e5 | 3.31e5 | 93.5 | 6.13 |
+  | literal | 1 | 380 | 703 | 661 | 1.81 | 1.81 |
+  | **per gene** | **16** | **12.2** | **0.735** | **0.912** | **0.0177** | **0.00116** |
+  | per gene | 1 | 0.76 | 0.0299 | 0.0301 | 0.000378 | 0.000378 |
+
+  Two corrections to what this entry predicted, neither of which changes the answer. (a) The
+  **0.5** quoted above was read off the `spread = 0.37` row of the table higher up, which is a
+  proxy for the per-gene scale, not the per-gene scale itself; measured properly it is **0.735**
+  (tail mean 0.912). Still below the threshold of 1.0 that `tests/verify/check_logz_scale.py`
+  uses, and six orders of magnitude below the literal reward, but it is not 0.5 and VERIFY should
+  check 0.735. (b) The reward's scale is **not** invariant for every method after all: it is
+  invariant for every *rank-based* planner, which is all of LF-CEM, LF-Shoot, rule B, HWM,
+  SIGReg-WM and LatDiff, and it is **not** invariant for **PLDM**, whose MPPI weights plans by
+  `exp(log R_hat / temperature)` -- dividing the reward by G is exactly a 500x rise in its
+  temperature, and **the plan it returns does change**: measured on a 24-gene model, it changes
+  outright. What hides the effect at GRN-500's own scale is the reward spread there, about 380
+  nats, which saturates MPPI's softmax at both of PLDM's grid temperatures under either reading;
+  that is a property of the spread, not of the method, so it has to be re-checked on the real
+  task. Either way `temperature` is a tuned hyper-parameter stated in log-reward units, so D-5's
+  PLDM grid has to be read in the new units (BUILD report 019 2.3).
+
+## ESC-005 — Maze2D-N's stated velocity noise makes the task uncontrollable open-loop, so every Maze2D metric is vacuous  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_011_M2.4.md`
 - Trigger: E-5 (a pre-registered **dynamics constant** — one the appendix itself marks
   "(prelim.)" — determines whether a pre-registered prediction can be tested at all)
@@ -178,7 +290,45 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   `scripts/diagnose_maze_noise.py`, and the committed default stays the **literal** reading
   (variance, no damping) so that nothing is silently changed. Data generation for the 36,000
   episodes is held until this is answered, because the answer changes every stored `o_T`.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **Vincent, 2026-12-12: recommendation accepted
+  (ORCHESTRATOR instruction 011).** `MazeConfig(noise_is_variance=False, damping=0.8)` is the
+  default; the same sd reading of `N(0, sigma I)` applies to **PushT-2's** observation noise, so
+  its sd is 0.01 rather than 0.1. Recorded as **D-40** and **DEV-005**; `docs/PAPER_TODO.md`
+  #27, #28. Data generation released.
+- Measured after the answer (BUILD report 019 3, `scripts/diagnose_maze_noise.py --mode all`,
+  `results/_smoke/maze-noise-diagnostic/maze2d/open_loop_all_h50_d0.8_sd/seed_0.json`):
+  * **Idle drift 1.07 cell widths**, exactly what this entry predicted, against 2.89 under the
+    literal constants. The committed configuration is now measured on its own row rather than
+    read out of the sweep by eye.
+  * The **data generator needed re-calibrating**, which this entry did not anticipate.
+    `goal_directed_plan` built `k` impulses forward then `k` against, whose "advance one cell and
+    stop" arithmetic holds only for an **undamped** point mass: at damping 0.8 each braking
+    impulse is itself damped, so `(2, 2)` advanced 0.4147 of a cell instead of 0.8 and left the
+    agent drifting backwards. Under the answered constants the plan closed the distance on only
+    **25 of 40** noiseless episodes, against 40 of 40 before. `impulse_schedule` now derives the
+    pair from the dynamics -- `(2, 2)` undamped, `(3, 2)` at damping 0.8 -- which restores 40 of
+    40. Had this gone unnoticed, half of the 36,000 episodes (D-26's goal-directed half) would
+    have carried systematically short plans.
+  * SR of one open-loop goal-directed plan, 200 episodes, at the answered noise (sd 0.05), with
+    the literal-reading row from the table above for comparison:
+
+    | | N=1 | N=2 | N=4 | N=8 |
+    |---|---|---|---|---|
+    | before: sd 0.05, damping 1.0, `(2,2)` bursts | 0.105 | 0.000 | 0.000 | 0.000 |
+    | **after: sd 0.05, damping 0.8, derived bursts** | **0.225** | **0.025** | **0.000** | **0.000** |
+    | the same, with no noise at all | 0.510 | 0.280 | 0.045 | 0.000 |
+
+    So the answer does what it was asked to do at **N=1** (0.105 -> 0.225) and only barely at
+    **N=2** (0.000 -> 0.025), and **N=4 and N=8 stay at 0.000**. Two things follow, and BUILD is
+    flagging them rather than treating the matter as settled. (a) `tab:twoagent`'s Maze2D-2
+    column and **E4** are measurable but close to the floor, and a floor is a poor place to
+    compare methods. (b) **E6**'s SR-against-N curve still reads 0.000 for N >= 4, so E6 is in
+    the same position as before the answer for most of its range. The goal-directed plan is not
+    an oracle, so none of this is an upper bound on what a trained method reaches -- the
+    best-of-128 row is the bound, and at 12 episodes it is too noisy to read (it scores the
+    *largest* noise above the answered noise), which is why BUILD re-measured it on more
+    episodes; see BUILD report 019 3.4. If E6 is to test anything at N >= 4, something beyond
+    the noise constant has to change, and that is a new question, not this one.
 
 ## ESC-004 — the GRN-500 reward is numerically 0, so the "Opt. gap" column cannot be computed as specified  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_006_M1.1.md`

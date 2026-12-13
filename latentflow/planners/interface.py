@@ -14,7 +14,8 @@ The three planners differ in *when* their compute is spent, which is exactly wha
 
 The model reward is `app:notation`'s: `R_hat = exp(-||D z_T - x*||^2)`, with the variance-aware
 form `log R_hat_var = log R_hat - tr(D Sigma D^T)` of `prop:endpoint`(c) available through
-`use_variance` (E5). No planner ever sees the true environment.
+`use_variance` (E5). On GRN-500 it is divided by the number of genes (`per_gene`, D-39, DEV-004).
+No planner ever sees the true environment.
 """
 from __future__ import annotations
 
@@ -61,8 +62,9 @@ def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, devi
     `per_gene` divides the whole log-reward by the observation width, i.e. it measures the squared
     error **per gene**, as `app:metrics`'s CIPE already does with `(1/G)||x_hat_T - x_T||`. It is
     a strictly monotone transform, so it changes no plan's rank and no argmax, but it does change
-    the temperature `beta` acts at -- which is why it is **off** by default and waits on ESC-006.
-    Switch it with `planner.log_reward_per_gene` in a method config.
+    the temperature `beta` acts at. ESC-006 is answered (D-39, instruction 011): it is **on** for
+    every GRN-500 LF-GFN config, and `planner.log_reward_per_gene` still switches it, because E5
+    and the ablation need the literal reward runnable.
     """
     device = device or next(model.parameters()).device
     x_star_t = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
@@ -134,9 +136,14 @@ def replace_logz_head(cfg: PlannerConfig) -> PlannerConfig:
 
 def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str = "S",
                 k: int | None = None, use_variance: bool = False,
-                generator: torch.Generator | None = None):
-    """One planning call: encode `o_0`, then rule S (one sample) or rule B (best of K)."""
-    log_r = model_log_reward(model, x_star, use_variance)
+                generator: torch.Generator | None = None, per_gene: bool = False):
+    """One planning call: encode `o_0`, then rule S (one sample) or rule B (best of K).
+
+    `per_gene` is passed on so that the planner is scored at the scale it was trained at (D-39).
+    Rule B is an argmax over K samples, so the scale cannot change which plan it returns; the
+    argument exists so that one method never holds two reward functions.
+    """
+    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
 
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
@@ -149,10 +156,15 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
 
 # ------------------------------------------------------------- LF-CEM and LF-Shoot
 def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: bool = False,
-                generator: torch.Generator | None = None):
-    """CEM over plans, scored by the same frozen world model (`prop:cem`, E9)."""
+                generator: torch.Generator | None = None, per_gene: bool = False):
+    """CEM over plans, scored by the same frozen world model (`prop:cem`, E9).
+
+    CEM keeps an elite *set* by rank, so `per_gene` (D-39) cannot change a single elite or a
+    single returned plan. It is accepted so that every method on GRN-500 is given the identical
+    reward function, which is what equal treatment requires.
+    """
     freeze(model)
-    log_r = model_log_reward(model, x_star, use_variance)
+    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
     planner = CEMPlanner(cem_cfg)
 
     def plan_fn(episode) -> np.ndarray:
@@ -165,10 +177,15 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
 
 
 def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
-                  use_variance: bool = False, generator: torch.Generator | None = None):
-    """Random shooting: `n_shoots` plans, execute the best the model scores."""
+                  use_variance: bool = False, generator: torch.Generator | None = None,
+                  per_gene: bool = False):
+    """Random shooting: `n_shoots` plans, execute the best the model scores.
+
+    An argmax over `n_shoots` plans, so `per_gene` (D-39) changes nothing it returns; see
+    `cem_plan_fn` for why it is accepted anyway.
+    """
     freeze(model)
-    log_r = model_log_reward(model, x_star, use_variance)
+    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
     planner = ShootingPlanner(shoot_cfg)
 
     def plan_fn(episode) -> np.ndarray:

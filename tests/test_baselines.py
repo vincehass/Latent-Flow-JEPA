@@ -27,6 +27,7 @@ from latentflow.baselines import (
 from latentflow.models.world_model import WorldModel, WorldModelConfig
 
 N_GENES = 24
+N_GENES_GRN = 500       # the real task's G, for the places where its scale is the point
 HORIZON = 5
 SHARED_WM = {"obs_dim": N_GENES, "dim_static": 8, "dim_int": 8, "action_sizes": [N_GENES + 1],
              "predictor_layers": 3, "predictor_width": 32, "encoder_width": 32}
@@ -433,3 +434,91 @@ def test_the_real_symbol_mapping_is_deterministic_and_fails_loudly_without_the_g
     assert first == real_symbol_names(4, tmp), "the mapping is not reproducible"
     with pytest.raises(ValueError, match="were asked for"):
         real_symbol_names(99, tmp)
+
+
+# ------------------------------------------------------------------- D-39: the per-gene reward
+@pytest.mark.parametrize("name", BASELINES)
+def test_every_baseline_is_offered_the_same_per_gene_reward_as_ours(name):
+    """D-39 / DEV-004: equal treatment is about the reward each method is *given*.
+
+    `baseline_plan_fn` must accept `per_gene` and must still produce a legal plan under it, or
+    the GRN-500 table would compare rows scored by two different reward functions.
+    """
+    model = build_baseline(name, _cfg())
+    cfg = _cfg(high_samples=32, high_iterations=2, low_samples=16, low_iterations=2,
+               n_samples=32, iterations=2, population=32)
+    g = torch.Generator().manual_seed(3)
+    torch.manual_seed(3)
+    plan = baseline_plan_fn(name, model, np.zeros(N_GENES, dtype="float32"), cfg, HORIZON,
+                            N_GENES, generator=g, per_gene=True)(_episode())
+    assert plan.shape == (HORIZON, 1)
+    assert plan.min() >= 0 and plan.max() <= N_GENES
+
+
+def test_the_per_gene_reward_is_the_plain_one_divided_by_the_number_of_genes():
+    """D-39: `log R_hat = -||D z_T - x*||^2 / G`, G the observation width, and nothing else."""
+    from latentflow.baselines import latent_log_reward
+    from latentflow.planners.interface import model_log_reward
+    model = WorldModel(WorldModelConfig(**SHARED_WM))
+    x_star = np.zeros(N_GENES, dtype="float32")
+    g = torch.Generator().manual_seed(5)
+    z0 = torch.randn(1, model.cfg.latent_dim, generator=g)
+    plans = torch.randint(0, N_GENES + 1, (12, HORIZON, 1), generator=g)
+
+    plain = model_log_reward(model, x_star)(z0, plans)
+    scaled = model_log_reward(model, x_star, per_gene=True)(z0, plans)
+    assert torch.allclose(scaled, plain / N_GENES, atol=1e-6)
+    # a strictly monotone transform, so every plan's rank is identical
+    assert torch.equal(plain.argsort(), scaled.argsort())
+
+    # and HWM's latent-space version is scaled the same way, or its two levels would disagree
+    z = torch.randn(7, model.cfg.latent_dim, generator=g)
+    assert torch.allclose(latent_log_reward(model, x_star, per_gene=True)(z),
+                          latent_log_reward(model, x_star)(z) / N_GENES, atol=1e-6)
+
+
+def test_the_per_gene_reward_leaves_rank_based_planners_alone_and_moves_pldms():
+    """D-39's caveat, measured rather than argued.
+
+    Every planner here that reads the reward only through a **rank** -- CEM's elite set, HWM's
+    two levels, LF-Shoot's and rule B's argmax -- cannot move under a strictly monotone transform
+    of the reward, and that is what makes the GRN-500 table comparable across rows.
+
+    PLDM's MPPI is the exception: it weights plans by `exp(log R_hat / temperature)`, so dividing
+    the reward by `G` is exactly a `G`-fold rise in its temperature, and **its plan does change**
+    -- measured here, on a 24-gene model, it changes outright. What makes the effect invisible at
+    GRN-500's own scale is the reward *spread* there (about 380 nats), which saturates MPPI's
+    softmax at both of PLDM's grid temperatures under either reading; the second half of this
+    test is that separate fact. It is a property of the spread, not of the method, so it has to
+    be re-checked on the real task and PLDM's tuned `temperature` grid must be read in the units
+    the reward is now in.
+    """
+    x_star = np.zeros(N_GENES, dtype="float32")
+    cfg = _cfg(n_samples=64, iterations=3, population=64)
+
+    def plan_under(name, per_gene, model):
+        gen = torch.Generator().manual_seed(21)
+        torch.manual_seed(21)
+        return baseline_plan_fn(name, model, x_star, cfg, HORIZON, N_GENES, generator=gen,
+                                per_gene=per_gene)(_episode())
+
+    for name in ("sigreg_wm", "hwm"):
+        model = build_baseline(name, _cfg())
+        assert np.array_equal(plan_under(name, False, model), plan_under(name, True, model)), (
+            f"{name} is rank-based, so D-39's reward must not move its plan")
+
+    pldm = build_baseline("pldm", _cfg())
+    assert not np.array_equal(plan_under("pldm", False, pldm), plan_under("pldm", True, pldm)), (
+        "MPPI is a softmax over plans, not a rank: if this ever passes, either MPPI stopped "
+        "weighting by the reward or the spread saturated it, and D-39's caveat needs re-reading")
+
+    # the separate fact: at GRN-500's measured spread both readings saturate the softmax
+    gen = torch.Generator().manual_seed(22)
+    scores = torch.randn(256, generator=gen) * 95.0          # ~380 nats peak to peak
+    for temperature in (0.0025, 0.005):                      # both of PLDM's grid values
+        plain = torch.softmax(scores / temperature, dim=0)
+        scaled = torch.softmax(scores / N_GENES_GRN / temperature, dim=0)
+        assert float(plain.max()) > 0.99 and float(scaled.max()) > 0.99, temperature
+    # and where the softmax is not saturated, the same division changes the weights outright
+    assert not torch.allclose(torch.softmax(scores / 400.0, dim=0),
+                              torch.softmax(scores / N_GENES_GRN / 400.0, dim=0), atol=1e-4)

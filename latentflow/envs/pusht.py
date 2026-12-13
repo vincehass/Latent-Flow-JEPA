@@ -42,9 +42,14 @@ What that fixes, and what it does not (D-27):
   factor.
 * **The noise** `N(0,0.01 I)` is on the *observation* (the sentence lists what is observed, then
   the noise), not on the dynamics, so unlike Maze2D (ESC-005) it makes the task partially
-  observed rather than uncontrollable. `noise_is_variance` reads `0.01` as a variance (sd 0.1) by
-  default, the literal reading, and is a config field: if ESC-005 is answered "read it as an sd",
-  the same answer applies here.
+  observed rather than uncontrollable. **D-40** (ESC-005 answered, instruction 011) settles the
+  **notation**, not one task: `N(0, sigma I)` is read as a standard deviation everywhere it
+  appears in `app:tasks`, so `noise_is_variance=False` here and the observation noise is an sd of
+  **0.01**, not 0.1. That is a tenth of what the literal reading gives and a tenth of the 0.05
+  success radius, so PushT-2's calibration (D-27: 0.000 for one pusher, 0.700 for two) is not
+  disturbed -- it was measured on the dynamics, which this does not touch -- but every stored
+  PushT-2 `o_T` does change, which is why no PushT-2 data existed before the answer. The literal
+  reading stays available as `noise_is_variance=True`.
 * **The pose in the observation** is `(x, y, cos theta, sin theta)`, so that no observation jumps
   by 2 pi and so that a mirror reflection is a linear map on observations.
 """
@@ -106,7 +111,8 @@ class PushTConfig:
     pusher_damping: float = 0.5
     pusher_kv: float = 30.0
     obs_noise: float = OBS_NOISE
-    noise_is_variance: bool = True   # "N(0,0.01 I)": 0.01 is the variance, so sd = 0.1
+    noise_is_variance: bool = False  # D-40: "N(0,0.01 I)" is read as a standard deviation of
+                                     # 0.01. True reads it as the variance, i.e. sd 0.1.
     success_radius: float = SUCCESS_RADIUS
     max_speed: float = 1.5           # arena widths per second at |action| = 1
     # The goal band, also calibrated: a goal nearer than `goal_min` could be reached by one

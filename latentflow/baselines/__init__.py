@@ -92,24 +92,28 @@ def build_baseline(name: str, cfg: dict) -> WorldModel:
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")
 
 
-def latent_log_reward(model: WorldModel, x_star, device=None):
+def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = False):
     """`log R_hat(z) = -|| D z - x* ||^2` as a function of a **latent**, not of a plan.
 
     HWM's high level proposes macro-actions and rolls them out in latent space, so it needs to
-    score a latent directly; `planners/interface.model_log_reward` scores plans.
+    score a latent directly; `planners/interface.model_log_reward` scores plans. `per_gene`
+    divides by the observation width, exactly as that function does, so that HWM is scored by
+    the same reward as every other method on GRN-500 (D-39).
     """
     device = device or next(model.parameters()).device
     x = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
+    scale = float(x.reshape(-1).shape[0]) if per_gene else 1.0
 
     def log_r(z: torch.Tensor) -> torch.Tensor:
         with torch.no_grad():
-            return model.log_reward(z, x)
+            return model.log_reward(z, x) / scale
 
     return log_r
 
 
 def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: int,
-                     n_genes: int, generator: torch.Generator | None = None):
+                     n_genes: int, generator: torch.Generator | None = None,
+                     per_gene: bool = False):
     """The planner each paper specifies, as the `plan_fn` the evaluation loop calls.
 
     * `hwm`: App. B's two-level CEM (`HierarchicalPlanner`).
@@ -117,6 +121,14 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
     * `sigreg_wm`: Sec. 3.2's CEM, at the paper's 300 samples / 30 iterations / 30 elites.
     * `latdiff`: the paper has no planner, so LF-CEM's, at `tab:hparams`'s settings. See the
       module docstring of `latdiff.py`.
+
+    `per_gene` is D-39's reward: every method on GRN-500 is scored by
+    `log R_hat = -||D z_T - x*||^2 / G`. Three of these four planners are rank-based, so it
+    cannot change what they return. **PLDM's MPPI is not**: it weights plans by
+    `exp(log R_hat / temperature)`, so `per_gene` acts on it exactly as a 500x temperature rise
+    would, and it *does* change the plan PLDM returns (measured in `tests/test_baselines.py`).
+    It is passed through regardless, because equal treatment is about the reward every method is
+    given, not about which methods happen to be invariant to it.
     """
     # imported here, not at module scope, because `planners.interface` imports the world model
     # and the planners, and a top-level import would make the two packages circular
@@ -131,7 +143,7 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
         pcfg = HWMPlanConfig.from_dict({**b, "horizon": horizon,
                                         "action_sizes": action_sizes})
         planner = HierarchicalPlanner(model, pcfg)
-        log_r = latent_log_reward(model, x_star)
+        log_r = latent_log_reward(model, x_star, per_gene=per_gene)
 
         def plan_fn(episode) -> np.ndarray:
             z0 = encode_profile(model, episode.o_0)
@@ -143,7 +155,7 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
         from latentflow.planners.interface import model_log_reward
         mcfg = MPPIConfig.from_dict({**b, "horizon": horizon, "action_sizes": action_sizes})
         planner = MPPIPlanner(mcfg)
-        log_r = model_log_reward(model, x_star)
+        log_r = model_log_reward(model, x_star, per_gene=per_gene)
 
         def plan_fn(episode) -> np.ndarray:
             z0 = encode_profile(model, episode.o_0)
@@ -163,6 +175,7 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
                     if name == "sigreg_wm" else {})
         ccfg = CEMConfig.from_dict({**defaults, **b, "horizon": horizon, "n_agents": 1,
                                     "space": "categorical", "action_sizes": action_sizes})
-        return cem_plan_fn(model, x_star, ccfg, generator=generator)
+        return cem_plan_fn(model, x_star, ccfg, generator=generator,
+                           per_gene=per_gene)
 
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")

@@ -63,11 +63,30 @@ def test_the_protocol_block_is_the_pre_registered_one():
 
 
 def test_the_step_budgets_are_one_number_for_everyone():
-    """D-21: a step count is a budget, so it is the same for every method."""
+    """D-21: a step count is a budget, so it is the same for every method.
+
+    The budget is phase 2's, so it applies to the methods that *have* a phase 2. LF-CEM and
+    LF-Shoot do not -- they pay their search per episode -- and since D-39 they carry a `planner`
+    block anyway, for the reward flag, so the filter is on `planner.steps` and not on the block.
+    Which methods have no phase 2 is asserted, so that a missing budget cannot hide here.
+    """
     assert load(ROOT / "configs/base.yaml")["train"]["steps"] == 20000
-    steps = {p.name: load(p).get("planner", {}).get("steps")
-             for p in LF_METHODS if "planner" in load(p)}
-    assert set(steps.values()) == {2000}, steps
+    steps = {p.name: load(p).get("planner", {}).get("steps") for p in LF_METHODS}
+    assert {k for k, v in steps.items() if v is None} == {"lf_cem.yaml", "lf_shoot.yaml"}, steps
+    assert {v for v in steps.values() if v is not None} == {2000}, steps
+
+
+def test_every_method_on_grn500_is_given_the_same_model_reward():
+    """D-39 / DEV-004: equal treatment is about the reward each method is *given*.
+
+    `planner.log_reward_per_gene` has to be declared, and `true`, in **every** method config and
+    not only the three LF-GFN ones -- the instruction that answered ESC-006 named those three,
+    but a GRN-500 table whose rows were scored by two different reward functions would not be
+    comparable whichever of them the planner happens to be invariant to.
+    """
+    flags = {p.name: load(p).get("planner", {}).get("log_reward_per_gene") for p in METHOD_FILES}
+    assert set(flags) == {p.name for p in METHOD_FILES}
+    assert all(v is True for v in flags.values()), flags
 
 
 @pytest.mark.parametrize("method", [p.stem for p in METHOD_FILES])

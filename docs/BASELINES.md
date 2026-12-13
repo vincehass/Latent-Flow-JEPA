@@ -133,9 +133,9 @@ one row in this file that blocks a citation rather than a range.
 
 | setting | values the summary reports | proposed range | source |
 |---|---|---|---|
-| α (`L_var`) | Two-Rooms 2.2–5.0, PointMaze 35.0–54.5, Ant 26.2 | {2.2, 4.0, 26.2, 54.5} | Tables 13–18, **through a summary, unverified**. The paper reports per-dataset values and no search range, so the grid is a **BUILD proposal**: the span's end points plus one value per environment. |
+| α (`L_var`) | Two-Rooms 2.2–5.0, PointMaze 35.0–54.5, Ant 26.2 | {2.2, 4.0, 26.2, 54.5} | Tables 13–18, **through a summary, unverified**. The paper reports per-dataset values and no search range, so the grid is a **BUILD proposal**: the span's end points plus one value per environment. **2.2 is the low end of a span, not a setting any table gives** (instruction 010 §2). |
 | β (`L_cov`) | Two-Rooms 6.5–13.0, PointMaze 12.0–15.5, Ant 0.5 | {0.5, 6.9, 12.0, 15.5} | as above, BUILD proposal. |
-| δ (`L_time-sim`) | Two-Rooms 0.19–0.90, PointMaze 0.1, Ant 8.1 | {0.1, 0.24, 0.75, 8.1} | as above, BUILD proposal. |
+| δ (`L_time-sim`) | Two-Rooms 0.19–0.90, PointMaze 0.1, Ant 8.1 | {0.1, 0.24, 0.75, 8.1} | as above, BUILD proposal. **0.24 appears in no table at all** — it is an interior point BUILD chose between 0.1 and 0.75 (instruction 010 §2). |
 | ω (`L_IDM`) | Two-Rooms 0, PointMaze 5.2–5.4, Ant 0.58 | {0.0, 0.58, 5.4} | as above, BUILD proposal. The default is **0**, Two-Rooms' value, which switches the IDM term off; the 1.0 cited here before is in no table. |
 | MPPI temperature | 0.005 (Two-Rooms), 0.0025 (PointMaze, Ant) | {0.0025, 0.005} | as above. Both reported values. |
 | MPPI samples | 500 | fixed at 500 | as above. |

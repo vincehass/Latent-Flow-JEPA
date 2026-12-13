@@ -1,0 +1,63 @@
+{
+  "config": {
+    "beta_ends": [
+      16.0,
+      1.0
+    ],
+    "grn_log_r_median": -1164.8,
+    "grn_log_r_spread": 380.0,
+    "long_steps": 20000,
+    "mode": "per_gene",
+    "n_genes": 500,
+    "note": "ESC-006 / VERIFY 009 evidence; a property of the objective",
+    "sampler_seeds": 5,
+    "shift": -1000.0,
+    "spreads": [
+      10.0,
+      1.0,
+      0.37
+    ],
+    "steps": 2000,
+    "tail_steps": 200
+  },
+  "config_hash": "74546b2b2595",
+  "created": "2026-12-13T01:53:08+0200",
+  "device": "cpu",
+  "experiment": "tb-scale-per-gene",
+  "git_dirty": true,
+  "git_sha": "ede5a9089655e7441a19b910a10379ee525728a9",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "trajectory_balance",
+  "metrics": {
+    "per_gene_off_beta16_residual_mean": 140.576171875,
+    "per_gene_off_beta16_residual_per_beta_tail_mean": 6.124686642787526,
+    "per_gene_off_beta16_residual_tail_mean": 93.48118339538574,
+    "per_gene_off_beta16_tb_loss": 635782.4375,
+    "per_gene_off_beta16_tb_loss_tail_mean": 330946.0875095177,
+    "per_gene_off_beta16_tempered_spread": 6080.0,
+    "per_gene_off_beta1_residual_mean": 4.480781555175781,
+    "per_gene_off_beta1_residual_per_beta_tail_mean": 1.8133000373840331,
+    "per_gene_off_beta1_residual_tail_mean": 1.8133000373840331,
+    "per_gene_off_beta1_tb_loss": 703.1312866210938,
+    "per_gene_off_beta1_tb_loss_tail_mean": 660.7332143434137,
+    "per_gene_off_beta1_tempered_spread": 380.0,
+    "per_gene_on_beta16_residual_mean": 0.16921675205230713,
+    "per_gene_on_beta16_residual_per_beta_tail_mean": 0.0011554621156736312,
+    "per_gene_on_beta16_residual_tail_mean": 0.017686272859573363,
+    "per_gene_on_beta16_tb_loss": 0.7348880171775818,
+    "per_gene_on_beta16_tb_loss_tail_mean": 0.9123924512602389,
+    "per_gene_on_beta16_tempered_spread": 12.16,
+    "per_gene_on_beta1_residual_mean": -0.007997192442417145,
+    "per_gene_on_beta1_residual_per_beta_tail_mean": 0.0003780278004705906,
+    "per_gene_on_beta1_residual_tail_mean": 0.0003780278004705906,
+    "per_gene_on_beta1_tb_loss": 0.0299273319542408,
+    "per_gene_on_beta1_tb_loss_tail_mean": 0.03013212758116424,
+    "per_gene_on_beta1_tempered_spread": 0.76
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "synthetic-9-plan-tree",
+  "wall_time_s": 11.266528844833374
+}
