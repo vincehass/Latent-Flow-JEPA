@@ -6,6 +6,8 @@
 #   slurm/submit.sh tune  main1 grn500 lf_gfn
 #   slurm/submit.sh one   main1 grn500 lf_gfn ""  0
 #   slurm/submit.sh cpu   "python scripts/gen_grn_data.py --graph-seed"  0-9
+#   slurm/submit.sh cpu1  "python scripts/count_admissible.py --from-disk $SCRATCH_DIR/data/grn500"
+#   slurm/submit.sh probe grn500 lf_gfn det
 #
 # Extra sbatch flags can be passed in SBATCH_EXTRA, e.g.
 #   SBATCH_EXTRA="--time=02:00:00 --array=0-3" slurm/submit.sh cpu "python ..." 
@@ -26,7 +28,7 @@ for var in FIR_ACCOUNT PROJECT_DIR SCRATCH_DIR; do
   esac
 done
 
-KIND=${1:?kind = seeds|tune|one|cpu}
+KIND=${1:?kind = seeds|tune|one|probe|cpu|cpu1}
 mkdir -p slurm/logs
 # shellcheck disable=SC2206
 read -r -a EXTRA <<< "${SBATCH_EXTRA:-}"
@@ -39,6 +41,22 @@ case $KIND in
     git pull --ff-only
     sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
       --export=ALL,CMD="$CMD" slurm/fir_cpu_array.sbatch
+    ;;
+  cpu1)
+    CMD=${2:?usage: submit.sh cpu1 "<command>"}
+    git pull --ff-only
+    sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      --export=ALL,CMD="$CMD" slurm/fir_cpu_one.sbatch
+    ;;
+  probe)
+    # slurm/submit.sh probe grn500 lf_gfn [det]
+    # The short GPU cost probe behind Gate G1's projection: scripts/probe_gpu_cost.py says why.
+    TASK=${2:?task}; METHOD=${3:?method}; DET=0
+    [ "${4:-}" = "det" ] && DET=1
+    git pull --ff-only
+    sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      --export=ALL,TASK="$TASK",METHOD="$METHOD",DET="$DET",OVR="${5:-}" \
+      slurm/fir_gpu_probe.sbatch
     ;;
   seeds|tune|one)
     EXP=${2:?experiment}; TASK=${3:?task}; METHOD=${4:?method}; OVR=${5:-}
@@ -76,5 +94,5 @@ case $KIND in
                slurm/fir_gpu.sbatch ;;
     esac
     ;;
-  *) echo "kind = seeds|tune|one|cpu" >&2; exit 1 ;;
+  *) echo "kind = seeds|tune|one|probe|cpu|cpu1" >&2; exit 1 ;;
 esac
