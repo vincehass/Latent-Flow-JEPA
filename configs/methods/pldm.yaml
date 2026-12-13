@@ -61,8 +61,14 @@ search_space:
   baseline.beta: [0.5, 6.9, 12.0, 15.5]
   baseline.delta: [0.1, 0.24, 0.75, 8.1]
   baseline.omega: [0.0, 0.58, 5.4]
-  # Both published MPPI temperatures.
-  baseline.temperature: [0.0025, 0.005]
+  # The two published MPPI temperatures, plus two BUILD proposals (ORCHESTRATOR instruction 013).
+  # 0.0025 and 0.005 are the paper's own, for PointMaze/Ant and Two-Rooms; 0.05 and 0.5 are ours
+  # and are flagged as proposals in DEV-003. The reason is measured, not aesthetic: at GRN-500's
+  # ~380-nat reward spread both published temperatures make the MPPI softmax an argmax (effective
+  # sample size 1.00-1.08 of 500 plans), so a grid holding only those two cannot tell them apart
+  # and tunes nothing. Non-degenerate per-gene temperatures start around 0.05-0.5, which is where
+  # these two come from. See the `planner` block below for the measurement.
+  baseline.temperature: [0.0025, 0.005, 0.05, 0.5]
   # No paper value exists for a categorical proposal's width; this is the proposed range.
   baseline.explore_mix: [0.0, 0.1, 0.3]
 planner:
@@ -85,9 +91,13 @@ planner:
   # of 500 -- so dividing the grid by G would change no plan here and would replace the only two
   # numbers PLDM's paper states with numbers we made up. What follows from the same measurement
   # and belongs in the paper (PAPER_TODO #31): on GRN-500 this planner is a 500-sample argmax,
-  # not the softmax its paper describes, at every temperature in the grid, and the sweep cannot
-  # tell 0.0025 from 0.005. Non-degenerate per-gene temperatures start around 0.05-0.5; widening
-  # the grid is ORCHESTRATOR's call and BUILD has not done it.
+  # not the softmax its paper describes, at every *published* temperature, and the sweep cannot
+  # tell 0.0025 from 0.005. Instruction 013 ruled on the widening that this measurement asked for:
+  # the grid above now also holds 0.05 and 0.5, where the softmax is non-degenerate, and both are
+  # flagged as BUILD proposals in DEV-003. The two published values stay, so nothing the paper
+  # states has been replaced -- the grid is a superset of it. The tuning budget is unchanged at 20
+  # configurations (`app:common`), so widening costs no extra GPU time; it changes which 20 are
+  # drawn.
   #
   # This flag divides by the observation width, so it is a GRN-500 setting. A Maze2D-N or PushT-2
   # task config must pass `planner.log_reward_per_gene=false` until the same measurement is made
