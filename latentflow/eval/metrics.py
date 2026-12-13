@@ -274,6 +274,53 @@ def de_gene_f1(predicted_cells: np.ndarray, true_cells: np.ndarray,
     return f1_from_masks(pred, true)
 
 
+def predicted_population_from_mean(predicted_mean: np.ndarray,
+                                   control_cells: np.ndarray) -> np.ndarray:
+    """D-38 option (a): a predicted *population* from a point prediction, `(n_cells, n_genes)`.
+
+    Every world model here outputs a single `ẑ_T`, so `D ẑ_T` is one profile, and `app:metrics`'s
+    Wilcoxon rank-sum test on a sample of one has no power at any FDR -- the column would read
+    0.000 for every method. ORCHESTRATOR instruction 013 ruled option (a): add the **observed
+    within-condition residuals of the control population** to the predicted mean, giving as many
+    synthetic predicted cells as there are controls (32, D-14), and run the same test unchanged.
+
+    The residuals are the simulator's, not the model's, so this cannot reward a model for
+    predicting the right variance. Two consequences a reader must be told about, and the second is
+    sharper than D-38's own wording:
+
+    * The column tests whether the predicted **mean** shifts in the right genes. It is not a
+      distributional test, and the paper must say so (`docs/PAPER_TODO.md` #35).
+    * Because the predicted population is the control population plus a constant per gene, the two
+      samples the rank-sum test compares are **identical up to that shift**. The test therefore
+      reduces to a deterministic threshold on the mean shift measured against the control spread:
+      there is no sampling variability between the groups for it to weigh, so its p-value is a
+      monotone function of the shift and the FDR 0.05 does not carry its usual meaning. That makes
+      option (a) behave much like option (c) -- a calibrated threshold -- with the threshold set
+      implicitly by the residuals rather than fitted. It is still, literally, the pre-registered
+      test on the pre-registered populations, which is why it was chosen; but "FDR 0.05" in the
+      caption would mislead a reader who was not told this.
+    """
+    mean = np.asarray(predicted_mean, dtype=float).reshape(-1)
+    control = np.atleast_2d(np.asarray(control_cells, dtype=float))
+    if control.shape[-1] != mean.shape[0]:
+        raise ValueError(f"gene counts differ: predicted mean has {mean.shape[0]}, "
+                         f"controls have {control.shape[-1]}")
+    residuals = control - control.mean(axis=0, keepdims=True)
+    return mean[None, :] + residuals
+
+
+def de_gene_f1_from_mean(predicted_mean: np.ndarray, true_cells: np.ndarray,
+                         control_cells: np.ndarray, fdr: float = DE_FDR) -> float:
+    """`tab:cipe`'s DE-gene F1 for a method whose output is a point (D-38, option (a)).
+
+    The ground-truth set is called on the real perturbed population, exactly as pre-registered;
+    only the *predicted* population is synthesised, and identically for all nine method rows.
+    `predicted_population_from_mean` documents what that costs.
+    """
+    return de_gene_f1(predicted_population_from_mean(predicted_mean, control_cells),
+                      true_cells, control_cells, fdr)
+
+
 def f1_from_masks(predicted: np.ndarray, true: np.ndarray) -> float:
     """F1 of two boolean masks, with both-empty defined as 1.0."""
     p, t = np.asarray(predicted, dtype=bool), np.asarray(true, dtype=bool)
