@@ -147,3 +147,27 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Paper text to update: `app:impl`'s `\TODO{list ranges}` (fill from `docs/BASELINES.md`), plus a
   sentence in Main-1's setup saying that GRN-500 supervises the end point only, so HWM's
   hierarchy is trained through it.
+
+## DEV-006 — the 20 tuning configurations share one graph and dataset, not one each
+- Item / experiment: tuning for every (method, task) pair — M2.2 onwards, so every tuned number
+  in `tab:grn`, `tab:cipe`, `tab:twoagent`, `tab:robust` and every E-run.
+- Appendix says: `app:common`, Seeds: a seed fixes the graph, the start states and the targets;
+  Tuning: "20 uniformly sampled configurations per (method, task), one tuning seed 100+j each,
+  half budget, selected on validation".
+- We do instead, and why: all 20 configurations train on **one** graph and dataset,
+  `tune.data_seed = 100`, while the run seed stays `100+j` so the twenty runs still differ in
+  initialisation, data shuffling and planner sampling. Taken literally the two bullets together
+  put configuration `j` on graph `100+j`, so a configuration that drew an easy graph would win
+  the selection — the comparison would be across graphs as much as across configurations, with
+  one sample each and no way to tell the two apart. It would also need 20 generated graph seeds
+  per task instead of one, at roughly 20x the tuning data cost. The tuning graph is deliberately
+  **not** one of the ten evaluation seeds 0–9, so no evaluation seed selects its own
+  hyper-parameters.
+- Effect on any number or prediction: none directly — selection is a choice of hyper-parameters,
+  not a reported number — but it changes which configuration is chosen, so every tuned number
+  depends on it. The risk it introduces is the opposite of the one it removes: a configuration
+  that suits graph 100 in particular could be selected for all ten evaluation seeds. That is the
+  standard cost of a single validation split and it is the same for every method, so equal
+  treatment holds. Generating the graph-100 dataset costs about **42.4 CPU-h** (`docs/BUDGET.md`).
+- Approved by: ORCHESTRATOR 2026-12-12 (instruction 010 §1); D-37
+- Paper text to update: `docs/PAPER_TODO.md` #30 (and #29 for D-36's without-replacement rule).

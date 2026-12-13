@@ -6,6 +6,7 @@ identical models at full budget and "selected" between their seeds. Nothing fail
 warned, and the only visible symptom would have been twenty suspiciously similar numbers.
 """
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from latentflow.utils.tuning import (
     config_overrides,
     grid_size,
     load_tuning_records,
+    non_finite_records,
     sample_configs,
     sampler_seed,
     scale_budget,
@@ -96,6 +98,44 @@ def test_selection_takes_the_lowest_validation_relative_end_point_loss():
 def test_a_tie_goes_to_the_lower_configuration_index_so_selection_is_deterministic():
     best = select_best([_record(5, 0.4), _record(2, 0.4)])
     assert best["extra"]["tune"]["config_index"] == 2
+
+
+def test_a_diverged_configuration_ranks_last_wherever_it_sits_in_the_list():
+    """VERIFY report 017: `min()` over tuples beginning with NaN keeps whichever came **first**.
+
+    Every comparison with NaN is False, so a diverged configuration 0 used to win the selection
+    outright and its hyper-parameters would have gone into the ten final runs. Position in the
+    list is the whole point of the test: the bug was invisible when the NaN happened to sit last.
+    """
+    for position in range(3):
+        values = [0.4, 0.6, 0.9]
+        values[position] = math.nan
+        rows = [_record(i, v) for i, v in enumerate(values)]
+        best = select_best(rows)
+        assert math.isfinite(best["metrics"][SELECTION_METRIC]), position
+        assert best["metrics"][SELECTION_METRIC] == min(v for v in values if math.isfinite(v))
+    # +inf and -inf are both non-finite, and -inf is the dangerous one: it is the *smallest*
+    # float, so a diverged run that overflows downwards would otherwise win on merit.
+    for bad in (math.inf, -math.inf, math.nan):
+        best = select_best([_record(0, bad), _record(1, 0.7)])
+        assert best["extra"]["tune"]["config_index"] == 1, bad
+
+
+def test_selection_refuses_when_every_configuration_diverged():
+    """Ranking last cannot help when there is nothing finite to rank above."""
+    with pytest.raises(ValueError, match="all 2 tuning records have a non-finite"):
+        select_best([_record(0, math.nan), _record(1, math.inf)])
+
+
+def test_the_diverged_configurations_can_be_counted_separately():
+    """`select_best` ranks them last and still selects, so the count has to be reportable.
+
+    One survivor out of 20 is a selection over one configuration, and `scripts/select_config.py`
+    prints that as a warning rather than letting a tuned-looking cell through.
+    """
+    rows = [_record(0, math.nan), _record(1, 0.4), _record(2, math.inf)]
+    assert [r["extra"]["tune"]["config_index"] for r in non_finite_records(rows)] == [0, 2]
+    assert non_finite_records([_record(0, 0.4)]) == []
 
 
 def test_selection_refuses_a_record_without_the_metric():

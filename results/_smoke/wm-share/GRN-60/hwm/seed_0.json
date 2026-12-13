@@ -1,0 +1,375 @@
+{
+  "config": {
+    "baseline": {
+      "gamma_roll": 0.0,
+      "gamma_tf": 1.0,
+      "high_elites": 10,
+      "high_iterations": 20,
+      "high_samples": 900,
+      "low_elites": 10,
+      "low_iterations": 30,
+      "low_samples": 300,
+      "macro_dim": 8,
+      "macro_length": 2,
+      "variance_ema": 0.0
+    },
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "execution": [
+        "S"
+      ],
+      "external": true,
+      "name": "hwm",
+      "source": "zhang2026hwm"
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20
+    },
+    "results_root": "results",
+    "search_space": {
+      "baseline.gamma_roll": [
+        0.0,
+        1.0
+      ],
+      "baseline.macro_dim": [
+        4,
+        8
+      ],
+      "baseline.macro_length": [
+        1,
+        2,
+        3
+      ],
+      "baseline.variance_ema": [
+        0.0,
+        0.8,
+        0.9
+      ]
+    },
+    "seed": 0,
+    "task": {
+      "compositional_holdout_pairs": 1650,
+      "expert_fraction": 0.5,
+      "hill_range": [
+        2,
+        4
+      ],
+      "horizon": 5,
+      "mean_in_degree": 4,
+      "micro_steps": 1000,
+      "n_cells": 32,
+      "n_genes": 60,
+      "n_train_plans": 30000,
+      "n_val_plans": 5000,
+      "name": "grn500",
+      "split_file": "data/splits/grn500_compositional.npz"
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": null,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "info_lambda": 0.0,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "variance_head": false,
+      "vc_gamma": 0.0
+    }
+  },
+  "config_hash": "cabb995b75cf",
+  "created": "2026-12-13T02:28:30+0200",
+  "device": "mps",
+  "experiment": "wm-share",
+  "extra": {
+    "data_provenance": {
+      "n_shards": 2,
+      "shard_split_sha256_values": [],
+      "shards_without_split_sha256": 2,
+      "shards_without_split_sha256_names": [
+        "shard_0.npz",
+        "shard_500.npz"
+      ],
+      "split_sha256_applied": "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
+    },
+    "data_root": "/private/tmp/claude-501/s/564899930721/scratchpad/data/grn60",
+    "device_report": {
+      "components": {
+        "world_model": "mps:0"
+      },
+      "cuda_available": false,
+      "mps_available": true,
+      "platform": "macOS-26.7.3-arm64-arm-64bit",
+      "torch": "2.15.0"
+    },
+    "graph_n_edges": 160,
+    "per_episode": {
+      "distance": [
+        24.363531024119474,
+        21.90916935611377,
+        23.173726234265217,
+        19.650403327318834
+      ],
+      "distance_start": [
+        15.488258881586622,
+        15.816350817044768,
+        16.536238796868286,
+        15.54631134617606
+      ],
+      "log_reward": [
+        -593.581643963232,
+        -480.0117018748747,
+        -537.021587580672,
+        -386.1383509263031
+      ],
+      "log_reward_start": [
+        -239.8861631830469,
+        -250.15695316783268,
+        -273.44719354705194,
+        -241.6877964722424
+      ],
+      "plans": [
+        [
+          9,
+          13,
+          9,
+          14,
+          54
+        ],
+        [
+          9,
+          14,
+          9,
+          14,
+          54
+        ],
+        [
+          9,
+          14,
+          9,
+          14,
+          54
+        ],
+        [
+          9,
+          14,
+          22,
+          14,
+          54
+        ]
+      ]
+    },
+    "phase2_curves": {},
+    "rule": "S",
+    "target_plan": [
+      60,
+      22,
+      4,
+      34,
+      53
+    ],
+    "timing": {
+      "device": {
+        "components": {
+          "world_model": "mps:0"
+        },
+        "cuda_available": false,
+        "mps_available": true,
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "torch": "2.15.0"
+      },
+      "iqr_s": 0.05368885378993582,
+      "max_s": 0.29712941602338105,
+      "mean_s": 0.2595903747540433,
+      "median_s": 0.25077268699533306,
+      "min_s": 0.22921504103578627,
+      "n_calls": 20,
+      "n_warmup": 10,
+      "q25_s": 0.23412551048386376,
+      "q75_s": 0.2878143642737996
+    },
+    "wm_history_tail": [
+      {
+        "decoder": 501.7438659667969,
+        "end_point": 21.608627319335938,
+        "grad_norm": 552.1583251953125,
+        "high_end_point": 21.670799255371094,
+        "lr": 4.623999400308051e-07,
+        "step": 195,
+        "total": 545.0233154296875
+      },
+      {
+        "decoder": 501.77508544921875,
+        "end_point": 21.641510009765625,
+        "grad_norm": 572.470947265625,
+        "high_end_point": 21.853580474853516,
+        "lr": 2.9599073575926595e-07,
+        "step": 196,
+        "total": 545.2702026367188
+      },
+      {
+        "decoder": 491.2059326171875,
+        "end_point": 21.687971115112305,
+        "grad_norm": 612.7889404296875,
+        "high_end_point": 21.824813842773438,
+        "lr": 1.6651875570451433e-07,
+        "step": 197,
+        "total": 534.71875
+      },
+      {
+        "decoder": 491.62738037109375,
+        "end_point": 21.896041870117188,
+        "grad_norm": 632.6636352539062,
+        "high_end_point": 22.054561614990234,
+        "lr": 7.401594514025994e-08,
+        "step": 198,
+        "total": 535.5780029296875
+      },
+      {
+        "decoder": 489.5305480957031,
+        "end_point": 21.938194274902344,
+        "grad_norm": 652.5319213867188,
+        "high_end_point": 22.055688858032227,
+        "lr": 1.850512775091183e-08,
+        "step": 199,
+        "total": 533.5244140625
+      }
+    ],
+    "world_model_cache": {
+      "enabled": true,
+      "hit": false,
+      "key": "4aa212d91fefbf9b02c2c2970e76d403",
+      "root": "/private/tmp/claude-501/s/564899930721/scratchpad/wmcache",
+      "spec": {
+        "baseline": {
+          "gamma_roll": 0.0,
+          "gamma_tf": 1.0,
+          "high_elites": 10,
+          "high_iterations": 20,
+          "high_samples": 900,
+          "low_elites": 10,
+          "low_iterations": 30,
+          "low_samples": 300,
+          "macro_dim": 8,
+          "macro_length": 2,
+          "variance_ema": 0.0
+        },
+        "cache_kind": "world_model",
+        "data": {
+          "n_train": 1500,
+          "n_val": 300,
+          "provenance": {
+            "n_shards": 2,
+            "shard_split_sha256_values": [],
+            "shards_without_split_sha256": 2,
+            "shards_without_split_sha256_names": [
+              "shard_0.npz",
+              "shard_500.npz"
+            ],
+            "split_sha256_applied": "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
+          },
+          "root": "/private/tmp/claude-501/s/564899930721/scratchpad/data/grn60",
+          "seed": 0,
+          "split_file": "data/splits/grn500_compositional.npz"
+        },
+        "device_type": "mps",
+        "model_class": "hwm",
+        "seed": 0,
+        "torch_version": "2.15.0",
+        "train": {
+          "batch_size": 256,
+          "cosine_to_zero": true,
+          "grad_clip": 1.0,
+          "lr": 0.0003,
+          "steps": 200
+        },
+        "world_model": {
+          "action_sizes": [
+            61
+          ],
+          "decoder_weight_eta": 1.0,
+          "dim_int": 64,
+          "dim_static": 64,
+          "ema": 0.996,
+          "horizon": 5,
+          "info_lambda": 0.0,
+          "obs_dim": 60,
+          "predictor_layers": 3,
+          "predictor_width": 256,
+          "variance_head": false,
+          "vc_gamma": 0.0
+        }
+      },
+      "trained_by": "hwm"
+    }
+  },
+  "git_dirty": true,
+  "git_sha": "fdc81a2b1c552b3c77c7f6f0263f656f77adf12b",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "hwm",
+  "metrics": {
+    "distance_mean": 22.274207485454326,
+    "distance_median": 22.541447795189494,
+    "distance_ratio_to_start": 1.4055974453557707,
+    "distance_start_mean": 15.846789960418933,
+    "eval_seconds": 3.783297061920166,
+    "log_reward_max": -386.1383509263031,
+    "log_reward_mean": -499.1883210862704,
+    "log_reward_median": -508.5166447277733,
+    "log_reward_start_mean": -251.2945265925435,
+    "n_episodes": 4,
+    "n_train_examples": 1500,
+    "n_val_examples": 300,
+    "phase2_seconds": 0.000827789306640625,
+    "phase2_steps": 0.0,
+    "plan_seconds_iqr": 0.05368885378993582,
+    "plan_seconds_median": 0.25077268699533306,
+    "train_end_point": 6.127649007161458,
+    "train_end_point_relative": 0.02236997108571675,
+    "val_end_point": 6.044301961263021,
+    "val_end_point_relative": 0.021960840343880766,
+    "wm_steps": 200,
+    "wm_train_seconds": 3.375413179397583
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "GRN-60",
+  "wall_time_s": 19.18876075744629
+}

@@ -4,6 +4,15 @@
 
 The appendix figures are *upper bounds* from the preliminary per-run budgets (5 h GRN-500, 1–2 h single-agent robotics, 3 h two-agent; V100), assuming no sharing of trained world models. The pilot (item M1.5) measures the real per-run cost on Fir and this table is then re-planned. Sharing one LF world model across LF-GFN / LF-GFN-⊗ / LF-Joint / LF-CEM / LF-Shoot per seed (as Main-1 specifies) is the main saving.
 
+**Implemented and counted, 2026-12-13** (`latentflow/utils/wm_cache.py`, `scripts/wm_cache_plan.py`). Phase 1 is 20,000 steps against phase 2's 2,000, so a world model is about nine tenths of a run, and the cache key covers everything phase 1 reads and nothing the planner touches. Counted on the real configs:
+
+| sweep | runs | distinct world models | phase-1 trainings saved |
+|---|---|---|---|
+| the ten-seed **final** runs, five LF methods | 50 | **10** | **40** |
+| the **tuning** sweep, five LF methods | 65 | 63 | 2 |
+
+Two things follow, and the second is a correction to the sentence above. (a) In the final runs the saving is the 80 % the plan assumes — one world model per seed, five methods reading it. (b) **The tuning sweep shares essentially nothing, by construction**: each method draws its own 20 configurations (the sampler seed is a function of (method, task), D-36) and each configuration runs at its own seed 100+j, so no two tuning runs ask for the same world model except by coincidence. The saving is in the final runs only, and the final-run figure assumes the five methods end up tuned to the **same** `world_model` block — which the protocol does not guarantee, since each tunes its own. `scripts/wm_cache_plan.py --final --selected-root …` recomputes it from the real `selected.json` files once the tuning cells finish, and that is the number to re-plan against. Whether the five LF methods should share **one** tuned world model (LF's selection, as BUILD report 017 §6 item 2 raises for LF-Shoot) is a protocol question for ORCHESTRATOR: if they do, the 40 stands; if they do not, it falls towards 0 and the GRN-500 main-run budget rises by up to 4× the phase-1 cost per seed.
+
 | Exp | Stated upper bound | Derived (not in paper) | Planned after pilot | Used | Status |
 |---|---|---|---|---|---|
 | Main-1 | 900 | — | | 0 | |

@@ -157,6 +157,24 @@ class ActionEmbedding(nn.Module):
 
 
 # ---------------------------------------------------------------------------------- the model
+def world_model_kwargs(cfg: dict, n_genes: int, horizon: int) -> dict:
+    """The shared architecture, identical for every method -- that is the equal-treatment rule.
+
+    Lives here rather than in `scripts/run.py` because the world-model cache keys on it
+    (`latentflow/utils/wm_cache.py`), and `scripts/wm_cache_plan.py` derives the same keys
+    without running anything: two copies of this mapping would be two different keys.
+    """
+    wm = dict(cfg.get("world_model", {}))
+    pred = wm.pop("predictor", {}) or {}
+    kw = {k: v for k, v in wm.items() if k in WorldModelConfig.__dataclass_fields__}
+    kw.update(obs_dim=n_genes, action_sizes=(n_genes + 1,), horizon=horizon)
+    if "layers" in pred:
+        kw["predictor_layers"] = int(pred["layers"])
+    if "width" in pred:
+        kw["predictor_width"] = int(pred["width"])
+    return kw
+
+
 class WorldModel(nn.Module):
     """Encoder, EMA target encoder, predictor, linear decoder, InfoNCE critic, variance head."""
 

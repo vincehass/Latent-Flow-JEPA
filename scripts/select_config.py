@@ -12,9 +12,14 @@ selected and nobody retypes a number.
 It refuses to choose when the array is incomplete, or when any record lacks the metric (D-33). A
 tuning array that half-ran has not tuned anything, and picking the best of what happens to be
 there would silently reward whichever configurations finished.
+
+A configuration whose metric is **not finite** has diverged. Those are ranked last rather than
+refused (instruction 010 1), so a cell with one survivor still selects -- and the count is
+printed as a warning, because a selection over one configuration is not a selection over 20.
 """
 import argparse
 import json
+import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +30,7 @@ from latentflow.utils.tuning import (
     SELECTION_METRIC,
     config_overrides,
     load_tuning_records,
+    non_finite_records,
     sample_configs,
     sampler_seed,
     select_best,
@@ -72,12 +78,24 @@ def main() -> None:
         rows.append((tune.get("config_index"), r.get("seed"),
                      (r.get("metrics") or {}).get(args.metric), r.get("git_dirty"),
                      tune.get("chosen", {})))
-    rows.sort(key=lambda t: (t[2] is None, t[2]))
+    rows.sort(key=lambda t: (t[2] is None, not math.isfinite(t[2] or math.nan), t[2]))
     print(f"{args.method} on {args.task}: {len(records)} record(s), ranked by {args.metric}")
     for idx, seed, value, dirty, _ in rows:
         flag = "  DIRTY TREE" if dirty else ""
         shown = "missing" if value is None else f"{value:.6f}"
+        if value is not None and not math.isfinite(value):
+            flag += "  DIVERGED (ranked last)"
         print(f"  config {idx!s:>3}  seed {seed!s:>4}  {args.metric} = {shown}{flag}")
+
+    # VERIFY report 017 / instruction 010 1: `select_best` ranks a non-finite metric last rather
+    # than refusing, so a cell where most configurations diverged still selects. Say so out loud:
+    # 19 diverged runs and one survivor is a selection over one configuration, not over 20.
+    diverged = non_finite_records(records, args.metric)
+    if diverged:
+        print(f"\n  WARNING: {len(diverged)} of {len(records)} configurations have a non-finite "
+              f"{args.metric} (seeds {[r.get('seed') for r in diverged]}). They are ranked last, "
+              f"so the selection is effectively over the "
+              f"{len(records) - len(diverged)} that converged. Say this in the report.")
 
     best = select_best(records, args.metric)
     chosen = ((best.get("extra") or {}).get("tune") or {}).get("chosen", {})

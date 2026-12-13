@@ -133,11 +133,38 @@ def select_best(records: Iterable[dict], metric: str = SELECTION_METRIC) -> dict
             f"split (seeds {empty}), so {metric!r} is not a fit at all. Selecting on it would "
             f"pick whichever configuration sorts first. Fix the data or the split, not this.")
 
+    # Every configuration diverged, so there is nothing to select between: returning a NaN winner
+    # would put a diverged run's hyper-parameters into the final runs.
+    finite = [r for r in rows if math.isfinite(float(r["metrics"][metric]))]
+    if not finite:
+        raise ValueError(
+            f"all {len(rows)} tuning records have a non-finite {metric!r} "
+            f"(seeds {[r.get('seed') for r in rows]}), so none of them is a fit. "
+            f"Selecting would return a diverged configuration.")
+
     def key(r: dict) -> tuple:
         idx = (r.get("extra") or {}).get("tune", {}).get("config_index")
-        return (float(r["metrics"][metric]), math.inf if idx is None else int(idx))
+        value = float(r["metrics"][metric])
+        ok = math.isfinite(value)
+        # Non-finite ranks last wherever it sits in the list (VERIFY report 017). It cannot be
+        # left in the comparison and relied on to lose: every comparison with NaN is False, so
+        # `min` over tuples that begin with NaN keeps whichever came **first**, and a diverged
+        # configuration 0 wins the selection. So the finiteness flag is the leading key and the
+        # value itself is replaced by a finite placeholder when it is not finite, which keeps NaN
+        # out of every comparison rather than hoping one of them goes the right way.
+        return (0 if ok else 1, value if ok else 0.0, math.inf if idx is None else int(idx))
 
     return min(rows, key=key)
+
+
+def non_finite_records(records: Iterable[dict], metric: str = SELECTION_METRIC) -> list[dict]:
+    """The records whose selection metric is not finite -- the diverged configurations.
+
+    `select_best` ranks these last rather than refusing, so without this a cell where 19 of 20
+    configurations diverged would select the one survivor and look like a tuned cell.
+    """
+    return [r for r in records
+            if not math.isfinite(float((r.get("metrics") or {}).get(metric, math.nan)))]
 
 
 def load_tuning_records(root: Path | str, experiment: str, task: str, method: str) -> list[dict]:
