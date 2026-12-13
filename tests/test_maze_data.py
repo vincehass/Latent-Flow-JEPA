@@ -84,32 +84,76 @@ def test_goal_directed_plan_depends_only_on_the_start_and_the_goals() -> None:
 
 
 def test_goal_directed_plan_closes_most_of_the_distance_without_noise() -> None:
-    """Not an oracle (ESC-005), but it must beat doing nothing, or the data has no coverage."""
+    """Not an oracle (ESC-005), but it must beat doing nothing, or the data has no coverage.
+
+    Run under **both** readings of the dynamics, because the plan's impulse arithmetic depends on
+    the damping: with the pre-D-40 hard-coded `(2, 2)` bursts this fell to 25 of 40 at damping
+    0.8, which is what `impulse_schedule` now prevents.
+    """
     maze = Maze()
-    cfg = MazeConfig(n_agents=1, velocity_noise=0.0)
-    closer = 0
-    for seed in range(40):
-        rng = np.random.default_rng(seed)
-        state, goals = sample_episode(maze, rng, cfg)
-        plan = goal_directed_plan(maze, state, goals, rng, epsilon=0.0, horizon=cfg.horizon)
-        end, _ = rollout(maze, state, plan, rng, cfg)
-        before = np.linalg.norm(state.pos - goals)
-        after = np.linalg.norm(end.pos - goals)
-        closer += int(after < before)
-    assert closer >= 36                                        # measured 40/40 at this seed
+    for damping in (MazeConfig().damping, 1.0):
+        cfg = MazeConfig(n_agents=1, velocity_noise=0.0, damping=damping)
+        closer = 0
+        for seed in range(40):
+            rng = np.random.default_rng(seed)
+            state, goals = sample_episode(maze, rng, cfg)
+            plan = goal_directed_plan(maze, state, goals, rng, epsilon=0.0,
+                                      horizon=cfg.horizon, cfg=cfg)
+            end, _ = rollout(maze, state, plan, rng, cfg)
+            before = np.linalg.norm(state.pos - goals)
+            after = np.linalg.norm(end.pos - goals)
+            closer += int(after < before)
+        assert closer >= 36, damping          # measured 40/40 at 0.8, 37/40 at 1.0
+
+
+def test_the_impulse_schedule_is_derived_from_the_damping() -> None:
+    """D-40: the undamped `(2, 2)` advances only 0.41 of a cell once the damping is 0.8."""
+    from latentflow.envs.maze2d import impulse_schedule
+    assert impulse_schedule(MazeConfig(damping=1.0)) == (2, 2)      # the literal reading
+    assert impulse_schedule(MazeConfig()) == (3, 2)                 # D-40's
+
+    def travel(cfg, forward, brake):
+        vel = pos = 0.0
+        for u in [1] * forward + [-1] * brake:
+            vel = cfg.damping * (vel + cfg.impulse * u)
+            pos += vel
+        return pos, vel
+
+    damped = MazeConfig()
+    assert travel(damped, 2, 2)[0] == pytest.approx(0.4147, abs=1e-4)   # what it used to do
+    pos, vel = travel(damped, *impulse_schedule(damped))
+    assert pos == pytest.approx(0.9526, abs=1e-4)                      # what it does now
+    assert abs(vel) < 0.05                                             # and near rest, so
+    assert travel(MazeConfig(damping=1.0), 2, 2) == (                  # segments compose
+        pytest.approx(0.8), pytest.approx(0.0))
 
 
 def test_each_impulse_pair_nets_a_forward_move_and_stops() -> None:
-    """`k` impulses then `k` braking impulses move `a k^2` and leave the agent at rest."""
+    """`k` impulses then `k` braking impulses move `a k^2` and leave the agent at rest.
+
+    That identity is a property of the **undamped** point mass, so it is asserted at
+    `damping=1.0`. Under D-40's damping of 0.8 the braking impulses no longer cancel the
+    velocity they are braking -- each one is itself damped -- so the agent travels less far and
+    does not come to rest. Both are asserted, because the braking plan is what
+    `goal_directed_plan` builds and this is where its arithmetic changes.
+    """
     maze = Maze()
-    cfg = MazeConfig(n_agents=1, velocity_noise=0.0, horizon=4)
     from latentflow.envs.maze2d import MazeState
-    state = MazeState(pos=np.array([[1.5, 1.5]]), vel=np.zeros((1, 2)))
     east, west = 3, 4
-    end, _ = rollout(maze, state, np.array([[east], [east], [west], [west]]),
-                     np.random.default_rng(0), cfg)
+    plan = np.array([[east], [east], [west], [west]])
+
+    cfg = MazeConfig(n_agents=1, velocity_noise=0.0, horizon=4, damping=1.0)
+    state = MazeState(pos=np.array([[1.5, 1.5]]), vel=np.zeros((1, 2)))
+    end, _ = rollout(maze, state, plan, np.random.default_rng(0), cfg)
     assert end.pos[0, 0] == pytest.approx(1.5 + cfg.impulse * 4, abs=1e-9)
     assert np.allclose(end.vel, 0.0)
+
+    damped = MazeConfig(n_agents=1, velocity_noise=0.0, horizon=4)
+    state = MazeState(pos=np.array([[1.5, 1.5]]), vel=np.zeros((1, 2)))
+    end, _ = rollout(maze, state, plan, np.random.default_rng(0), damped)
+    assert end.pos[0, 0] < 1.5 + damped.impulse * 4           # measured 1.91472
+    assert end.pos[0, 0] > 1.5                                # but still a net forward move
+    assert not np.allclose(end.vel, 0.0)                      # and not at rest
     assert np.allclose(MOVES[east] + MOVES[west], 0.0)
 
 

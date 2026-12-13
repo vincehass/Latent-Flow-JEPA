@@ -85,7 +85,8 @@ def test_an_agent_cannot_pass_through_a_wall(maze):
 
 def test_a_wall_hit_reflects_the_velocity_and_scales_it_by_the_restitution(maze):
     """"wall restitution 0.4", on the axis that hit, leaving the other axis alone."""
-    cfg = MazeConfig(n_agents=1, velocity_noise=0.0, impulse=0.0)
+    # damping 1.0, so that this test sees the restitution alone and not D-40's damping too
+    cfg = MazeConfig(n_agents=1, velocity_noise=0.0, impulse=0.0, damping=1.0)
     rng = np.random.default_rng(0)
     # just left of the wall at column 3, moving right and slightly down
     state = MazeState(pos=np.array([[2.9, 1.5]]), vel=np.array([[0.5, 0.05]]))
@@ -97,51 +98,71 @@ def test_a_wall_hit_reflects_the_velocity_and_scales_it_by_the_restitution(maze)
 
 
 def test_an_impulse_of_0_2_cell_widths_in_the_named_direction(maze):
-    """"Actions {N,S,E,W,no-op} per agent, impulse 0.2 cell widths". North is up, i.e. -y."""
-    cfg = MazeConfig(n_agents=1, velocity_noise=0.0)
+    """"Actions {N,S,E,W,no-op} per agent, impulse 0.2 cell widths". North is up, i.e. -y.
+
+    The impulse itself is the stated 0.2; what reaches the velocity is `damping * 0.2`, because
+    D-40 applies the damping to the whole updated velocity. Both are asserted, so that a change
+    to either constant fails here rather than somewhere downstream.
+    """
     rng = np.random.default_rng(0)
     start = np.array([[1.5, 1.5]])
-    for action, want in zip(range(N_ACTIONS),
-                            [[0.0, 0.0], [0.0, -0.2], [0.0, 0.2], [0.2, 0.0], [-0.2, 0.0]],
-                            strict=True):
-        state = MazeState(pos=start.copy(), vel=np.zeros((1, 2)))
-        nxt = step(maze, state, [action], rng, cfg)
-        assert np.allclose(nxt.vel[0], want), action
+    want_dirs = [[0.0, 0.0], [0.0, -1.0], [0.0, 1.0], [1.0, 0.0], [-1.0, 0.0]]
+    for damping in (1.0, MazeConfig().damping):
+        cfg = MazeConfig(n_agents=1, velocity_noise=0.0, damping=damping)
+        for action, direction in zip(range(N_ACTIONS), want_dirs, strict=True):
+            state = MazeState(pos=start.copy(), vel=np.zeros((1, 2)))
+            nxt = step(maze, state, [action], rng, cfg)
+            want = damping * cfg.impulse * np.array(direction)
+            assert np.allclose(nxt.vel[0], want), (damping, action)
+    assert MazeConfig().impulse == 0.2
     assert np.allclose(MOVES[1], [0.0, -1.0])
 
 
 def test_the_velocity_noise_is_the_stated_normal(maze):
-    """"velocity noise N(0, 0.05 I)": 0.05 read as the variance, so the sd is sqrt(0.05)."""
-    cfg = MazeConfig(n_agents=1, impulse=0.0)
-    assert cfg.sigma == pytest.approx(np.sqrt(0.05))
-    rng = np.random.default_rng(1)
-    vels = []
-    for _ in range(4000):
-        state = MazeState(pos=np.array([[1.5, 1.5]]), vel=np.zeros((1, 2)))
-        vels.append(step(maze, state, [0], rng, cfg).vel[0])
-    vels = np.array(vels)
-    assert abs(vels.std() - np.sqrt(0.05)) < 0.01
-    assert abs(vels.mean()) < 0.01
-    assert MazeConfig(velocity_noise=0.05, noise_is_variance=False).sigma == pytest.approx(0.05)
+    """"velocity noise N(0, 0.05 I)": D-40 reads 0.05 as the **standard deviation**.
+
+    The literal reading -- 0.05 as the variance, sd sqrt(0.05) -- stays reachable with
+    `noise_is_variance=True`, and both are measured off the draws the environment actually makes.
+    """
+    assert MazeConfig().noise_is_variance is False                   # D-40
+    for is_variance, want_sd in ((False, 0.05), (True, float(np.sqrt(0.05)))):
+        cfg = MazeConfig(n_agents=1, impulse=0.0, damping=1.0,
+                         noise_is_variance=is_variance)
+        assert cfg.sigma == pytest.approx(want_sd)
+        rng = np.random.default_rng(1)
+        vels = []
+        for _ in range(4000):
+            state = MazeState(pos=np.array([[1.5, 1.5]]), vel=np.zeros((1, 2)))
+            vels.append(step(maze, state, [0], rng, cfg).vel[0])
+        vels = np.array(vels)
+        assert abs(vels.std() - want_sd) < 0.01 * max(1.0, want_sd / 0.05), is_variance
+        assert abs(vels.mean()) < 0.01 * max(1.0, want_sd / 0.05), is_variance
 
 
-def test_no_impulse_and_no_noise_is_a_free_point_mass(maze):
-    cfg = MazeConfig(n_agents=1, impulse=0.0, velocity_noise=0.0)
+def test_with_damping_switched_off_it_is_a_free_point_mass(maze):
+    """The literal reading of the appendix: `damping=1.0`, which D-40 replaces as the default."""
+    cfg = MazeConfig(n_agents=1, impulse=0.0, velocity_noise=0.0, damping=1.0)
     rng = np.random.default_rng(0)
     state = MazeState(pos=np.array([[1.2, 1.2]]), vel=np.array([[0.1, 0.1]]))
     for i in range(3):
         state = step(maze, state, [0], rng, cfg)
         assert np.allclose(state.pos[0], [1.2 + 0.1 * (i + 1)] * 2)
-        assert np.allclose(state.vel[0], [0.1, 0.1])          # damping 1.0 by default (D-24)
+        assert np.allclose(state.vel[0], [0.1, 0.1])
 
 
-def test_damping_is_available_but_off(maze):
-    assert MazeConfig().damping == 1.0
-    cfg = MazeConfig(n_agents=1, impulse=0.0, velocity_noise=0.0, damping=0.5)
+def test_the_default_damping_is_d40s_and_it_decays_an_idle_velocity(maze):
+    """D-40: 0.8 per step, so an idle agent's velocity is a geometric decay, not a constant."""
+    assert MazeConfig().damping == pytest.approx(0.8)
+    cfg = MazeConfig(n_agents=1, impulse=0.0, velocity_noise=0.0)
     rng = np.random.default_rng(0)
-    state = step(maze, MazeState(pos=np.array([[1.5, 1.5]]), vel=np.array([[0.2, 0.0]])),
-                 [0], rng, cfg)
-    assert state.vel[0, 0] == pytest.approx(0.1)
+    state = MazeState(pos=np.array([[1.5, 1.5]]), vel=np.array([[0.2, 0.0]]))
+    for i in range(3):
+        state = step(maze, state, [0], rng, cfg)
+        assert state.vel[0, 0] == pytest.approx(0.2 * 0.8 ** (i + 1))
+    # and the switch still takes any other value
+    other = step(maze, MazeState(pos=np.array([[1.5, 1.5]]), vel=np.array([[0.2, 0.0]])),
+                 [0], rng, MazeConfig(n_agents=1, impulse=0.0, velocity_noise=0.0, damping=0.5))
+    assert other.vel[0, 0] == pytest.approx(0.1)
 
 
 # --------------------------------------------------------------------------- collisions

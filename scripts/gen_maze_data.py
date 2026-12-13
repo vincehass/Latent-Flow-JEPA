@@ -39,6 +39,7 @@ from latentflow.envs.maze2d import (
     Maze,
     MazeConfig,
     goal_directed_plan,
+    impulse_schedule,
     reward,
     rollout,
     sample_episode,
@@ -71,7 +72,7 @@ def generate(n_agents: int, n_episodes: int, first_index: int, cfg: MazeConfig,
         state, goal = sample_episode(maze, rng, cfg)
         if rng.random() < goal_directed_fraction:
             plan = goal_directed_plan(maze, state, goal, rng, epsilon=epsilon,
-                                      horizon=cfg.horizon)
+                                      horizon=cfg.horizon, cfg=cfg)
         else:
             plan = sample_uniform_plan(rng, cfg.n_agents, cfg.horizon)
         end, _ = rollout(maze, state, plan, rng, cfg)
@@ -113,9 +114,16 @@ def main() -> None:
                     help="default $SCRATCH_DIR/data/maze2d, else data/maze2d")
     ap.add_argument("--results-root", default="results/_smoke")
     ap.add_argument("--goal-directed-fraction", type=float, default=GOAL_DIRECTED_FRACTION)
-    ap.add_argument("--noise-is-variance", action="store_true", default=True,
-                    help='"N(0,0.05 I)" read as a variance (D-24); --sd-noise reads it as an sd')
+    # D-40 (ESC-005 answered, instruction 011): "N(0,0.05 I)" is a standard deviation, and the
+    # velocity is damped by 0.8 per step. Both defaults come from `MazeConfig` so that there is
+    # one place to read them, and both stay switchable for the literal reading.
+    ap.add_argument("--noise-is-variance", action="store_true",
+                    default=MazeConfig().noise_is_variance,
+                    help='read "N(0,0.05 I)" as a variance, the literal text (sd 0.2236); '
+                         "D-40 reads it as an sd and that is the default")
     ap.add_argument("--sd-noise", dest="noise_is_variance", action="store_false")
+    ap.add_argument("--damping", type=float, default=MazeConfig().damping,
+                    help="per-step velocity damping; D-40's 0.8, or 1.0 for the literal reading")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -134,7 +142,7 @@ def main() -> None:
 
     for n in todo:
         cfg = MazeConfig(n_agents=n, horizon=args.horizon,
-                         noise_is_variance=args.noise_is_variance)
+                         noise_is_variance=args.noise_is_variance, damping=args.damping)
         t0 = time.time()
         cpu0 = resource.getrusage(resource.RUSAGE_SELF).ru_utime
         data = generate(n, per_shard, args.shard * per_shard, cfg, args.data_seed,
@@ -158,6 +166,10 @@ def main() -> None:
                   "impulse": cfg.impulse, "restitution": cfg.restitution,
                   "velocity_noise": cfg.velocity_noise, "sigma": cfg.sigma,
                   "noise_is_variance": cfg.noise_is_variance, "damping": cfg.damping,
+                  # D-40: the burst lengths the goal-directed half was built with. They are
+                  # derived from the impulse and the damping, so a record that does not carry
+                  # them cannot be reproduced from the other constants alone.
+                  "impulse_schedule": list(impulse_schedule(cfg)),
                   "collision_radius": cfg.collision_radius,
                   "goal_tolerance": cfg.goal_tolerance,
                   "goal_directed_fraction": args.goal_directed_fraction,

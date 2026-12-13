@@ -147,3 +147,70 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Paper text to update: `app:impl`'s `\TODO{list ranges}` (fill from `docs/BASELINES.md`), plus a
   sentence in Main-1's setup saying that GRN-500 supervises the end point only, so HWM's
   hierarchy is trained through it.
+
+## DEV-004 — GRN-500's model log-reward is measured per gene
+- Item / experiment: every GRN-500 run of every method — Main-1 (`tab:grn`), Main-2 (`tab:cipe`),
+  Main-3's GRN-500-2A column (`tab:twoagent`), E3, E5, E9, E11. Not Maze2D-N, not PushT-2.
+- Appendix says: `app:notation` defines the model reward as `R_hat = exp(-||D ẑ_T - x*||^2)`, with
+  no normalisation, and `app:impl` anneals `beta` from 1 to 16.
+- We do instead, and why: `log R_hat = -||D ẑ_T - x*||^2 / G`, with `G = 500` the number of genes
+  (ESC-006, answered by Vincent 2026-12-12, D-39). GRN-500's `log R` spans about 380 nats (median
+  -1,164.8, maximum -785.0 over the 1,750 plans of one graph seed), so `beta * log R_hat` spans
+  380 to 6,100 nats over the pre-registered `beta` range: trajectory balance cannot represent that
+  with a policy's log-probabilities at any budget, and the sampler the paper analyses degenerates
+  into an argmax. Measured on the real phase-2 trainer at GRN-500's own scale, the final TB loss
+  falls from **6.36e5** to **0.735** and the residual from **93.5** nats to **0.0177**
+  (`scripts/diagnose_tb_scale.py --mode per_gene`). `app:metrics` already normalises the same
+  quantity the same way: CIPE is `(1/G)||x̂_T - x_T||_2`.
+- Effect on any number or prediction: it is a strictly monotone transform of the reward, so every
+  plan's **rank** is unchanged, and so is anything that reads the reward only through a rank —
+  rule B's best of K, LF-CEM's elite set, LF-Shoot's argmax, HWM's two-level CEM, SIGReg-WM's CEM,
+  LatDiff's CEM. What it does change is the temperature `beta` acts at, which is the point:
+  `prop:tb`'s premise, E5's NashConv-against-`T sum_i log|A_i| / beta` bound, trajectory diversity,
+  effective rank and E3's prior-strength sweep all become measurable instead of degenerate.
+  **One method is not invariant**: PLDM's MPPI weights plans by `exp(log R_hat / temperature)`
+  rather than ranking them, so dividing the reward by `G` acts on it exactly as a 500x rise in its
+  temperature would, and the plan it returns **does** change — measured on a 24-gene model, it
+  changes outright. What hides the effect at GRN-500's own scale is the reward spread there (about
+  380 nats), which saturates MPPI's softmax at both of PLDM's grid temperatures under either
+  reading; that is a property of the spread rather than of the method and has to be re-checked
+  once a GRN-500 PLDM run exists. Either way PLDM's `temperature` is a **tuned** hyper-parameter
+  stated in log-reward units, so D-5's grid for it must be read in the new units.
+  The environment reward (`envs/grn.log_reward`), from which every reported metric is computed, is
+  **not** touched: this is the planner's model reward only.
+- Approved by: Vincent 2026-12-12 (ORCHESTRATOR instruction 011); D-39
+- Paper text to update: `docs/PAPER_TODO.md` #26.
+
+## DEV-005 — Maze2D-N's noise is a standard deviation, the velocity is damped, and the same reading of `N(0, sigma I)` applies to PushT-2
+- Item / experiment: Maze2D-N and PushT-2 — Main-3 (`tab:twoagent`), Main-4 (`tab:robust`), E4,
+  E6, E7, and the 36,000 Maze2D episodes and every PushT-2 observation.
+- Appendix says: Maze2D-N has "velocity noise N(0,0.05 I) (prelim.)" and states no damping term;
+  PushT-2's observation carries "noise N(0,0.01 I)".
+- We do instead, and why (ESC-005, answered by Vincent 2026-12-12, D-40): **three** changes.
+  1. `N(0, sigma I)` is read as a **standard deviation** everywhere `app:tasks` writes it, so
+     Maze2D's per-step velocity noise has sd 0.05 (not 0.2236) and PushT-2's observation noise has
+     sd 0.01 (not 0.1). The notation is settled once rather than per task, so the two cannot drift
+     apart.
+  2. A **fourth, unstated constant**: velocity damping of 0.8 per step on Maze2D. Plans are
+     open-loop (`lem:openloop`), so an undamped velocity perturbation at step `k` displaces the
+     agent for all `T-k` remaining steps; measured, 50 idle steps drift **2.89** cell widths under
+     the literal constants against a success tolerance of **1.0**, i.e. the end state carries
+     almost no information about the plan. With both changes the drift is **1.07** cells. A damped
+     point mass is what D4RL's `maze2d` actually simulates.
+  3. A consequence of 2, which ESC-005 did not anticipate: `goal_directed_plan`'s impulse
+     arithmetic assumed an **undamped** point mass ("`k` impulses then `k` braking impulses move
+     `a k^2` and leave the agent at rest"). Under damping 0.8 that advances 0.4147 of a cell
+     instead of 0.8 and leaves a backwards drift, and the generator closed the distance on only 25
+     of 40 noiseless episodes. `impulse_schedule` now derives the burst lengths from the impulse
+     and the damping — `(2, 2)` undamped, `(3, 2)` at 0.8 — restoring 40 of 40. The schedule is
+     recorded in every generation record, since it is not derivable from the stated constants.
+- Effect on any number or prediction: every Maze2D and PushT-2 `o_T` changes, which is why no data
+  existed before the answer; no Maze2D or PushT-2 number has been published. Maze2D SR for one
+  open-loop goal-directed plan rises from 0.105 to **0.225** at N=1 and from 0.000 to **0.025** at
+  N=2, and stays **0.000** at N=4 and N=8 — SR is a joint event over agents, so the noise constant
+  cannot lift it there, and that residue is **ESC-007**, not this deviation. PushT-2's D-27
+  calibration (0.000 for one pusher, 0.700 for two) is unaffected: it was measured on the
+  dynamics, and this changes only the observation. Both literal readings stay runnable
+  (`noise_is_variance=True`, `damping=1.0`) so that alternative 1 of ESC-005 remains reproducible.
+- Approved by: Vincent 2026-12-12 (ORCHESTRATOR instruction 011); D-40
+- Paper text to update: `docs/PAPER_TODO.md` #27, #28.
