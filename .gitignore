@@ -265,3 +265,6 @@ scratch/
 data/grn500/
 # generated Maze2D-N episodes (M2.4): a few MB per N, regenerated in seconds from the data seed
 data/maze2d/
+# shared world-model checkpoints (M2.2, latentflow/utils/wm_cache.py). A checkpoint is not
+# evidence of anything -- the record is -- and one is tens of MB.
+data/wm_cache/

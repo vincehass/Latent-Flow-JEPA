@@ -32,6 +32,7 @@ from latentflow.eval import (
     optimality_gap,
     success_grn,
     success_maze,
+    success_maze_per_agent,
     success_pusht,
     success_rate,
     time_planning_calls,
@@ -500,3 +501,46 @@ def test_f1_calls_two_empty_sets_a_perfect_match():
     assert f1_from_masks(one, empty) == 0.0
     assert f1_from_masks(empty, one) == 0.0
     assert f1_from_masks(one, one) == 1.0
+
+
+def test_the_per_agent_success_rate_is_the_mean_over_agents_and_episodes():
+    """D-41 (ESC-007 answered, instruction 012): `1[||s^i_T - g^i|| <= 1]`, agent by agent.
+
+    The joint rate is a product over agents, so it is floored at 0.000 from N = 4 up and E6's
+    curve against N has nothing to measure. Here the same two episodes give 0.5 jointly and 0.75
+    per agent, which is the whole point of reporting both.
+    """
+    pos = np.array([[[0.0, 0.0], [9.0, 9.0]], [[0.0, 0.0], [0.2, 0.0]]])
+    goals = np.zeros((2, 2, 2))
+    flags = success_maze_per_agent(pos, goals, 0.5)
+    assert flags.shape == (2, 2)
+    assert flags.tolist() == [[True, False], [True, True]]
+    assert success_rate(flags) == pytest.approx(0.75)
+    assert success_rate(success_maze(pos, goals, 0.5, [False, False])) == pytest.approx(0.5)
+
+
+def test_the_per_agent_rate_carries_no_collision_term_and_the_joint_one_does():
+    """Instruction 012 defines `SR_agent` as the distance alone, so this is deliberate.
+
+    A collision is an episode-level event here, so in a collided episode an agent parked on its
+    goal still scores 1. Measured, the gap is not decoration: at N = 8 and the answered noise the
+    per-agent rate is 0.149 against 0.066 once collisions gate it, because 0.635 of those
+    episodes collide (`results/_smoke/maze-noise-diagnostic/maze2d/open_loop_all_h50_d0.8_sd_d41`).
+    The paper has to say which rate it prints; this test exists so that the choice cannot be
+    changed silently.
+    """
+    pos = np.zeros((1, 2, 2))
+    goals = np.zeros((1, 2, 2))
+    assert success_rate(success_maze_per_agent(pos, goals, 0.5)) == pytest.approx(1.0)
+    assert success_rate(success_maze(pos, goals, 0.5, [True])) == pytest.approx(0.0)
+
+
+def test_the_per_agent_flags_agree_with_the_environment_s_own_scoring():
+    """`latentflow.eval` scores arrays and `latentflow.envs.maze2d` scores a state; one rule."""
+    from latentflow.envs.maze2d import MazeState, per_agent_success, success
+    state = MazeState(pos=np.array([[0.0, 0.0], [9.0, 9.0]]), vel=np.zeros((2, 2)))
+    goals = np.zeros((2, 2))
+    assert per_agent_success(state, goals, 0.5).tolist() == [True, False]
+    assert success(state, goals, 0.5) is False
+    assert success_maze_per_agent(state.pos[None], goals[None], 0.5).tolist() == \
+        [per_agent_success(state, goals, 0.5).tolist()]

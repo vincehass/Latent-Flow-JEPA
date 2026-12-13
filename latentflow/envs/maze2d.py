@@ -458,6 +458,32 @@ def success(state: MazeState, goals: np.ndarray, tolerance: float = GOAL_TOLERAN
     return bool((np.linalg.norm(state.pos - np.asarray(goals), axis=-1) <= tolerance).all())
 
 
+def per_agent_success(state: MazeState, goals: np.ndarray,
+                      tolerance: float = GOAL_TOLERANCE) -> np.ndarray:
+    """One flag per agent: `1[||s^i_T - g^i|| <= tolerance]`, shape (n_agents,).
+
+    ESC-007, answered by Vincent 2026-12-13 (ORCHESTRATOR instruction 012) and recorded as
+    **D-41 / DEV-007**: the pre-registered SR is a **joint** event over agents, so it is about
+    `p^N` and falls to 0.000 by N = 4 however the noise constant is read (measured: 0.225 at
+    N = 1, 0.025 at N = 2, 0.000 at N = 4 and N = 8). The per-agent rate is reported **beside**
+    the joint one, which is never dropped, so that E6's curve against N measures something other
+    than the floor.
+
+    Two things this does **not** do, both deliberate and both for the paper to state:
+
+    * It carries **no collision term**, because instruction 012 defines it as the distance alone.
+      A collision in this environment is an episode-level event (`MazeState.collided`), so in a
+      collided episode an agent that is parked on its goal still scores 1 here while the joint SR
+      scores 0. That gap is not small: at N = 8 the collision rate is 0.755 even with no noise at
+      all, so the two rates answer different questions and the paper has to say which.
+    * It uses `<=`, as `success` and `success_maze` do, not the strict `<` of instruction 012's
+      formula. The appendix says "within one cell width"; having the joint and per-agent rates
+      disagree on the boundary would be worse than either choice, so they share it.
+    """
+    dist = np.linalg.norm(state.pos - np.asarray(goals), axis=-1)
+    return dist <= tolerance
+
+
 def log_reward(state: MazeState, goals: np.ndarray) -> float:
     """`-||x_T - x*||^2` over the stacked agent positions, the task family's reward in logs."""
     return float(-np.sum((state.pos - np.asarray(goals)) ** 2))

@@ -7,6 +7,12 @@ method:
                             # the appendix asks for the mean.
   smoothing: 0.1
   variance_floor: 1.0e-3
+  # `tab:hparams` gives these two as sets, so the default is the low end of each and both are
+  # tuned below. They are declared here, not left to `scripts/run.py`'s code default, because a
+  # `search_space` key that no config declares is now an error: a tuning grid addressing a key
+  # nothing reads is the failure `latentflow/utils/tuning.py` was written after.
+  iterations: 5             # tab:hparams: in {5, 10}
+  elite_fraction: 0.1       # tab:hparams: in {0.05, 0.1}
 search_space:
   method.iterations: [5, 10]
   method.elite_fraction: [0.05, 0.1]

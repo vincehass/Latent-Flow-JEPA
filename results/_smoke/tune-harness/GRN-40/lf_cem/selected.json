@@ -1,0 +1,19 @@
+{
+  "chosen": {
+    "method.elite_fraction": 0.1,
+    "method.iterations": 5
+  },
+  "config_hash_of_winner": "e5f22095a9b1",
+  "expected_records": 4,
+  "experiment": "tune-smoke",
+  "method": "lf_cem",
+  "metric": "val_end_point_relative",
+  "n_records": 4,
+  "overrides": [
+    "method.elite_fraction=0.1",
+    "method.iterations=5"
+  ],
+  "selected_config_index": 2,
+  "selected_value": 0.12390296954696799,
+  "task": "grn500"
+}

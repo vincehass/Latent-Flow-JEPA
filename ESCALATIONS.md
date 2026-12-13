@@ -2,7 +2,28 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-007 — ESC-005's answer fixes Maze2D-N at N=1 only; SR is a **joint** metric, so E6 and `tab:twoagent`'s Maze2D-2 column still read 0.000 for N >= 2  [OPEN]
+## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [OPEN]
+- Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_021_M2.2-fix.md`
+- Trigger: E-1 (access). The standing entry `PROTOCOL.md` §7 provides for.
+- **What is needed: please run `ssh -fN fir` on the Mac.** One Duo push, one multiplexed master
+  connection, and everything below unblocks. BUILD has **not** retried `ssh fir` and will not:
+  every attempt sends a push, and repeated pushes can lock the account.
+- What happened: `slurm/fir_check.sh` reported the master connection alive at every check through
+  03:50 and down at 04:15, which is the 12-hour expiry doing what it does. The background watcher
+  on the M1.5 pilot stopped itself at that point rather than probing further, which is the
+  behaviour it was written for. Job **10189796** was `PENDING (Priority)` at its last reading,
+  03:50; submitted jobs keep running, so whatever it has done since is not lost, only unreadable.
+- What is blocked: the M1.5 pilot report and therefore Gate G1's GPU-h estimate; instruction 010
+  §4's `scripts/count_admissible.py --from-disk` re-run, which needs the GRN-500 shards and they
+  are on the cluster; VERIFY report 019 note 2's question of whether CUDA phase 1 is bit-exact,
+  which now has a consequence (it sets whether the world-model cache's 1e-5 integrity tolerance
+  could be zero on Fir); and M2.2's tuning arrays.
+- What is not blocked, and is what BUILD did instead: everything in this report -- VERIFY 019's
+  blocking issue and its re-check, instruction 012's per-agent SR with its measurements, and the
+  four addendum items -- plus the whole local test suite.
+- Answer (Vincent/ORCHESTRATOR, date):
+
+## ESC-007 — ESC-005's answer fixes Maze2D-N at N=1 only; SR is a **joint** metric, so E6 and `tab:twoagent`'s Maze2D-2 column still read 0.000 for N >= 2  [CLOSED]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_019_esc-answers.md`
 - Trigger: E-5 (a pre-registered experiment -- **E6**, SR against N -- and a pre-registered table
   column cannot be produced as a quantity that distinguishes methods). This is **not** a reopening
@@ -81,7 +102,48 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   constants and are correct under every option but (3); the environment, the data loader and the
   metrics are written and tested; `scripts/diagnose_maze_noise.py` reproduces every number here.
   No Maze2D number is published until this is answered.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **Vincent, 2026-12-13: per-agent SR added alongside the
+  pre-registered joint SR (ORCHESTRATOR instruction 012).** Recorded as **D-41** and **DEV-007**;
+  `docs/PAPER_TODO.md` #32. `SR_agent` is the mean over agents and episodes of
+  `1[||s^i_T - g^i|| < 1]`, reported **next to** the joint rate in E6 and in `tab:twoagent`'s
+  Maze2D-2 column; the joint rate stays exactly as pre-registered and is never dropped. E6's
+  curve against N is read off the per-agent rate, E4's steps-to-90%-of-final-SR on Maze2D-2
+  reports both, and P5's SR claim is assessed on both with the paper saying which one supports or
+  fails it.
+- Implemented and measured after the answer (BUILD report 021,
+  `latentflow.envs.maze2d.per_agent_success`, `latentflow.eval.success_maze_per_agent`,
+  `scripts/diagnose_maze_noise.py --mode all --episodes 200 --search-episodes 60 --tag
+  d0.8_sd_d41`,
+  `results/_smoke/maze-noise-diagnostic/maze2d/open_loop_all_h50_d0.8_sd_d41/seed_0.json`). One
+  open-loop goal-directed plan, 200 episodes, at the answered constants (sd 0.05, damping 0.8).
+  The joint column reproduces the record this entry already cited, digit for digit:
+
+  | N | 1 | 2 | 4 | 8 |
+  |---|---|---|---|---|
+  | joint SR (pre-registered) | 0.225 | 0.025 | **0.000** | **0.000** |
+  | **SR_agent** | **0.225** | **0.147** | **0.158** | **0.149** |
+  | SR_agent, collisions gating it | 0.225 | 0.142 | 0.140 | 0.066 |
+  | collision rate | 0.000 | 0.060 | 0.200 | 0.635 |
+
+  And under the best-of-128 search, 60 episodes: joint 0.217 / **0.000** at N = 1 / 2 against
+  SR_agent 0.217 / **0.183**. The 36,000 generated episodes carry it too
+  (`results/_smoke/maze-data/maze2d-*`): joint 0.080 / 0.006 / 0.000 / 0.000 / 0.000 / 0.000
+  against SR_agent 0.080 / 0.070 / 0.067 / 0.064 / 0.064 / 0.061 at N = 1, 2, 3, 4, 6, 8.
+- **Three things the answer makes measurable, and one it does not fix.** (a) `SR_agent` is not
+  floored: it is 0.15 at N = 8 where the joint rate is 0.000, so E6 has a quantity that methods
+  can differ on at every N. (b) It is also nearly **flat** in N at the answered noise -- 0.225,
+  0.147, 0.158, 0.149 -- so a prediction that per-agent performance *degrades* with N is not
+  obviously supported either; that is a result to report, not a thing to re-tune, and the paper
+  must not read a flat curve as agreement with a degradation claim. (c) Instruction 012 defines
+  `SR_agent` by the distance alone, with **no collision term**. A collision here is an
+  episode-level event, so in a collided episode an agent parked on its goal still scores 1. The
+  gap is small up to N = 4 (<= 0.018) and large at N = 8 (0.149 against 0.066, because 0.635 of
+  those episodes collide). Both numbers are in the record; which one the paper prints is a
+  sentence the paper has to write, and BUILD has implemented the definition as instructed rather
+  than the gated variant. (d) What the answer does not change: at N = 8 with **no noise at all**
+  the joint rate is still 0.000 with a 0.755 collision rate, so the joint column is bound by the
+  collision rule and not by the noise constant. Alternative 3 above is the only one that would
+  move it, and nobody has asked for it.
 
 ## ESC-006 — GRN-500's model reward spans ~380 nats, so trajectory balance cannot converge at any pre-registered beta  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_013_M1.5.md`
@@ -150,7 +212,10 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   `log R_hat = -||D z_T - x*||^2 / G`, which is already implemented and off by default behind
   `planner.log_reward_per_gene` in the three LF-GFN configs. Then the spread is 380/500 = 0.76
   nats, `beta` in [1,16] spans a tempered range of 0.76 to 12 nats, and the measured TB loss at
-  that range is **0.5** -- below VERIFY's threshold. Reasons it is safe:
+  that range is **0.735**, with a residual of **0.0177** nats -- below VERIFY's threshold of 1.0.
+  (This entry predicted 0.5 off a proxy row before the per-gene scale was measured directly;
+  corrected to the measured pair here and in the table below, on ORCHESTRATOR instruction 012
+  4.) Reasons it is safe:
   * it is a **strictly monotone** transform of the reward, so every plan's rank, rule B's best of
     K, LF-CEM's elite set and LF-Shoot's argmax are **bit-for-bit unchanged**; only the GFlowNet's
     sampling temperature changes, which is what beta is for;
@@ -205,8 +270,14 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   outright. What hides the effect at GRN-500's own scale is the reward spread there, about 380
   nats, which saturates MPPI's softmax at both of PLDM's grid temperatures under either reading;
   that is a property of the spread, not of the method, so it has to be re-checked on the real
-  task. Either way `temperature` is a tuned hyper-parameter stated in log-reward units, so D-5's
-  PLDM grid has to be read in the new units (BUILD report 019 2.3).
+  task. **Answered (instruction 012 3, BUILD report 021):** D-5's PLDM grid is read in the new
+  per-gene units with its two published values unchanged, because measured over 500 plans at
+  GRN-500's 380-nat spread both of them make MPPI's softmax an argmax under either reading --
+  effective sample size 1.00, 1.00, 1.00 and 1.08 out of 500
+  (`results/_smoke/tb-scale-mppi/synthetic-9-plan-tree/trajectory_balance/seed_0.json`). So the
+  rescaling would change no plan and would invent two numbers PLDM does not state. The finding
+  that outlives this entry: on GRN-500 PLDM plans by a 500-sample argmax rather than the softmax
+  its paper describes, at every temperature in the grid (`docs/PAPER_TODO.md` #31).
 
 ## ESC-005 — Maze2D-N's stated velocity noise makes the task uncontrollable open-loop, so every Maze2D metric is vacuous  [CLOSED]
 - Raised by: BUILD, 2026-12-12, report `reports/build/2026-12-12_011_M2.4.md`

@@ -35,11 +35,13 @@ from __future__ import annotations
 import argparse
 import time
 
+import numpy as np
 import torch
 
 from latentflow.planners.gfn import GFlowNetPlanner, PlannerConfig
 from latentflow.planners.train import TBTrainConfig, train_tb
 from latentflow.utils.results import save_result
+from latentflow.utils.seed import derive_seed
 
 W = torch.randn(3, 3, generator=torch.Generator().manual_seed(1))
 W_RANGE = float(W.max() - W.min())      # 2.1841: `spread * W_RANGE` is the spread in nats
@@ -51,6 +53,10 @@ BETA_ENDS = (16.0, 1.0)
 GRN_LOG_R_MEDIAN = -1164.8
 GRN_LOG_R_SPREAD = 380.0
 N_GENES = 500                           # G in D-39's `log R_hat = -||D z_T - x*||^2 / G`
+# PLDM's two published MPPI temperatures (`configs/methods/pldm.yaml`, D-5's grid) and a probe
+# range wide enough to show where the softmax stops being an argmax under each reading.
+PLDM_GRID = (0.0025, 0.005)
+PLDM_PROBE = (0.05, 0.5, 5.0, 50.0, 500.0)
 
 PLANS_ALL = torch.tensor([[[i], [j]] for i in range(3) for j in range(3)])
 TAIL = 200          # steps of history the tail statistics are taken over
@@ -118,10 +124,12 @@ def sampler_probe(shift: float, spread: float, beta_end: float, steps: int, seed
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default="all",
-                    choices=("offset", "spread", "sampler", "per_gene", "all"))
+                    choices=("offset", "spread", "sampler", "per_gene", "mppi", "all"))
     ap.add_argument("--shift", type=float, default=-1000.0,
                     help="GRN-500's log R_hat is about -1,000 (pilot median -1,064.7)")
     ap.add_argument("--steps", type=int, default=2000)
+    ap.add_argument("--mppi-plans", type=int, default=500,
+                    help="plans per MPPI iteration; PLDM v2 App. C.1.4's n_samples")
     ap.add_argument("--long-steps", type=int, default=20000)
     ap.add_argument("--results-root", default="results/_smoke")
     args = ap.parse_args()
@@ -189,6 +197,41 @@ def main() -> None:
                       f"{out['tempered_spread']:9.2f} {out['tb_loss']:12.4g} "
                       f"{out['tb_loss_tail_mean']:12.4g} {out['residual_tail_mean']:12.4g} "
                       f"{out['residual_per_beta_tail_mean']:12.4g}", flush=True)
+
+    if args.mode in ("mppi", "all"):
+        # ORCHESTRATOR instruction 012 §3: whether PLDM's tuned `temperature` grid is read in
+        # D-39's per-gene units. MPPI weights a plan by `exp(log R_hat / temperature)`, so the
+        # units of the reward and the units of the temperature are the same units, and dividing
+        # the reward by G without dividing the grid is a G-fold temperature rise. What the grid
+        # numbers mean in practice is therefore a question about the softmax they produce at
+        # GRN-500's measured spread, which is what this measures: the largest weight and the
+        # effective sample size `1 / sum w^2` over `--mppi-plans` plans drawn at that spread.
+        gen = np.random.default_rng(derive_seed(0, "mppi-temperature"))
+        n = args.mppi_plans
+        # log R_hat at GRN-500's measured scale: spread is reported peak to peak, and a normal
+        # draw's peak-to-peak over n samples is about 2 * 3.2 sd at this n, so sd = spread / 6.4.
+        draws = gen.normal(0.0, GRN_LOG_R_SPREAD / 6.4, size=n) + GRN_LOG_R_MEDIAN
+        print(f"\nD-39 / instruction 012 §3: PLDM's MPPI softmax at GRN-500's measured spread "
+              f"({GRN_LOG_R_SPREAD:g} nats peak to peak), {n} plans")
+        print(f"{'reward':>10} {'temperature':>12} {'spread/T':>12} {'max weight':>12} "
+              f"{'ESS':>8} {'ESS/n':>8}")
+        for label, divisor in (("literal", 1.0), ("per gene", float(N_GENES))):
+            x = draws / divisor
+            observed = float(x.max() - x.min())
+            for temperature in (*PLDM_GRID, *PLDM_PROBE):
+                z = (x - x.max()) / temperature
+                w = np.exp(z)
+                w = w / w.sum()
+                ess = float(1.0 / np.square(w).sum())
+                tag = (f"mppi_{'per_gene' if divisor > 1 else 'literal'}"
+                       f"_T{temperature:g}".replace(".", "p").replace("-", "m"))
+                metrics[f"{tag}_max_weight"] = float(w.max())
+                metrics[f"{tag}_ess"] = ess
+                metrics[f"{tag}_spread_over_temperature"] = observed / temperature
+                grid = "  (grid)" if temperature in PLDM_GRID else ""
+                print(f"{label:>10} {temperature:12g} {observed / temperature:12.4g} "
+                      f"{float(w.max()):12.6f} {ess:8.3f} {ess / n:8.4f}{grid}", flush=True)
+        metrics["mppi_plans"] = float(n)
 
     # One mode at a time gets its own experiment label, so that re-running a single mode cannot
     # overwrite the `--mode all` record the ESC-006 entry cites for its tables. Smoke records are

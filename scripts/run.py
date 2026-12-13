@@ -43,7 +43,11 @@ from latentflow.eval.timing import (
     time_planning_calls,
 )
 from latentflow.models import WMTrainConfig, end_point_metrics, train_world_model
-from latentflow.models.world_model import WorldModel, WorldModelConfig
+from latentflow.models.world_model import (
+    WorldModel,
+    WorldModelConfig,
+    world_model_kwargs,
+)
 from latentflow.planners import (
     CEMConfig,
     PlannerConfig,
@@ -53,14 +57,33 @@ from latentflow.planners import (
     freeze,
     gfn_plan_fn,
     model_log_reward,
+    per_gene_reward,
     shoot_plan_fn,
     start_latents,
 )
 from latentflow.planners.train import TBTrainConfig, train_tb
-from latentflow.utils.config import load_config
+from latentflow.utils.config import apply_override, load_config
 from latentflow.utils.device import describe_device, get_device
-from latentflow.utils.results import anonymise_path, save_result
+from latentflow.utils.results import anonymise_path, save_result, task_label
 from latentflow.utils.seed import derive_seed, seed_everything
+from latentflow.utils.tuning import (
+    SELECTION_METRIC,
+    config_overrides,
+    grid_size,
+    sample_configs,
+    sampler_seed,
+    scale_budget,
+    tuning_seed,
+)
+from latentflow.utils.wm_cache import (
+    TRAIN_KEY_FIELDS,
+    cache_key,
+    cache_root,
+    load_world_model,
+    model_class,
+    save_world_model,
+    world_model_spec,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
@@ -79,19 +102,6 @@ def resolve_data_root(cfg: dict, override: str | None) -> Path:
         return Path(os.environ["LF_DATA_ROOT"])
     scratch = os.environ.get("SCRATCH_DIR")
     return Path(scratch, "data/grn500") if scratch else ROOT / "data/grn500"
-
-
-def world_model_kwargs(cfg: dict, n_genes: int, horizon: int) -> dict:
-    """The shared architecture, identical for every method -- that is the equal-treatment rule."""
-    wm = dict(cfg.get("world_model", {}))
-    pred = wm.pop("predictor", {}) or {}
-    kw = {k: v for k, v in wm.items() if k in WorldModelConfig.__dataclass_fields__}
-    kw.update(obs_dim=n_genes, action_sizes=(n_genes + 1,), horizon=horizon)
-    if "layers" in pred:
-        kw["predictor_layers"] = int(pred["layers"])
-    if "width" in pred:
-        kw["predictor_width"] = int(pred["width"])
-    return kw
 
 
 def build_world_model(cfg: dict, n_genes: int, horizon: int,
@@ -115,7 +125,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
     # D-39 (ESC-006 answered, instruction 011): every method on GRN-500 is scored by the same
     # model reward. It is a no-op for every rank-based planner and not for PLDM's MPPI, so it is
     # read once here and passed to all of them rather than only where it changes a number.
-    per_gene = bool(cfg.get("planner", {}).get("log_reward_per_gene", False))
+    per_gene = per_gene_reward(cfg)
     if method in ("lf_gfn", "lf_gfn_product", "lf_joint"):
         variant = {"lf_gfn": "centralised", "lf_gfn_product": "product",
                    "lf_joint": "joint"}[method]
@@ -256,15 +266,64 @@ def main() -> None:
                          "environment and report the best. Not a method and never a table row; "
                          "it separates world-model error from search error. Costs K extra "
                          "rollouts per episode")
+    ap.add_argument("--wm-cache", default=None,
+                    help="where shared world models live; default $LF_WM_CACHE, then "
+                         "$SCRATCH_DIR/wm_cache, then data/wm_cache")
+    ap.add_argument("--no-wm-cache", action="store_true",
+                    help="train phase 1 here and neither read nor write the shared cache")
     ap.add_argument("--smoke", action="store_true",
                     help="cut every budget and write under results/_smoke/")
     ap.add_argument("--dry-run", action="store_true", help="resolve config and exit")
     ap.add_argument("overrides", nargs="*")
     args = ap.parse_args()
 
-    files = [ROOT / "configs/base.yaml", ROOT / f"configs/tasks/{args.task}.yaml",
-             ROOT / f"configs/methods/{args.method}.yaml", *args.extra_config]
+    # Layer order: base, then the method, then the **task**, then any --extra-config. The task
+    # comes last because a task owns task-level facts and a method config cannot know them:
+    # instruction 012 §2 needs `planner.log_reward_per_gene` false on Maze2D-N and PushT-2, which
+    # every method config declares true for GRN-500. The two layers have no key in common today
+    # (`tests/test_configs.py::test_the_task_layer_and_the_method_layer_do_not_overlap`), so this
+    # order changes no resolved config that has ever been run; it makes the override possible.
+    files = [ROOT / "configs/base.yaml", ROOT / f"configs/methods/{args.method}.yaml",
+             ROOT / f"configs/tasks/{args.task}.yaml", *args.extra_config]
     cfg = load_config(*files, overrides=[*args.overrides, f"seed={args.seed}"])
+
+    # ----------------------------------------------------- the tuning protocol (`app:common`)
+    # 20 configurations per (method, task), config j at seed 100+j and half budget, selected on
+    # validation. `tune.config_index` is null for a final run. Until M2.2 this block did not
+    # exist and `slurm/fir_tune_array.sbatch` passed the index to nobody: see
+    # `latentflow/utils/tuning.py`.
+    tune_record = None
+    data_seed = args.seed          # a final run's data and graph are its own seed's
+    tune_index = cfg.get("tune", {}).get("config_index")
+    if tune_index is not None:
+        tune_index = int(tune_index)
+        n_configs = int(cfg["protocol"]["tuning_configs"])
+        space = cfg.get("search_space", {}) or {}
+        configs = sample_configs(space, n_configs, sampler_seed(args.method, args.task))
+        if not 0 <= tune_index < len(configs):
+            raise SystemExit(
+                f"tune.config_index={tune_index} but {args.method} on {args.task} has "
+                f"{len(configs)} configuration(s) (its search grid holds "
+                f"{grid_size(space)} points, and the protocol asks for {n_configs}). "
+                f"Run indices 0..{len(configs) - 1}.")
+        if args.seed != tuning_seed(tune_index):
+            raise SystemExit(
+                f"tuning configuration {tune_index} must run at seed "
+                f"{tuning_seed(tune_index)} (`app:common`: one tuning seed 100+j each), not "
+                f"{args.seed}. The submitter passes both; they have come apart.")
+        chosen = configs[tune_index]
+        data_seed = int(cfg["tune"]["data_seed"])
+        for item in config_overrides(chosen):
+            apply_override(cfg, item)
+        fraction = float(cfg["protocol"]["tuning_budget_fraction"])
+        tune_record = {"config_index": tune_index, "n_configs": len(configs),
+                       "grid_size": grid_size(space), "requested_configs": n_configs,
+                       "sampler_seed": sampler_seed(args.method, args.task),
+                       "budget_fraction": fraction, "chosen": chosen,
+                       "data_seed": data_seed, "run_seed": args.seed,
+                       "selection_metric": SELECTION_METRIC}
+        print(f"[run] tuning configuration {tune_index} of {len(configs)}: {chosen}")
+
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
     seed_everything(args.seed)
     print(f"[run] {args.experiment}/{args.task}/{args.method} seed={args.seed} "
@@ -290,6 +349,12 @@ def main() -> None:
                                  else int(cfg["train"].get("steps", 20000)))
     tb_steps = args.tb_steps or (SMOKE["tb_steps"] if args.smoke
                                  else int(cfg.get("planner", {}).get("steps", 2000)))
+    if tune_record is not None:
+        # "half budget" read in steps (D-21), applied to both phases, after any --wm-steps /
+        # --tb-steps override so that a pilot's budget is halved too rather than ignored.
+        f = tune_record["budget_fraction"]
+        wm_steps, tb_steps = scale_budget(wm_steps, f), scale_budget(tb_steps, f)
+        tune_record["wm_steps"], tune_record["tb_steps"] = wm_steps, tb_steps
     # Two streams, because a `torch.Generator` belongs to one device: data shuffling and the
     # rho draws happen on CPU tensors, the planners sample on the run's device. Both are
     # derived from this run's seed, so the run stays reproducible on either device.
@@ -304,10 +369,14 @@ def main() -> None:
     n_val = SMOKE["n_val"] if args.smoke else int(task["n_val_plans"])
     load_kw = ({"split_file": split_file, "n_train": n_train, "n_val": n_val}
                if split_file is not None else {})
-    train_data = load_grn_dataset(data_root, args.seed, "train",
+    # `data_seed` is the run seed for a final run, and the ONE tuning graph for every tuning
+    # configuration (D-37). Tuning on graph 100+j would evaluate configuration j on its own graph,
+    # so the selection would reward graph luck rather than the configuration -- and it would need
+    # 20 more generated graph seeds per task, which no budget line covers.
+    train_data = load_grn_dataset(data_root, data_seed, "train",
                                   max_examples=None if split_file is not None else n_train,
                                   **load_kw)
-    val_data = load_grn_dataset(data_root, args.seed, "validation",
+    val_data = load_grn_dataset(data_root, data_seed, "validation",
                                 max_examples=None if split_file is not None else n_val,
                                 **load_kw)
     stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
@@ -315,34 +384,101 @@ def main() -> None:
     # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
     # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
     tag = os.environ.get("SLURM_JOB_ID") or f"pid{os.getpid()}"
-    graph = sample_graph(args.seed, n_genes=n_genes,
+    graph = sample_graph(data_seed, n_genes=n_genes,
                          mean_in_degree=int(task["mean_in_degree"]),
                          workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
-                         / f"scratch/grn_graph_run_{args.seed}_{tag}")
+                         / f"scratch/grn_graph_run_{data_seed}_{tag}")
     stage(f"graph has {graph.n_edges} edges; integrating the start-state pool")
-    pool = start_state_pool(graph, args.seed, burn_in=micro_steps)
+    pool = start_state_pool(graph, data_seed, burn_in=micro_steps)
 
     # --------------------------------------------------------- phase 1: the world model
     model = build_world_model(cfg, n_genes, horizon, args.method).to(device)
     wm_cfg = WMTrainConfig.from_dict(cfg)
     wm_cfg = type(wm_cfg)(**{**wm_cfg.__dict__, "steps": wm_steps,
                              "eval_every": max(wm_steps // 10, 1)})
-    stage(f"phase 1: {wm_steps} steps")
-    t_wm = time.time()
     # An empty validation split is not a zero: `end_point_metrics` refuses to score one, because
     # D-18 selects a tuning configuration on `val_end_point_relative` and a zero would read as a
     # perfect fit. A smoke dataset small enough that the generator marked every plan a training
     # plan therefore trains without validation, and says so in the record.
     has_val = len(val_data) > 0
-    wm_out = train_world_model(model, train_data, wm_cfg,
-                               val_data=val_data if has_val else None, device=device,
-                               generator=gen)
-    wm_seconds = time.time() - t_wm
-    freeze(model)
-    val = (end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
-           if has_val else None)
-    train_ep = end_point_metrics(model, train_data, wm_cfg.batch_size, wm_cfg.eval_batches,
-                                 device)
+
+    # M2.2 (instruction 010 1): one world model per (configuration, seed), shared by every
+    # method that asks for the same one. The five LF methods differ only in their planner, which
+    # phase 1 never sees, so without this the identical 20,000 steps are paid five times per seed
+    # and once per tuning configuration on top. See `latentflow/utils/wm_cache.py` for what the
+    # key covers and why a hit is re-measured rather than trusted.
+    spec = world_model_spec(
+        model_class(args.method, BASELINES),
+        world_model_kwargs(cfg, n_genes, horizon),
+        cfg.get("baseline", {}) if args.method in BASELINES else {},
+        {k: getattr(wm_cfg, k) for k in TRAIN_KEY_FIELDS},
+        {"root": anonymise_path(data_root), "seed": int(data_seed),
+         "split_file": str(task.get("split_file") or ""),
+         "n_train": len(train_data), "n_val": len(val_data),
+         "provenance": train_data.provenance},
+        args.seed, device)
+    wm_key = cache_key(spec)
+    use_cache = not args.no_wm_cache
+    cached = load_world_model(args.wm_cache, spec, model) if use_cache else None
+
+    def measure():
+        v = (end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+             if has_val else None)
+        return v, end_point_metrics(model, train_data, wm_cfg.batch_size,
+                                    wm_cfg.eval_batches, device)
+
+    if cached is not None:
+        stage(f"phase 1: loaded from the world-model cache, key {wm_key[:12]} "
+              f"({cached.get('steps')} steps trained elsewhere)")
+        t_wm = time.time()
+        freeze(model)
+        val, train_ep = measure()
+        wm_seconds = time.time() - t_wm
+        # The integrity check that makes a hit usable: the loaded weights have to reproduce the
+        # end-point loss the training run measured, on the same examples in the same order. A
+        # key that covered too little, or a checkpoint written by different code, fails here
+        # instead of quietly producing a number.
+        for name, got, want in (("train", train_ep["end_point_relative"],
+                                 (cached.get("train_end_point_relative"))),
+                                ("val", (val or {}).get("end_point_relative"),
+                                 cached.get("val_end_point_relative"))):
+            if want is None or got is None:
+                continue
+            if abs(float(got) - float(want)) > 1e-5 * max(1.0, abs(float(want))):
+                raise SystemExit(
+                    f"the cached world model at key {wm_key} does not reproduce its own "
+                    f"{name} end-point loss: stored {want!r}, re-measured {got!r}. The cache "
+                    f"key is missing something that changes phase 1. Re-run with "
+                    f"--no-wm-cache and report it; do not delete the file.")
+        wm_out = {"steps": int(cached.get("steps", wm_steps)),
+                  "history": list(cached.get("history_tail", []))}
+    else:
+        stage(f"phase 1: {wm_steps} steps" + (f", cache key {wm_key[:12]}" if use_cache else ""))
+        t_wm = time.time()
+        wm_out = train_world_model(model, train_data, wm_cfg,
+                                   val_data=val_data if has_val else None, device=device,
+                                   generator=gen)
+        wm_seconds = time.time() - t_wm
+        freeze(model)
+        val, train_ep = measure()
+        if use_cache:
+            meta = {"steps": wm_out["steps"], "history_tail": wm_out["history"][-5:],
+                    "train_end_point_relative": train_ep["end_point_relative"],
+                    "val_end_point_relative": (val or {}).get("end_point_relative"),
+                    "wm_train_seconds": wm_seconds, "method_that_trained_it": args.method}
+            wm_path = save_world_model(args.wm_cache, spec, model, meta)
+            stage(f"phase 1 cached at {anonymise_path(wm_path)}")
+
+    # VERIFY report 019 §3: phase 2 must not depend on whether phase 1 trained here or was
+    # loaded from the shared cache. `train_world_model` advances the global torch RNG; a cache hit
+    # advances nothing. Every phase-2 draw that is not already on `gen_plan` -- the planner's own
+    # weight initialisation above all -- would then differ between the two paths, so a final
+    # number would depend on which method happened to reach a node first and could not be
+    # regenerated from the commit and the seed alone. Measured by VERIFY: LF-GFN gave
+    # `distance_mean` 19.917 trained and 21.093 loaded, both exactly reproducible. Re-seeding from
+    # a stream derived from the run seed makes the two paths bit-identical, which
+    # `tests/test_wm_cache.py::test_phase_2_is_identical_on_a_cache_hit_and_a_cache_miss` pins.
+    seed_everything(derive_seed(args.seed, "phase2"))
 
     # ------------------------------------------- phase 2 and the evaluation episodes
     stage(f"phase 1 done in {wm_seconds:.1f}s; building the task target and episodes")
@@ -431,6 +567,16 @@ def main() -> None:
                         if k not in ("x_T",)},
         "target_plan": target.plan.reshape(-1).tolist(),
         "wm_history_tail": wm_out["history"][-5:],
+        # M2.2: whether phase 1 was trained by this run or loaded from the shared cache, and the
+        # key either way. A reviewer must be able to tell the two apart in the record, and two
+        # records that share a world model must show the same key.
+        "world_model_cache": {
+            "key": wm_key, "enabled": use_cache, "hit": cached is not None,
+            "root": anonymise_path(cache_root(args.wm_cache)) if use_cache else None,
+            "trained_by": (cached.get("method_that_trained_it") if cached is not None
+                           else args.method),
+            "spec": spec,
+        },
         # anonymised: a record is committed to a public repo and $SCRATCH carries the account
         "data_root": anonymise_path(data_root), "graph_n_edges": graph.n_edges,
         # Which compositional split the shards were filtered against, and how many of them said
@@ -445,6 +591,10 @@ def main() -> None:
         # not a metric: `scripts/aggregate.py` bootstraps every metric, so only numbers go there
         "rule": args.rule,
     }
+    if tune_record is not None:
+        # So that a tuning record says which configuration it is without re-deriving it, and
+        # `scripts/select_config.py` can rank the 20 from the files alone.
+        extra["tune"] = tune_record
     if flops is not None:
         metrics["plan_call_flops"] = flops["per_call"]
         if "phase2_total" in flops:
@@ -460,7 +610,7 @@ def main() -> None:
         cfg.get("results_root", "results"))
     if args.smoke:
         results_root = results_root / "_smoke"
-    path = save_result(results_root, args.experiment, f"GRN-{n_genes}",
+    path = save_result(results_root, args.experiment, task_label(cfg),
                        args.method + ("" if args.rule == "S" else "_ruleB"),
                        args.seed, metrics, cfg, device=describe_device(device),
                        wall_time_s=time.time() - t0, extra=extra)

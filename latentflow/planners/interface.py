@@ -25,6 +25,37 @@ import numpy as np
 import torch
 
 from ..models.world_model import WorldModel
+
+# ORCHESTRATOR instruction 012 §2: the tasks on which the per-gene division has a meaning. It
+# divides the model log-reward by the observation width, which on GRN-500 is a gene count and
+# what `app:metrics`'s CIPE already divides by. Maze2D-N's observation is a position and PushT-2's
+# a pose, so the same division is a different measurement there and nobody has made it. The
+# method configs declare the flag `true` because GRN-500 is where every method is scored, so a
+# Maze or PushT run has to turn it off; `per_gene_reward` refuses rather than letting the method
+# layer decide a task question.
+PER_GENE_TASKS = ("grn500",)
+
+
+def per_gene_reward(cfg: dict) -> bool:
+    """`planner.log_reward_per_gene`, checked against the task it would be applied to.
+
+    The task layer of the config wins over the method layer (`scripts/run.py` loads it last), so
+    a task config turns the division off in one line. This refuses the case where that line is
+    missing: VERIFY blocks any Maze2D or PushT-2 record with the flag set, and a run that cannot
+    produce such a record is a better guarantee than a review that catches it afterwards.
+    """
+    flag = bool(cfg.get("planner", {}).get("log_reward_per_gene", False))
+    name = str(cfg.get("task", {}).get("name", ""))
+    if flag and name not in PER_GENE_TASKS:
+        raise SystemExit(
+            f"planner.log_reward_per_gene is true but the task is {name!r}. The division is by "
+            f"the observation width, which is a gene count: it is measured on "
+            f"{', '.join(PER_GENE_TASKS)} only (D-39, DEV-004). Set "
+            f"planner.log_reward_per_gene: false in configs/tasks/{name}.yaml, which is loaded "
+            f"after the method config and therefore wins, or pass "
+            f"planner.log_reward_per_gene=false on the command line.")
+    return flag
+
 from .cem import CEMConfig, CEMPlanner
 from .gfn import GFlowNetPlanner, PlannerConfig
 from .shoot import ShootingConfig, ShootingPlanner

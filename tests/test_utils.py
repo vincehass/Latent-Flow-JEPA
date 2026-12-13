@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from latentflow.utils.config import apply_override, config_hash, deep_merge
 from latentflow.utils.results import check_record, save_result
@@ -24,10 +25,29 @@ def test_derive_seed_stable_and_distinct():
 def test_config_merge_override_hash():
     cfg = deep_merge({"a": {"b": 1, "c": 2}}, {"a": {"b": 3}})
     assert cfg == {"a": {"b": 3, "c": 2}}
-    apply_override(cfg, "a.d=1e-3")
-    assert cfg["a"]["d"] == 1e-3
+    apply_override(cfg, "a.b=1e-3")
+    assert cfg["a"]["b"] == 1e-3
     h = config_hash({**cfg, "seed": 1})
     assert h == config_hash({**cfg, "seed": 2})  # seed excluded
+
+
+def test_an_override_that_names_an_undeclared_key_is_an_error():
+    """This test used to assert the opposite, and the old behaviour cost us a tuning harness.
+
+    `slurm/fir_tune_array.sbatch` passed `protocol.budget_fraction=0.5` -- the declared key is
+    `protocol.tuning_budget_fraction` -- and `tune.config_index=$J`, which nothing read. Both were
+    accepted, so a tuning array would have trained 20 identical full-budget models and selected
+    between their seeds. A silent key is the failure mode that a typo in a 60-GPU-hour submitter
+    deserves least.
+    """
+    cfg = {"a": {"b": 1}}
+    with pytest.raises(KeyError, match="no config file declares"):
+        apply_override(cfg, "a.d=2")
+    with pytest.raises(KeyError, match="no config file declares"):
+        apply_override(cfg, "z.y=2")
+    assert cfg == {"a": {"b": 1}}                      # and nothing was written on the way out
+    apply_override(cfg, "a.d=2", strict=False)         # deliberate, and the caller has to say so
+    assert cfg["a"]["d"] == 2
 
 
 def test_save_result_roundtrip(tmp_path):
@@ -76,3 +96,26 @@ def test_anonymise_path_leaves_a_two_letter_user_name_alone(monkeypatch):
     monkeypatch.delenv("SCRATCH", raising=False)
     monkeypatch.setenv("HOME", "/home/ab")
     assert anonymise_path("/home/ab/data/abalone") == "$HOME/data/abalone"
+
+
+def test_peak_rss_is_read_in_the_right_unit_on_both_platforms(monkeypatch):
+    """`ru_maxrss` is bytes on macOS and kibibytes on Linux (instruction 012 §5).
+
+    `scripts/gen_maze_data.py` inlined the macOS reading, so its Maze2D peak RSS would have been
+    1024x too small on Fir. One helper now serves both generators; this pins the unit, because
+    the bug is invisible on the machine the code was written on -- on macOS the old expression
+    and the new one are the same arithmetic.
+    """
+    import os as _os
+    import resource as _resource
+
+    from latentflow.utils.results import peak_rss_mb
+
+    class Usage:
+        ru_maxrss = 3 * 1024 * 1024            # 3 MB in bytes, or 3 GiB in kibibytes
+
+    monkeypatch.setattr(_resource, "getrusage", lambda _who: Usage)
+    monkeypatch.setattr(_os, "uname", lambda: type("U", (), {"sysname": "Darwin"})())
+    assert peak_rss_mb() == pytest.approx(3.0)
+    monkeypatch.setattr(_os, "uname", lambda: type("U", (), {"sysname": "Linux"})())
+    assert peak_rss_mb() == pytest.approx(3072.0)

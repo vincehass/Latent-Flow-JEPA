@@ -33,6 +33,7 @@ from latentflow.envs.maze2d import (
     goal_directed_plan,
     impulse_schedule,
     log_reward,
+    per_agent_success,
     rollout,
     sample_episode,
     sample_uniform_plan,
@@ -59,9 +60,19 @@ def drift(maze: Maze, cfg: MazeConfig, rng: np.random.Generator, n: int = 300) -
 
 
 def single_plan_sr(maze: Maze, cfg: MazeConfig, rng: np.random.Generator,
-                   n: int = 200) -> tuple[float, float, float]:
-    """SR, collision rate and mean log-reward of one goal-directed plan per episode."""
+                   n: int = 200) -> tuple[float, float, float, float, float]:
+    """Joint SR, per-agent SR, collision-gated per-agent SR, collision rate, mean log-reward.
+
+    D-41 (ESC-007 answered, instruction 012): the joint rate is the pre-registered one and is
+    reported unchanged; the per-agent rate is `SR_agent`, the mean over agents and episodes of
+    `1[||s^i_T - g^i|| <= 1]` with **no collision term**, which is how instruction 012 defines it.
+    The third number is the same mean with a collided episode scoring 0 for every one of its
+    agents. It is measured, not reported as a metric: the gap between the second and the third is
+    how much of `SR_agent` comes from episodes the joint rate failed for colliding, and that
+    quantity has to be known rather than guessed before the paper prints either.
+    """
     sr, coll, lrs = 0, 0, []
+    flags, gated = [], []
     for _ in range(n):
         state, goals = sample_episode(maze, rng, cfg)
         plan = goal_directed_plan(maze, state, goals, rng, epsilon=0.0,
@@ -69,14 +80,21 @@ def single_plan_sr(maze: Maze, cfg: MazeConfig, rng: np.random.Generator,
         end, _ = rollout(maze, state, plan, rng, cfg)
         sr += int(success(end, goals, cfg.goal_tolerance))
         coll += int(end.collided)
+        per_agent = per_agent_success(end, goals, cfg.goal_tolerance)
+        flags.append(per_agent)
+        gated.append(per_agent & ~bool(end.collided))
         lrs.append(log_reward(end, goals))
-    return sr / n, coll / n, float(np.mean(lrs))
+    return (sr / n, float(np.mean(np.stack(flags))), float(np.mean(np.stack(gated))),
+            coll / n, float(np.mean(lrs)))
 
 
 def search_sr(maze: Maze, cfg: MazeConfig, rng: np.random.Generator, n: int = 12,
-              candidates: int = 128, draws: int = 4) -> tuple[float, float]:
-    """Best-of-`candidates` open-loop search, scored on `draws` noise draws per candidate."""
-    sr, lrs = 0, []
+              candidates: int = 128, draws: int = 4) -> tuple[float, float, float]:
+    """Best-of-`candidates` open-loop search, scored on `draws` noise draws per candidate.
+
+    Returns the joint SR, the per-agent SR (D-41) and the mean log-reward.
+    """
+    sr, lrs, flags = 0, [], []
     for _ in range(n):
         state, goals = sample_episode(maze, rng, cfg)
         plans = [goal_directed_plan(maze, state, goals, rng, epsilon=0.0,
@@ -90,8 +108,9 @@ def search_sr(maze: Maze, cfg: MazeConfig, rng: np.random.Generator, n: int = 12
                                  for _ in range(draws)])) for p in plans]
         end, _ = rollout(maze, state, plans[int(np.argmax(scores))], rng, cfg)
         sr += int(success(end, goals, cfg.goal_tolerance))
+        flags.append(per_agent_success(end, goals, cfg.goal_tolerance))
         lrs.append(log_reward(end, goals))
-    return sr / n, float(np.mean(lrs))
+    return sr / n, float(np.mean(np.stack(flags))), float(np.mean(lrs))
 
 
 def main() -> None:
@@ -143,33 +162,36 @@ def main() -> None:
 
     if args.mode in ("sr", "all"):
         print(f"SR of one open-loop goal-directed plan, {args.episodes} episodes "
-              f"(sigma is the per-step velocity-noise sd)")
+              f"(sigma is the per-step velocity-noise sd). joint/per-agent, D-41")
         for sigma in SIGMAS:
             cells = []
             for n in (1, 2, 4, 8):
                 cfg = MazeConfig(n_agents=n, horizon=args.horizon, velocity_noise=sigma,
                                  noise_is_variance=False, damping=damping)
-                sr, coll, lr = single_plan_sr(maze, cfg, np.random.default_rng(args.seed + 5),
-                                              args.episodes)
+                sr, agent_sr, gated_sr, coll, lr = single_plan_sr(
+                    maze, cfg, np.random.default_rng(args.seed + 5), args.episodes)
                 metrics[f"sr_sigma{sigma:.4f}_n{n}"] = sr
+                metrics[f"per_agent_sr_sigma{sigma:.4f}_n{n}"] = agent_sr
+                metrics[f"per_agent_sr_collision_gated_sigma{sigma:.4f}_n{n}"] = gated_sr
                 metrics[f"collision_rate_sigma{sigma:.4f}_n{n}"] = coll
                 metrics[f"log_reward_sigma{sigma:.4f}_n{n}"] = lr
-                cells.append(f"N={n}: {sr:.3f}")
+                cells.append(f"N={n}: {sr:.3f}/{agent_sr:.3f}")
             print(f"  sigma={sigma:6.4f}  " + "  ".join(cells))
 
     if args.mode in ("search", "all"):
         print(f"SR of a best-of-{args.candidates} search on {args.draws} draws, "
-              f"{args.search_episodes} episodes")
+              f"{args.search_episodes} episodes. joint/per-agent, D-41")
         for sigma in SIGMAS:
             cells = []
             for n in (1, 2):
                 cfg = MazeConfig(n_agents=n, horizon=args.horizon, velocity_noise=sigma,
                                  noise_is_variance=False, damping=damping)
-                sr, lr = search_sr(maze, cfg, np.random.default_rng(args.seed + 7),
-                                   args.search_episodes, args.candidates, args.draws)
+                sr, agent_sr, lr = search_sr(maze, cfg, np.random.default_rng(args.seed + 7),
+                                             args.search_episodes, args.candidates, args.draws)
                 metrics[f"search_sr_sigma{sigma:.4f}_n{n}"] = sr
+                metrics[f"search_per_agent_sr_sigma{sigma:.4f}_n{n}"] = agent_sr
                 metrics[f"search_log_reward_sigma{sigma:.4f}_n{n}"] = lr
-                cells.append(f"N={n}: {sr:.3f}")
+                cells.append(f"N={n}: {sr:.3f}/{agent_sr:.3f}")
             print(f"  sigma={sigma:6.4f}  " + "  ".join(cells))
 
     # The mode, the horizon and the constants go in the method name: `--mode drift --horizon 5`,
