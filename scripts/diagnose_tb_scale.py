@@ -20,6 +20,13 @@ Two things it separates, which the single number in VERIFY's check cannot:
   only through the epsilon-uniform branch, so the loss keeps a heavy tail while the sampler itself
   is already exact. `--mode sampler` reports both sides -- the TB loss *and* the regret of the
   returned plan against the enumerated optimum -- over 5 training seeds.
+* **the answer ESC-006 got**: `--mode per_gene` puts the measured GRN-500 scale into the tree
+  (`log R_hat` median -1,164.8, spread 380 nats across the 1,750 plans of one graph seed, Fir job
+  10162070) and runs it under the literal reward and under D-39's `/G`, at both pre-registered
+  `beta` schedules. It is the check instruction 011 asks for, against the 0.5 TB loss ESC-006
+  predicted. The TB **residual** is reported three ways, because only the last is readable: the
+  signed mean, its rms, and `residual / beta`, which is the beta-free version in `log R_hat` units
+  (D-32).
 
 Nothing here is a paper number: it is a property of the objective, written under `results/_smoke/`.
 """
@@ -35,8 +42,19 @@ from latentflow.planners.train import TBTrainConfig, train_tb
 from latentflow.utils.results import save_result
 
 W = torch.randn(3, 3, generator=torch.Generator().manual_seed(1))
+W_RANGE = float(W.max() - W.min())      # 2.1841: `spread * W_RANGE` is the spread in nats
 SPREADS = (10.0, 1.0, 0.37)
 BETA_ENDS = (16.0, 1.0)
+
+# The measured GRN-500 reward scale, from the shard cost records of Fir job 10162070: across the
+# 1,750 plans of one graph seed the true `log R` has median -1,164.8 and maximum -785.0.
+GRN_LOG_R_MEDIAN = -1164.8
+GRN_LOG_R_SPREAD = 380.0
+N_GENES = 500                           # G in D-39's `log R_hat = -||D z_T - x*||^2 / G`
+
+PLANS_ALL = torch.tensor([[[i], [j]] for i in range(3) for j in range(3)])
+TAIL = 200          # steps of history the tail statistics are taken over
+SAMPLER_SEEDS = 5
 
 
 def reward(shift: float, spread: float):
@@ -55,14 +73,16 @@ def run(shift: float, spread: float, beta_end: float, steps: int, init_logz: boo
     history = train_tb(planner, torch.zeros(1, 8), reward(shift, spread),
                        TBTrainConfig(steps=steps, batch_size=batch_size, init_logz=init_logz))
     last = history[-1]
+    tail = history[-TAIL:] if len(history) >= TAIL else history
     return {"tb_loss": last["tb_loss"], "residual_mean": last["residual_mean"],
             "log_z": last["log_z"], "logz_baseline": last["logz_baseline"],
-            "tempered_spread": beta_end * spread * float(W.max() - W.min())}
+            "tb_loss_tail_mean": float(sum(h["tb_loss"] for h in tail) / len(tail)),
+            "residual_tail_mean": float(sum(h["residual_mean"] for h in tail) / len(tail)),
+            "residual_per_beta_tail_mean": float(
+                sum(h["residual_mean"] / h["beta"] for h in tail) / len(tail)),
+            "tempered_spread": beta_end * spread * W_RANGE}
 
 
-PLANS_ALL = torch.tensor([[[i], [j]] for i in range(3) for j in range(3)])
-TAIL = 200          # steps of history the tail statistics are taken over
-SAMPLER_SEEDS = 5
 
 
 def sampler_probe(shift: float, spread: float, beta_end: float, steps: int, seed: int,
@@ -97,7 +117,8 @@ def sampler_probe(shift: float, spread: float, beta_end: float, steps: int, seed
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", default="all", choices=("offset", "spread", "sampler", "all"))
+    ap.add_argument("--mode", default="all",
+                    choices=("offset", "spread", "sampler", "per_gene", "all"))
     ap.add_argument("--shift", type=float, default=-1000.0,
                     help="GRN-500's log R_hat is about -1,000 (pilot median -1,064.7)")
     ap.add_argument("--steps", type=int, default=2000)
@@ -146,12 +167,43 @@ def main() -> None:
                   f"{out['regret_rule_s']:9.4f} {out['regret_rule_b']:9.4f} "
                   f"{out['p_argmax']:10.3f}", flush=True)
 
-    path = save_result(args.results_root, "tb-scale-diagnostic", "synthetic-9-plan-tree",
+    if args.mode in ("per_gene", "all"):
+        # instruction 011: the pre-registered beta schedules under D-39's reward, on the measured
+        # GRN-500 scale. `beta` anneals 1 -> beta_end either way, so the beta=1 row is the
+        # schedule held at its start and the beta=16 row is the schedule the appendix pre-registers.
+        print(f"\nD-39 (ESC-006): GRN-500's measured scale -- log R_hat median "
+              f"{GRN_LOG_R_MEDIAN:g}, spread {GRN_LOG_R_SPREAD:g} nats -- literal against /G, "
+              f"{args.steps} steps")
+        print(f"{'reward':>10} {'shift':>10} {'spread':>8} {'beta_end':>9} {'tempered':>9} "
+              f"{'TB loss':>12} {'TB tail':>12} {'resid':>12} {'resid/beta':>12}")
+        for label, divisor in (("literal", 1.0), ("per gene", float(N_GENES))):
+            shift = GRN_LOG_R_MEDIAN / divisor
+            spread = (GRN_LOG_R_SPREAD / divisor) / W_RANGE
+            for beta_end in BETA_ENDS:
+                out = run(shift, spread, beta_end, args.steps)
+                tag = f"per_gene_{'on' if divisor > 1 else 'off'}_beta{beta_end:g}"
+                for key in ("tb_loss", "tb_loss_tail_mean", "residual_mean", "residual_tail_mean",
+                            "residual_per_beta_tail_mean", "tempered_spread"):
+                    metrics[f"{tag}_{key}"] = out[key]
+                print(f"{label:>10} {shift:10.4f} {spread:8.4f} {beta_end:9.1f} "
+                      f"{out['tempered_spread']:9.2f} {out['tb_loss']:12.4g} "
+                      f"{out['tb_loss_tail_mean']:12.4g} {out['residual_tail_mean']:12.4g} "
+                      f"{out['residual_per_beta_tail_mean']:12.4g}", flush=True)
+
+    # One mode at a time gets its own experiment label, so that re-running a single mode cannot
+    # overwrite the `--mode all` record the ESC-006 entry cites for its tables. Smoke records are
+    # never edited or deleted (`results/_smoke/SUPERSEDED.md`), and one of them was overwritten
+    # this way before this guard existed.
+    label = ("tb-scale-diagnostic" if args.mode == "all"
+             else f"tb-scale-{args.mode.replace('_', '-')}")
+    path = save_result(args.results_root, label, "synthetic-9-plan-tree",
                        "trajectory_balance", 0, metrics,
                        {"shift": args.shift, "steps": args.steps,
                         "long_steps": args.long_steps, "spreads": list(SPREADS),
                         "beta_ends": list(BETA_ENDS), "mode": args.mode,
                         "sampler_seeds": SAMPLER_SEEDS, "tail_steps": TAIL,
+                        "grn_log_r_median": GRN_LOG_R_MEDIAN,
+                        "grn_log_r_spread": GRN_LOG_R_SPREAD, "n_genes": N_GENES,
                         "note": "ESC-006 / VERIFY 009 evidence; a property of the objective"},
                        device="cpu", wall_time_s=time.time() - t0)
     print(f"-> {path}")

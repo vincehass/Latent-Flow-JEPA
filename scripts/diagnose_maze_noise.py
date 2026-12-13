@@ -31,6 +31,7 @@ from latentflow.envs.maze2d import (
     MazeConfig,
     MazeState,
     goal_directed_plan,
+    impulse_schedule,
     log_reward,
     rollout,
     sample_episode,
@@ -63,7 +64,8 @@ def single_plan_sr(maze: Maze, cfg: MazeConfig, rng: np.random.Generator,
     sr, coll, lrs = 0, 0, []
     for _ in range(n):
         state, goals = sample_episode(maze, rng, cfg)
-        plan = goal_directed_plan(maze, state, goals, rng, epsilon=0.0, horizon=cfg.horizon)
+        plan = goal_directed_plan(maze, state, goals, rng, epsilon=0.0,
+                                  horizon=cfg.horizon, cfg=cfg)
         end, _ = rollout(maze, state, plan, rng, cfg)
         sr += int(success(end, goals, cfg.goal_tolerance))
         coll += int(end.collided)
@@ -77,8 +79,10 @@ def search_sr(maze: Maze, cfg: MazeConfig, rng: np.random.Generator, n: int = 12
     sr, lrs = 0, []
     for _ in range(n):
         state, goals = sample_episode(maze, rng, cfg)
-        plans = [goal_directed_plan(maze, state, goals, rng, epsilon=0.0, horizon=cfg.horizon)]
-        plans += [goal_directed_plan(maze, state, goals, rng, epsilon=0.2, horizon=cfg.horizon)
+        plans = [goal_directed_plan(maze, state, goals, rng, epsilon=0.0,
+                                    horizon=cfg.horizon, cfg=cfg)]
+        plans += [goal_directed_plan(maze, state, goals, rng, epsilon=0.2,
+                                     horizon=cfg.horizon, cfg=cfg)
                   for _ in range(candidates // 2)]
         plans += [sample_uniform_plan(rng, cfg.n_agents, cfg.horizon)
                   for _ in range(candidates - len(plans))]
@@ -99,10 +103,20 @@ def main() -> None:
     ap.add_argument("--candidates", type=int, default=128)
     ap.add_argument("--draws", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--damping", type=float, default=None,
+                    help="velocity damping for the sr/search modes; default is D-40's 0.8")
+    ap.add_argument("--tag", default=None,
+                    help="goes in the record's method name, so that runs under different "
+                         "constants never overwrite each other. Default describes the "
+                         "committed MazeConfig; pass '' for the pre-D-40 paths.")
     ap.add_argument("--results-root", default="results/_smoke")
     args = ap.parse_args()
     maze, metrics = Maze(), {}
     t0 = time.time()
+    committed = MazeConfig()
+    damping = committed.damping if args.damping is None else args.damping
+    tag = (f"d{damping:g}_{'var' if committed.noise_is_variance else 'sd'}"
+           if args.tag is None else args.tag)
 
     if args.mode in ("drift", "all"):
         print(f"mean ||x_T - x_0|| after {args.horizon} no-op steps, in cell widths "
@@ -116,6 +130,16 @@ def main() -> None:
                 metrics[f"drift_{'var' if is_var else 'sd'}_damping{damping}"] = d
                 row.append(f"{d:5.2f}")
             print(f"  {label:22s} damping 1.0/0.9/0.8: {' / '.join(row)}")
+        # The committed configuration, whatever it is, measured on its own: this is the number
+        # D-40 is answerable for, and reading it out of the sweep above by eye is how a wrong
+        # cell gets quoted. ESC-005 predicted 1.07 cells for the answered constants.
+        default_drift = drift(maze, MazeConfig(n_agents=1, horizon=args.horizon),
+                              np.random.default_rng(args.seed))
+        metrics["drift_committed_default"] = default_drift
+        metrics["drift_committed_damping"] = committed.damping
+        metrics["drift_committed_sigma"] = committed.sigma
+        print(f"  committed default      sigma {committed.sigma:g}, damping "
+              f"{committed.damping:g}: {default_drift:5.2f}")
 
     if args.mode in ("sr", "all"):
         print(f"SR of one open-loop goal-directed plan, {args.episodes} episodes "
@@ -124,7 +148,7 @@ def main() -> None:
             cells = []
             for n in (1, 2, 4, 8):
                 cfg = MazeConfig(n_agents=n, horizon=args.horizon, velocity_noise=sigma,
-                                 noise_is_variance=False)
+                                 noise_is_variance=False, damping=damping)
                 sr, coll, lr = single_plan_sr(maze, cfg, np.random.default_rng(args.seed + 5),
                                               args.episodes)
                 metrics[f"sr_sigma{sigma:.4f}_n{n}"] = sr
@@ -140,7 +164,7 @@ def main() -> None:
             cells = []
             for n in (1, 2):
                 cfg = MazeConfig(n_agents=n, horizon=args.horizon, velocity_noise=sigma,
-                                 noise_is_variance=False)
+                                 noise_is_variance=False, damping=damping)
                 sr, lr = search_sr(maze, cfg, np.random.default_rng(args.seed + 7),
                                    args.search_episodes, args.candidates, args.draws)
                 metrics[f"search_sr_sigma{sigma:.4f}_n{n}"] = sr
@@ -148,13 +172,19 @@ def main() -> None:
                 cells.append(f"N={n}: {sr:.3f}")
             print(f"  sigma={sigma:6.4f}  " + "  ".join(cells))
 
-    # The mode and the horizon go in the method name: `--mode drift --horizon 5` and
-    # `--mode all` are different measurements and must not overwrite each other's record.
+    # The mode, the horizon and the constants go in the method name: `--mode drift --horizon 5`,
+    # `--mode all` and a run under different dynamics are different measurements and must not
+    # overwrite each other's record. The pre-D-40 records carry no tag, and they are the ones the
+    # ESC-005 entry's tables cite; smoke records are never edited or deleted.
+    method = f"open_loop_{args.mode}_h{args.horizon}" + (f"_{tag}" if tag else "")
     path = save_result(args.results_root, "maze-noise-diagnostic", "maze2d",
-                       f"open_loop_{args.mode}_h{args.horizon}", args.seed, metrics,
+                       method, args.seed, metrics,
                        {"horizon": args.horizon, "episodes": args.episodes,
                         "search_episodes": args.search_episodes,
                         "candidates": args.candidates, "draws": args.draws,
+                        "damping": damping, "noise_is_variance": committed.noise_is_variance,
+                        "committed_sigma": committed.sigma,
+                        "impulse_schedule": list(impulse_schedule(committed)),
                         "note": "ESC-005 evidence; a property of the environment, not a result"},
                        device="cpu", wall_time_s=time.time() - t0)
     print(f"-> {path}")

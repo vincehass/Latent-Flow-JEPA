@@ -39,3 +39,13 @@ search_space:
   # Sec. 4.3 / App. G Fig. 15: performance is "largely unaffected" by the number of projections.
   # The ablated values are not printed, so the grid brackets the stated default.
   baseline.n_projections: [256, 1024]
+planner:
+  # D-39 (ESC-006 answered, instruction 011). Equal treatment: on GRN-500 **every** method is
+  # given the identical model reward, `log R_hat = -||D z_T - x*||^2 / G`. For this method the
+  # division is a no-op on the plan it returns -- Sec. 3.2's planner is CEM, i.e. rank-based -- but it is set here so that no two
+  # methods are ever scored by two different reward functions. DEV-004.
+  #
+  # This flag divides by the observation width, so it is a GRN-500 setting. A Maze2D-N or PushT-2
+  # task config must pass `planner.log_reward_per_gene=false` until the same measurement is made
+  # there; the value below is not task-aware (BUILD report 019 1.4).
+  log_reward_per_gene: true

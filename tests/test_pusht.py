@@ -195,8 +195,11 @@ def test_observation_noise_is_off_unless_an_rng_is_given(env: PushT2) -> None:
     assert np.array_equal(state.observe(), state.observe())
     noisy = state.observe(np.random.default_rng(0), env.cfg.sigma)
     assert not np.array_equal(noisy, state.observe())
-    assert env.cfg.sigma == pytest.approx(0.1)              # 0.01 read as a variance
-    assert PushTConfig(noise_is_variance=False).sigma == pytest.approx(0.01)
+    # D-40 (ESC-005 answered, instruction 011): `N(0, sigma I)` is a standard deviation
+    # wherever app:tasks writes it, so PushT-2's observation noise has sd 0.01, not 0.1.
+    assert PushTConfig().noise_is_variance is False
+    assert env.cfg.sigma == pytest.approx(0.01)
+    assert PushTConfig(noise_is_variance=True).sigma == pytest.approx(0.1)   # literal reading
 
 
 # ------------------------------------------------------------------------- mirror symmetry

@@ -75,10 +75,10 @@ from latentflow.models.world_model import WorldModel, WorldModelConfig, _mlp
 VAR_TARGET = 1.0
 VAR_EPS = 1e-4
 
-# Table 10 (Two-Rooms) and Table 12 (Diverse PointMaze), as the mid-points of the published
-# spans. Every one of these is tuned; see `configs/methods/pldm.yaml`.
 # App. J.2 Tables 13 and 14's Two-Rooms setting, which is the one `pldm.yaml` says it copies.
-# Read through an extracted summary, not as source text: see the module docstring.
+# Read through an extracted summary, not as source text: see the module docstring. Every one of
+# these is tuned; see `configs/methods/pldm.yaml`. (The two lines that stood here naming Tables
+# 10 and 12 were the wrong table numbers from that summary; removed per instruction 010 2.)
 ALPHA = 4.0        # L_var
 BETA = 6.9         # L_cov
 DELTA = 0.75       # L_time-sim

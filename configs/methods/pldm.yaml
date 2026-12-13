@@ -48,10 +48,15 @@ baseline:
   explore_mix: 0.1          # BUILD's categorical stand-in for sigma; see latentflow/baselines/pldm.py
 search_space:
   # The paper states no search range, so every grid here is BUILD's (D-5). Each coefficient grid
-  # is the span of the values Tables 13-18 report across their three environments -- Two-Rooms,
-  # PointMaze, Ant -- with an interior value, so the range covers the published spread instead of
-  # one environment's setting. Those spans come from the same extracted summary as the defaults
-  # and inherit its caveat.
+  # is meant to cover the spread of values across the paper's three environments -- Two-Rooms,
+  # PointMaze, Ant -- rather than one environment's setting.
+  #
+  # **No number in these grids may be cited as published** (instruction 010 2, PAPER_TODO 19).
+  # The spans they were drawn from come from the same extracted summary as the defaults, which is
+  # already known to have produced a wrong table number and a coefficient that is in no table;
+  # and two of the values are not even claimed to be table entries. `alpha: 2.2` is the low end
+  # of a *span* the summary reports, not a setting any table gives, and `delta: 0.24` is an
+  # interior point BUILD chose to fill the gap between 0.1 and 0.75. Both are proposals.
   baseline.alpha: [2.2, 4.0, 26.2, 54.5]
   baseline.beta: [0.5, 6.9, 12.0, 15.5]
   baseline.delta: [0.1, 0.24, 0.75, 8.1]
@@ -60,3 +65,22 @@ search_space:
   baseline.temperature: [0.0025, 0.005]
   # No paper value exists for a categorical proposal's width; this is the proposed range.
   baseline.explore_mix: [0.0, 0.1, 0.3]
+planner:
+  # D-39 (ESC-006 answered, instruction 011). Equal treatment: on GRN-500 **every** method is
+  # given the identical model reward, `log R_hat = -||D z_T - x*||^2 / G`. DEV-004.
+  #
+  # For PLDM alone this is **not** an invariance, and not only in principle. Sec. 3.3's MPPI
+  # weights plans by `exp(log R_hat / temperature)`, so dividing the reward by G is exactly a
+  # 500x rise in MPPI's temperature, and the plan it returns **does** change -- measured on a
+  # 24-gene model in
+  # `tests/test_baselines.py::test_the_per_gene_reward_leaves_rank_based_planners_alone_and_moves_pldms`.
+  # What hides the effect at GRN-500's own scale is the reward *spread* there, about 380 nats,
+  # which saturates the softmax at both temperatures below under either reading. That is a
+  # property of the spread and has to be re-checked on the real task. Either way the
+  # `temperature` grid below is stated in log-reward units, so D-5 must be read in the new ones
+  # (BUILD report 019 2.3).
+  #
+  # This flag divides by the observation width, so it is a GRN-500 setting. A Maze2D-N or PushT-2
+  # task config must pass `planner.log_reward_per_gene=false` until the same measurement is made
+  # there; the value below is not task-aware (BUILD report 019 1.4).
+  log_reward_per_gene: true

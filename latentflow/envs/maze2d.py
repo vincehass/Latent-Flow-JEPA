@@ -15,10 +15,16 @@ Three things the sentence does not fix, and what this module does about them (D-
   cell is one unit, so "0.2 cell widths" is 0.2 units and the collision radius 0.08 is 8 % of a
   cell.
 * **The integrator.** An action applies an impulse to the velocity and the position follows the
-  velocity: `v <- damping * (v + 0.2 u + eps)`, `x <- x + v`, with `eps ~ N(0, 0.05 I)` and
-  `damping = 1.0` by default, i.e. none. Only the three stated constants then appear in the
-  dynamics; a damped point mass would need a fourth, unstated one. Restitution supplies the
-  dissipation: a wall hit flips the offending velocity component and scales it by 0.4.
+  velocity: `v <- damping * (v + 0.2 u + eps)`, `x <- x + v`. **D-40** (ESC-005 answered,
+  instruction 011) fixes the two readings the appendix leaves open: `N(0, 0.05 I)` is a
+  **standard deviation** of 0.05, and `damping = 0.8`, a fourth constant the appendix does not
+  state. Measured, those two together bring the drift of 50 idle steps from 2.89 cell widths to
+  1.07, just inside the one-cell success tolerance, which is what makes the end state carry any
+  information about the plan at all (`scripts/diagnose_maze_noise.py --mode drift`, DEV-005).
+  Restitution still supplies the rest of the dissipation: a wall hit flips the offending velocity
+  component and scales it by 0.4. Both readings remain switches -- `noise_is_variance=True` and
+  `damping=1.0` restore the literal text -- because ESC-005's alternative 1 (keep the stated
+  constants and report what they give) has to stay reproducible.
 * **"Rooms".** The medium maze has no labelled rooms, so a room here is a **quadrant** of the
   6x6 interior: the four 3x3 blocks, each intersected with the free cells. Every free cell then
   belongs to exactly one room, each of the four is internally connected (checked in the tests),
@@ -163,7 +169,12 @@ def _connected(cells) -> bool:
 # ------------------------------------------------------------------------------- dynamics
 @dataclass
 class MazeConfig:
-    """The stated constants. `damping` and `sigma_mode` are the two readings D-24 records."""
+    """The stated constants, plus the two readings D-40 fixes (ESC-005, instruction 011).
+
+    `damping=0.8` and `noise_is_variance=False` are the defaults Vincent accepted; both are
+    deviations from the literal appendix text (DEV-005) and both stay switchable, so that the
+    literal reading can still be measured.
+    """
 
     n_agents: int = 2
     horizon: int = HORIZON
@@ -172,8 +183,9 @@ class MazeConfig:
     velocity_noise: float = VELOCITY_NOISE
     collision_radius: float = COLLISION_RADIUS
     goal_tolerance: float = GOAL_TOLERANCE
-    damping: float = 1.0            # 1.0 = none; only the stated constants then act
-    noise_is_variance: bool = True  # "N(0, 0.05 I)": 0.05 is the variance, so sd = sqrt(0.05)
+    damping: float = 0.8            # D-40; 1.0 = none, which is the literal reading
+    noise_is_variance: bool = False  # D-40: "N(0, 0.05 I)" is read as a standard deviation of
+                                     # 0.05. True reads 0.05 as the variance, i.e. sd 0.2236.
     noise_scale_fn: object = None   # E7: action noise that depends on where the agent is
 
     @property
@@ -353,9 +365,41 @@ def _direction_index(step_rc) -> int:
     return NOOP
 
 
+def impulse_schedule(cfg: MazeConfig, forward_max: int = 8) -> tuple[int, int]:
+    """How many impulses to spend along a one-cell step, and how many braking it, under `cfg`.
+
+    With no damping this is closed form: `k` impulses of size `a` followed by `k` braking ones
+    move `a k^2` and leave the agent at rest, so `(2, 2)` moves 0.8 of a cell. D-40's damping of
+    0.8 breaks that, because each braking impulse is itself damped: `(2, 2)` then advances only
+    0.4147 cells and leaves the agent drifting **backwards** at -0.1037 cells per step, which is
+    why `goal_directed_plan` closed the distance on 25 of 40 noiseless episodes under the
+    answered constants instead of 40 of 40 (BUILD report 019 3.3).
+
+    So the pair is derived from the dynamics rather than hard-coded: simulate every
+    `(forward, brake)` with `forward <= forward_max`, keep those that land within a tenth of a
+    cell, and among them take the smallest residual velocity (ties to the fewest actions), so
+    that consecutive segments compose instead of inheriting a drift. If none lands that close --
+    the undamped case, where the reachable net displacements are 0.2, 0.8, 1.8, ... -- fall back
+    to the closest. Measured: `(2, 2)` at damping 1.0, the appendix's literal reading, and
+    `(3, 2)` at damping 0.8, which advances 0.9526 cells in five actions and ends at -0.038.
+    """
+    scored = []
+    for forward in range(1, forward_max + 1):
+        for brake in range(forward + 1):
+            vel = pos = 0.0
+            for u in [1] * forward + [-1] * brake:
+                vel = cfg.damping * (vel + cfg.impulse * u)
+                pos += vel
+            scored.append((abs(pos - 1.0), abs(vel), forward + brake, forward, brake))
+    close = [s for s in scored if s[0] <= 0.1]
+    best = min(close, key=lambda s: (s[1], s[2])) if close else min(scored)
+    return best[3], best[4]
+
+
 def goal_directed_plan(maze: Maze, state: MazeState, goals, rng: np.random.Generator,
                        epsilon: float = 0.1, horizon: int = HORIZON,
-                       impulses_per_cell: int = 2, max_stagger: int = 6) -> np.ndarray:
+                       impulses_per_cell: int | None = None, max_stagger: int = 6,
+                       cfg: MazeConfig | None = None) -> np.ndarray:
     """An open-loop plan per agent that aims at its goal, for data generation only (D-26).
 
     It is **not** an optimality oracle and no metric uses it: `R^star` on this task is the
@@ -368,11 +412,13 @@ def goal_directed_plan(maze: Maze, state: MazeState, goals, rng: np.random.Gener
     only on o_0 and the fixed graph".
 
     Construction: breadth-first path over free cells from each agent's start cell to its goal
-    cell, then `impulses_per_cell` impulses along each one-cell step followed by the same number
-    against it. With no damping, `k` impulses of size `a` followed by `k` braking impulses move
-    the agent `a k^2` and leave it at rest, i.e. 0.8 of a cell for `a = 0.2, k = 2`, so one cell
-    step costs four actions. The tail is no-ops; with `epsilon > 0` each action is replaced by a
-    uniform one with that probability, which keeps the plan distribution supported everywhere.
+    cell, then a forward burst along each one-cell step followed by a braking burst against it.
+    How long each burst is comes from `impulse_schedule(cfg)`, which derives it from the impulse
+    and the damping rather than assuming the undamped arithmetic -- `(2, 2)` with no damping,
+    `(3, 2)` at D-40's 0.8. Passing `impulses_per_cell` overrides both counts with one number,
+    which is the pre-D-40 behaviour and is kept for the tests that pin it. The tail is no-ops;
+    with `epsilon > 0` each action is replaced by a uniform one with that probability, which
+    keeps the plan distribution supported everywhere.
 
     Each agent waits a uniform `0..max_stagger` no-ops before it sets off. Without that, agents
     whose shortest paths cross arrive at the crossing together and the collision freezes the
@@ -382,6 +428,10 @@ def goal_directed_plan(maze: Maze, state: MazeState, goals, rng: np.random.Gener
     n = state.pos.shape[0]
     goals = np.asarray(goals, dtype=float).reshape(n, 2)
     plan = np.full((horizon, n), NOOP, dtype=int)
+    if impulses_per_cell is None:
+        forward, brake = impulse_schedule(cfg if cfg is not None else MazeConfig())
+    else:
+        forward = brake = int(impulses_per_cell)
     for i in range(n):
         start_cell = maze.cell_of(state.pos[i])[0]
         goal_cell = maze.cell_of(goals[i])[0]
@@ -391,7 +441,7 @@ def goal_directed_plan(maze: Maze, state: MazeState, goals, rng: np.random.Gener
         for a, b in pairwise(path):
             move = _direction_index((b[0] - a[0], b[1] - a[1]))
             back = {1: 2, 2: 1, 3: 4, 4: 3}.get(move, NOOP)
-            actions += [move] * impulses_per_cell + [back] * impulses_per_cell
+            actions += [move] * forward + [back] * brake
         actions = actions[:horizon]
         plan[:len(actions), i] = actions
     if epsilon > 0:

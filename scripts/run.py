@@ -112,6 +112,10 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
     that VERIFY report 011 note 2 asks for and goes into the record's `extra`.
     """
     action_sizes = (n_genes + 1,)
+    # D-39 (ESC-006 answered, instruction 011): every method on GRN-500 is scored by the same
+    # model reward. It is a no-op for every rank-based planner and not for PLDM's MPPI, so it is
+    # read once here and passed to all of them rather than only where it changes a number.
+    per_gene = bool(cfg.get("planner", {}).get("log_reward_per_gene", False))
     if method in ("lf_gfn", "lf_gfn_product", "lf_joint"):
         variant = {"lf_gfn": "centralised", "lf_gfn_product": "product",
                    "lf_joint": "joint"}[method]
@@ -120,8 +124,6 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         pcfg = type(pcfg)(**{**pcfg.__dict__, "action_sizes": action_sizes,
                              "horizon": horizon, "latent_dim": model.cfg.latent_dim})
         tb = TBTrainConfig(steps=tb_steps)
-        # ESC-006: off by default, so the committed default is the appendix's literal reward.
-        per_gene = bool(cfg.get("planner", {}).get("log_reward_per_gene", False))
         planner, history = fit_amortised_gfn(model, pool_z, x_star, pcfg, tb,
                                              generator=generator, per_gene=per_gene)
         tail = history[-20:]
@@ -161,7 +163,8 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                       "logz_onpolicy_gap_per_beta")
         curves = {k: [float(h[k]) for h in history]
                   for k in curve_keys if all(k in h for h in history)}
-        return (gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator),
+        return (gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator,
+                            per_gene=per_gene),
                 diag, planner, curves)
     m = cfg.get("method", {})
     if method == "lf_cem":
@@ -173,19 +176,22 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                          smoothing=float(m.get("smoothing", 0.1)),
                          variance_floor=float(m.get("variance_floor", 1e-3)),
                          execution="mean" if m.get("execute") == "mean" else "best_elite")
-        return cem_plan_fn(model, x_star, ccfg, generator=generator), {}, None, {}
+        return (cem_plan_fn(model, x_star, ccfg, generator=generator, per_gene=per_gene),
+                {"log_reward_per_gene": float(per_gene)}, None, {})
     if method == "lf_shoot":
         scfg = ShootingConfig(horizon=horizon, n_agents=1, space="categorical",
                               action_sizes=action_sizes,
                               n_shoots=int(m.get("n_shoots", 32)))
-        return shoot_plan_fn(model, x_star, scfg, generator=generator), {}, None, {}
+        return (shoot_plan_fn(model, x_star, scfg, generator=generator, per_gene=per_gene),
+                {"log_reward_per_gene": float(per_gene)}, None, {})
     if method in BASELINES:
         # The external baselines have no phase 2: each paper's planner reads the frozen world
         # model directly, so there is no amortised policy to train and no history to record.
         # `app:cost`'s per-step time is still measured the same way, by the timing harness.
         plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, n_genes,
-                                   generator=generator)
-        return plan_fn, {"phase2_steps": 0.0}, None, {}
+                                   generator=generator, per_gene=per_gene)
+        return plan_fn, {"phase2_steps": 0.0,
+                         "log_reward_per_gene": float(per_gene)}, None, {}
     raise ValueError(f"unknown method {method!r}; expected one of {METHODS}")
 
 
