@@ -20,6 +20,7 @@ printed as a warning, because a selection over one configuration is not a select
 import argparse
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,13 +28,14 @@ ROOT = Path(__file__).resolve().parents[1]
 from latentflow.utils.config import load_config
 from latentflow.utils.results import task_label
 from latentflow.utils.tuning import (
-    SELECTION_METRIC,
+    PLANNER_SELECTION_METRIC,
     config_overrides,
     load_tuning_records,
     non_finite_records,
+    rule_from_records,
     sample_configs,
     sampler_seed,
-    select_best,
+    select_best_by,
     selection_is_degenerate,
 )
 
@@ -44,7 +46,10 @@ def main() -> None:
     ap.add_argument("--task", required=True)
     ap.add_argument("--method", required=True)
     ap.add_argument("--results-root", default=None)
-    ap.add_argument("--metric", default=SELECTION_METRIC)
+    ap.add_argument("--metric", default=None,
+                    help="override the selection metric. By default the rule is read from the "
+                         "records themselves (extra.tune.selection_metric and its direction), so "
+                         "a world-model sweep and a planner sweep each get their own")
     ap.add_argument("--task-dir", default=None,
                     help="the results directory, if it is not the task's own label -- a smoke "
                          "run on 40 genes files under GRN-40")
@@ -73,28 +78,65 @@ def main() -> None:
             f"array is not the protocol's selection: it rewards whichever configurations "
             f"finished. Wait for the array, or pass --allow-incomplete and say so in the report.")
 
+    # The rule travels with the records (ESC-008): a world-model sweep is selected on D-18's
+    # phase-1 loss, lowest wins, and a planner sweep on the validation episode set's success rate,
+    # HIGHEST wins, with mean final distance breaking the tie. Reading it back rather than
+    # defaulting is what stops this script applying "lowest wins" to a success rate and returning
+    # the worst configuration in every cell with an ordinary-looking table above it.
+    rule = rule_from_records(records)
+    if args.metric is not None:
+        rule = replace(rule, metric=args.metric)
+    metric = rule.metric
+    if rule.metric == PLANNER_SELECTION_METRIC and any(
+            metric not in (r.get("metrics") or {}) for r in records):
+        raise SystemExit(
+            f"\nthese records are a planner sweep, so the protocol selects them on "
+            f"{PLANNER_SELECTION_METRIC!r} (ESC-008, instruction 014) -- and that metric is "
+            f"absent, because `success_rate` needs tau and tau needs D-29's greedy oracle "
+            f"calibrated on 200 validation episodes per seed, which has not been run (ESC-003 is "
+            f"closed on the method, not on the number). Do NOT select on the tie-break instead: "
+            f"mean final distance is not the pre-registered primary metric, and a cell selected "
+            f"on it would not be comparable with one selected on SR. Run the calibration, or get "
+            f"a ruling.")
+
     rows = []
     for r in records:
         tune = (r.get("extra") or {}).get("tune", {})
+        tb = (r.get("metrics") or {}).get(rule.tiebreak) if rule.tiebreak else None
         rows.append((tune.get("config_index"), r.get("seed"),
-                     (r.get("metrics") or {}).get(args.metric), r.get("git_dirty"),
-                     tune.get("chosen", {})))
-    rows.sort(key=lambda t: (t[2] is None, not math.isfinite(t[2] or math.nan), t[2]))
-    print(f"{args.method} on {args.task}: {len(records)} record(s), ranked by {args.metric}")
-    for idx, seed, value, dirty, _ in rows:
+                     (r.get("metrics") or {}).get(metric), r.get("git_dirty"),
+                     tune.get("chosen", {}), tb))
+    # The printed order must be the order the selection actually uses, tie-break included: a table
+    # that disagreed with the winner on a tie would read as a bug in the selection rather than in
+    # the printing, and SR over 50 episodes takes only 51 values, so ties are ordinary.
+    sign = -1.0 if rule.maximise else 1.0
+    tb_sign = -1.0 if rule.tiebreak_maximise else 1.0
+
+    def shown_rank(t: tuple) -> tuple:
+        value, tb = t[2], t[5]
+        finite = value is not None and math.isfinite(value)
+        tb_key = (math.inf if tb is None or not math.isfinite(tb) else tb_sign * tb)
+        return (value is None, not finite, sign * (value if finite else 0.0), tb_key,
+                math.inf if t[0] is None else int(t[0]))
+
+    rows.sort(key=shown_rank)
+    print(f"{args.method} on {args.task}: {len(records)} record(s), ranked by {metric} "
+          f"({'highest' if rule.maximise else 'lowest'} wins"
+          + (f", tie-break {rule.tiebreak}" if rule.tiebreak else "") + ")")
+    for idx, seed, value, dirty, _, _tb in rows:
         flag = "  DIRTY TREE" if dirty else ""
         shown = "missing" if value is None else f"{value:.6f}"
         if value is not None and not math.isfinite(value):
             flag += "  DIVERGED (ranked last)"
-        print(f"  config {idx!s:>3}  seed {seed!s:>4}  {args.metric} = {shown}{flag}")
+        print(f"  config {idx!s:>3}  seed {seed!s:>4}  {metric} = {shown}{flag}")
 
     # VERIFY report 017 / instruction 010 1: `select_best` ranks a non-finite metric last rather
     # than refusing, so a cell where most configurations diverged still selects. Say so out loud:
     # 19 diverged runs and one survivor is a selection over one configuration, not over 20.
-    diverged = non_finite_records(records, args.metric)
+    diverged = non_finite_records(records, metric)
     if diverged:
         print(f"\n  WARNING: {len(diverged)} of {len(records)} configurations have a non-finite "
-              f"{args.metric} (seeds {[r.get('seed') for r in diverged]}). They are ranked last, "
+              f"{metric} (seeds {[r.get('seed') for r in diverged]}). They are ranked last, "
               f"so the selection is effectively over the "
               f"{len(records) - len(diverged)} that converged. Say this in the report.")
 
@@ -105,24 +147,24 @@ def main() -> None:
     # metric no planner can move. Refused here, at the point where a whole array is selected,
     # rather than inside `select_best`, whose tie-break is the right answer for two configurations
     # that merely happen to score alike. ESC-008 is the open question.
-    identical = selection_is_degenerate(records, args.metric)
+    identical = selection_is_degenerate(records, metric)
     if identical is not None and len(records) > 1:
         raise SystemExit(
-            f"\nall {len(records)} configurations have the identical {args.metric} "
+            f"\nall {len(records)} configurations have the identical {metric} "
             f"({identical!r}), so this sweep distinguishes none of them and selecting would "
             f"return whichever sorts first. The search space varies keys the metric cannot see: "
             f"a planner block selected on a phase-1 metric. See ESC-008; fix the metric or the "
             f"search space, do not select.")
 
-    best = select_best(records, args.metric)
+    best = select_best_by(records, rule)
     chosen = ((best.get("extra") or {}).get("tune") or {}).get("chosen", {})
     print(f"\nselected: config "
           f"{((best.get('extra') or {}).get('tune') or {}).get('config_index')} "
-          f"(seed {best['seed']}), {args.metric} = {best['metrics'][args.metric]:.6f}")
+          f"(seed {best['seed']}), {metric} = {best['metrics'][metric]:.6f}")
     out = {"experiment": args.experiment, "task": args.task, "method": args.method,
-           "metric": args.metric, "selected_config_index":
+           "metric": metric, "selected_config_index":
                ((best.get("extra") or {}).get("tune") or {}).get("config_index"),
-           "selected_value": best["metrics"][args.metric],
+           "selected_value": best["metrics"][metric],
            "n_records": len(records), "expected_records": expected,
            "config_hash_of_winner": best.get("config_hash"), "chosen": chosen,
            "overrides": config_overrides(chosen)}

@@ -7,6 +7,20 @@ protocol:
   n_boot: 10000
   tuning_configs: 20
   tuning_budget_fraction: 0.5
+  # ESC-008, ruled by ORCHESTRATOR instruction 014: a planner configuration is selected on a
+  # VALIDATION episode set, not on a world-model metric. The world model's own selection stays
+  # `val_end_point_relative` (D-18); a planner grid moves nothing that metric measures, so every
+  # configuration scored identically to the last bit and "selection" was configuration 0 wearing
+  # a protocol's name (the four LF-GFN runs in BUILD report 022).
+  #
+  # 54321 is disjoint from `eval_seed` 12345, from the ten run seeds 0-9 and from the tuning
+  # seeds 100-119, so no episode a configuration is selected on is ever an episode it is scored
+  # on, and no tuning run's own seed can collide with it.
+  validation_seed: 54321
+  # Half of `episodes_per_seed`, matching `tuning_budget_fraction`: the selection runs have to
+  # stay inside the 20-configuration half-budget envelope (instruction 014 1). Scored by the
+  # true simulator, so these are real rollouts and this number is the cost.
+  validation_episodes: 50
 tune:
   # Set to a number 0..tuning_configs-1 to run that configuration of the method's `search_space`
   # at `tuning_budget_fraction` of the budget, with seed 100+j (`app:common`). null = a final run

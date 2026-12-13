@@ -34,6 +34,7 @@ import torch
 from latentflow.baselines import BASELINES, baseline_plan_fn, build_baseline
 from latentflow.data import load_grn_dataset
 from latentflow.envs.grn import sample_graph, start_state_pool
+from latentflow.envs.grn_split import CompositionalSplit
 from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
 from latentflow.eval.timing import (
     TimingConfig,
@@ -67,7 +68,8 @@ from latentflow.utils.device import describe_device, get_device
 from latentflow.utils.results import anonymise_path, save_result, task_label
 from latentflow.utils.seed import derive_seed, seed_everything
 from latentflow.utils.tuning import (
-    SELECTION_METRIC,
+    PLANNER_SELECTION,
+    WORLD_MODEL_SELECTION,
     config_overrides,
     grid_size,
     sample_configs,
@@ -298,6 +300,7 @@ def main() -> None:
     # exist and `slurm/fir_tune_array.sbatch` passed the index to nobody: see
     # `latentflow/utils/tuning.py`.
     tune_record = None
+    selection_rule = WORLD_MODEL_SELECTION if args.phase1_only else PLANNER_SELECTION
     data_seed = args.seed          # a final run's data and graph are its own seed's
     tune_index = cfg.get("tune", {}).get("config_index")
     if tune_index is not None:
@@ -326,7 +329,16 @@ def main() -> None:
                        "sampler_seed": sampler_seed(args.method, args.task),
                        "budget_fraction": fraction, "chosen": chosen,
                        "data_seed": data_seed, "run_seed": args.seed,
-                       "selection_metric": SELECTION_METRIC}
+                       # ESC-008 / instruction 014. The rule follows from whether this run has a
+                       # planner at all: a --phase1-only sweep varies the world model and is
+                       # selected on D-18's phase-1 metric, and anything that trains a planner is
+                       # selected on the validation episode set. Branching on that, rather than on
+                       # the method name, is what makes the two sweeps' rules impossible to mix up
+                       # -- and it treats an LF planner grid and a baseline's joint grid alike,
+                       # which instruction 014 asks for.
+                       "selection_metric": selection_rule.metric,
+                       "selection_maximise": selection_rule.maximise,
+                       "selection_tiebreak": selection_rule.tiebreak}
         print(f"[run] tuning configuration {tune_index} of {len(configs)}: {chosen}")
 
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
@@ -528,9 +540,29 @@ def main() -> None:
 
     # ------------------------------------------- phase 2 and the evaluation episodes
     stage(f"phase 1 done in {wm_seconds:.1f}s; building the task target and episodes")
-    target = make_grn_target(graph, pool, int(cfg["eval_seed"]), horizon=horizon,
-                             n_cells=n_cells, micro_steps=micro_steps)
-    episodes = make_grn_episodes(pool, int(cfg["eval_seed"]), n_episodes=n_episodes,
+    # ESC-008, ruled by instruction 014: a tuning run is scored on a VALIDATION episode set, not
+    # on the test episodes. Two separate reasons, and both matter.
+    #  * Selection. A planner configuration chosen on the episodes it is later reported on is
+    #    chosen on the test set, which is the one thing the protocol cannot allow.
+    #  * Cost. The selection runs have to stay inside the 20-configuration half-budget envelope,
+    #    so a tuning run evaluates `validation_episodes` (50) and not `episodes_per_seed` (100).
+    # `validation_seed` is disjoint from `eval_seed`, from the ten run seeds and from the tuning
+    # seeds, so no episode is ever in both sets.
+    if tune_record is not None:
+        episode_seed = int(protocol["validation_seed"])
+        n_eval_episodes = args.episodes or (SMOKE["episodes"] if args.smoke
+                                            else int(protocol["validation_episodes"]))
+        # The validation target must be an ADMISSIBLE composition. The test target is deliberately
+        # a held-out one -- that is what tab:cipe's seen/unseen gap measures -- and selecting on a
+        # held-out composition would tune against the compositions the paper reports as unseen.
+        target_split = (CompositionalSplit.load(split_file) if split_file is not None else None)
+    else:
+        episode_seed = int(cfg["eval_seed"])
+        n_eval_episodes = n_episodes
+        target_split = None
+    target = make_grn_target(graph, pool, episode_seed, horizon=horizon,
+                             n_cells=n_cells, micro_steps=micro_steps, split=target_split)
+    episodes = make_grn_episodes(pool, episode_seed, n_episodes=n_eval_episodes,
                                  n_cells=n_cells)
     n_pool = min(SMOKE["pool"] if args.smoke else 4096, len(train_data))
     pool_z = start_latents(model, train_data.o0[:n_pool].numpy(), device=device)
@@ -551,7 +583,7 @@ def main() -> None:
     if args.oracle_shoot:
         stage(f"diagnostic: oracle shooting over {args.oracle_shoot} plans per episode")
         oracle = evaluate_grn(episodes, _oracle_plan_fn(graph, target, args.oracle_shoot,
-                                                        int(cfg["eval_seed"]), horizon,
+                                                        episode_seed, horizon,
                                                         n_genes, micro_steps, n_cells),
                               graph, target, micro_steps=micro_steps, n_cells=n_cells)
 
@@ -641,6 +673,24 @@ def main() -> None:
         # So that a tuning record says which configuration it is without re-deriving it, and
         # `scripts/select_config.py` can rank the 20 from the files alone.
         extra["tune"] = tune_record
+        # The selection keys, under names that can only mean the validation episode set. The
+        # unprefixed `success_rate`/`distance_mean` above were computed on these same episodes,
+        # so these are not new measurements -- they are the same numbers under a name a selector
+        # cannot confuse with a test-set record. That is the point: `select_best` keys on
+        # `val_episode_*`, so a record scored on `eval_seed` can never be selected on by accident,
+        # whatever else goes wrong.
+        extra["tune"]["episode_set"] = "validation"
+        extra["tune"]["episode_seed"] = episode_seed
+        extra["tune"]["n_episodes"] = len(episodes)
+        metrics["val_episode_distance_mean"] = metrics["distance_mean"]
+        if "success_rate" in metrics:
+            metrics["val_episode_success_rate"] = metrics["success_rate"]
+        # When tau does not exist yet, `grn_metrics` leaves `success_rate` out rather than filling
+        # in a stand-in, so `val_episode_success_rate` is absent here too and `select_best` will
+        # refuse the sweep by name. That refusal is correct and is NOT to be worked around by
+        # selecting on the tie-break: tau is D-29's greedy oracle calibrated on 200 validation
+        # episodes per seed (ESC-003, closed), and that calibration has not been run. See the
+        # BUILD report for the dependency.
     if flops is not None:
         metrics["plan_call_flops"] = flops["per_call"]
         if "phase2_total" in flops:

@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,15 +35,23 @@ import numpy as np
 from latentflow.utils.seed import tuning_seed
 
 __all__ = [
+    "PLANNER_SELECTION",
+    "PLANNER_SELECTION_METRIC",
+    "PLANNER_SELECTION_TIEBREAK",
     "SAMPLER_BASE_SEED",
     "SELECTION_METRIC",
+    "WORLD_MODEL_SELECTION",
+    "WORLD_MODEL_SELECTION_METRIC",
+    "SelectionRule",
     "config_overrides",
     "grid_size",
     "load_tuning_records",
+    "rule_from_records",
     "sample_configs",
     "sampler_seed",
     "scale_budget",
     "select_best",
+    "select_best_by",
     "selection_is_degenerate",
     "tuning_seed",
 ]
@@ -54,6 +63,36 @@ SAMPLER_BASE_SEED = 20261212
 # D-18: configurations are compared on the validation **relative** end-point loss, which is
 # scale-free. `end_point_metrics` writes it; D-33 makes an empty split raise rather than report 0.
 SELECTION_METRIC = "val_end_point_relative"
+WORLD_MODEL_SELECTION_METRIC = SELECTION_METRIC
+
+# ESC-008, ruled by ORCHESTRATOR instruction 014: a PLANNER configuration is selected on a
+# validation episode set scored by the true simulator, using the task's primary pre-registered
+# metric -- success rate, with mean final distance as the tie-break. It cannot be selected on
+# `val_end_point_relative`: that is a phase-1 metric, the world model is frozen across a planner
+# grid, and so every configuration scores identically to the last bit (BUILD report 022).
+PLANNER_SELECTION_METRIC = "val_episode_success_rate"
+PLANNER_SELECTION_TIEBREAK = "val_episode_distance_mean"
+
+
+@dataclass(frozen=True)
+class SelectionRule:
+    """How one sweep's records are ranked: which metric, which way, and what breaks a tie.
+
+    Bundled rather than passed as three loose arguments because the direction belongs to the
+    metric: `val_end_point_relative` is a loss and `val_episode_success_rate` is a rate, and a
+    `maximise` flag that drifted away from its metric would select the WORST configuration in
+    every cell while every record, every count and every log still looked right.
+    """
+
+    metric: str
+    maximise: bool = False
+    tiebreak: str | None = None
+    tiebreak_maximise: bool = False
+
+
+WORLD_MODEL_SELECTION = SelectionRule(WORLD_MODEL_SELECTION_METRIC)
+PLANNER_SELECTION = SelectionRule(PLANNER_SELECTION_METRIC, maximise=True,
+                                  tiebreak=PLANNER_SELECTION_TIEBREAK)
 
 
 def sampler_seed(method: str, task: str) -> int:
@@ -115,21 +154,32 @@ def scale_budget(steps: int, fraction: float) -> int:
     return max(1, round(steps * float(fraction)))
 
 
-def select_best(records: Iterable[dict], metric: str = SELECTION_METRIC) -> dict:
-    """The winning record, by lowest `metric`. Ties go to the lowest `config_index`.
+def select_best(records: Iterable[dict], metric: str = SELECTION_METRIC,
+                maximise: bool = False, tiebreak: str | None = None,
+                tiebreak_maximise: bool = False) -> dict:
+    """The winning record, by best `metric`. Ties go to `tiebreak`, then to lowest `config_index`.
+
+    `maximise=False` -- the default, and the world model's rule -- means lowest wins, because
+    `val_end_point_relative` is a loss. A planner's rule is `maximise=True` on a success rate with
+    mean final distance breaking the tie (ESC-008); pass `PLANNER_SELECTION` rather than spelling
+    the three out, so the direction cannot drift away from the metric.
 
     Raises if any record lacks the metric. That is deliberate: a tuning array whose records are
     not all comparable has not tuned anything, and silently selecting over the subset that does
-    carry the metric would hide exactly the failure D-33 was written about.
+    carry the metric would hide exactly the failure D-33 was written about. The same goes for the
+    tie-break when a rule names one: a tie decided over the subset that happens to carry it is not
+    the protocol's tie-break.
     """
     rows = list(records)
     if not rows:
         raise ValueError("no tuning records to select from")
-    missing = [r.get("seed") for r in rows if metric not in (r.get("metrics") or {})]
-    if missing:
-        raise ValueError(
-            f"{len(missing)} of {len(rows)} tuning records have no {metric!r} "
-            f"(seeds {missing}); selection over a subset would not be the protocol's selection")
+    for name in (metric, tiebreak) if tiebreak else (metric,):
+        missing = [r.get("seed") for r in rows if name not in (r.get("metrics") or {})]
+        if missing:
+            raise ValueError(
+                f"{len(missing)} of {len(rows)} tuning records have no {name!r} "
+                f"(seeds {missing}); selection over a subset would not be the protocol's "
+                f"selection")
     # D-33 twice over. A record written before `end_point_metrics` learned to refuse an empty
     # split carries `val_end_point_relative: 0.0` for every configuration, and a zero relative
     # error reads as a perfect fit, so selection would silently return configuration 0. The
@@ -156,15 +206,62 @@ def select_best(records: Iterable[dict], metric: str = SELECTION_METRIC) -> dict
         idx = (r.get("extra") or {}).get("tune", {}).get("config_index")
         value = float(r["metrics"][metric])
         ok = math.isfinite(value)
+        # Negate to maximise, so `min` stays the single ordering and there is no second code path
+        # that could disagree with this one about ties or about where non-finite values rank.
+        ranked = (-value if maximise else value) if ok else 0.0
         # Non-finite ranks last wherever it sits in the list (VERIFY report 017). It cannot be
         # left in the comparison and relied on to lose: every comparison with NaN is False, so
         # `min` over tuples that begin with NaN keeps whichever came **first**, and a diverged
         # configuration 0 wins the selection. So the finiteness flag is the leading key and the
         # value itself is replaced by a finite placeholder when it is not finite, which keeps NaN
         # out of every comparison rather than hoping one of them goes the right way.
-        return (0 if ok else 1, value if ok else 0.0, math.inf if idx is None else int(idx))
+        second = 0.0
+        if tiebreak is not None:
+            raw = float(r["metrics"][tiebreak])
+            # A non-finite tie-break loses its tie rather than poisoning the comparison, for the
+            # same reason as above.
+            second = (math.inf if not math.isfinite(raw)
+                      else (-raw if tiebreak_maximise else raw))
+        return (0 if ok else 1, ranked, second, math.inf if idx is None else int(idx))
 
     return min(rows, key=key)
+
+
+def select_best_by(records: Iterable[dict], rule: SelectionRule) -> dict:
+    """`select_best` under a `SelectionRule`, so a caller names one rule instead of four fields."""
+    return select_best(records, metric=rule.metric, maximise=rule.maximise,
+                       tiebreak=rule.tiebreak, tiebreak_maximise=rule.tiebreak_maximise)
+
+
+def rule_from_records(records: Iterable[dict],
+                      default: SelectionRule = WORLD_MODEL_SELECTION) -> SelectionRule:
+    """The selection rule the runs themselves recorded, not the selector's own default.
+
+    `scripts/run.py` writes `extra.tune.selection_metric` and the direction into every tuning
+    record, so the rule travels with the data. Reading it back here means a selector cannot apply
+    the world model's "lowest wins" to a success rate, which would pick the WORST configuration in
+    every cell while the ranking, the counts and the printed table all looked ordinary.
+
+    Records that declare different rules are refused: they are not one sweep. Records that declare
+    none predate the field and fall back to `default`.
+    """
+    seen = set()
+    for r in records:
+        tune = (r.get("extra") or {}).get("tune") or {}
+        metric = tune.get("selection_metric")
+        if metric is None:
+            continue
+        seen.add((metric, bool(tune.get("selection_maximise", False)),
+                  tune.get("selection_tiebreak")))
+    if not seen:
+        return default
+    if len(seen) > 1:
+        raise ValueError(
+            f"these records declare {len(seen)} different selection rules ({sorted(seen)}), so "
+            f"they are not one sweep and ranking them together would compare configurations that "
+            f"were never comparable")
+    metric, maximise, tiebreak = seen.pop()
+    return SelectionRule(metric=metric, maximise=maximise, tiebreak=tiebreak)
 
 
 def selection_is_degenerate(records: Iterable[dict],

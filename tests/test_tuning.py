@@ -16,6 +16,8 @@ import pytest
 from latentflow.utils.config import load_config
 from latentflow.utils.seed import tuning_seed
 from latentflow.utils.tuning import (
+    PLANNER_SELECTION_METRIC,
+    PLANNER_SELECTION_TIEBREAK,
     SELECTION_METRIC,
     config_overrides,
     grid_size,
@@ -306,3 +308,64 @@ def test_the_world_model_block_is_tuned_once_and_no_lf_method_tunes_it():
                           ROOT / "configs/tasks/grn500.yaml", overrides=["seed=0"])
         assert cfg.get("search_space"), f"{baseline} lost its search space"
 
+
+
+def _planner_record(index: int, sr: float | None, distance: float) -> dict:
+    """A planner-sweep record: it declares the rule, as scripts/run.py writes it."""
+    rec = _record(index, 0.29459766032660406)      # the frozen world model's identical loss
+    rec["metrics"]["n_val_examples"] = 5000
+    rec["metrics"]["val_episode_distance_mean"] = distance
+    if sr is not None:
+        rec["metrics"]["val_episode_success_rate"] = sr
+    rec["extra"]["tune"].update(selection_metric=PLANNER_SELECTION_METRIC,
+                                selection_maximise=True,
+                                selection_tiebreak=PLANNER_SELECTION_TIEBREAK)
+    return rec
+
+
+def test_select_config_refuses_a_planner_sweep_while_tau_does_not_exist(tmp_path):
+    """ESC-008 names SR as the primary selection metric, and SR needs tau.
+
+    tau is D-29's greedy oracle calibrated on 200 validation episodes per seed. ESC-003 is closed
+    on the *method* and the number has never been computed, so `grn_metrics` leaves `success_rate`
+    out and `val_episode_success_rate` is absent. The refusal must name tau and must NOT quietly
+    fall through to the tie-break: mean final distance is not the pre-registered primary metric,
+    and a cell selected on it would not be comparable with one selected on SR.
+    """
+    cell = tmp_path / "t" / "GRN-500" / "lf_gfn"
+    cell.mkdir(parents=True)
+    for j in range(4):
+        rec = _planner_record(j, None, distance=10.0 + j)
+        (cell / f"seed_{tuning_seed(j)}.json").write_text(json.dumps(rec))
+    out = subprocess.run([sys.executable, str(ROOT / "scripts/select_config.py"),
+                          "--experiment", "t", "--task", "grn500", "--method", "lf_gfn",
+                          "--results-root", str(tmp_path)],
+                         check=False, capture_output=True, text=True, cwd=ROOT)
+    said = out.stderr + out.stdout
+    assert out.returncode != 0
+    assert "tau" in said and "ESC-008" in said
+    assert not (cell / "selected.json").exists(), "it must not write a selection it refused"
+
+
+def test_select_config_maximises_a_planner_sweep_once_the_success_rate_is_there(tmp_path):
+    """And the ranking it prints is the ranking it uses, not the reverse of it."""
+    cell = tmp_path / "t" / "GRN-500" / "lf_gfn"
+    cell.mkdir(parents=True)
+    rates = {0: 0.30, 1: 0.70, 2: 0.55, 3: 0.70}
+    distances = {0: 1.0, 1: 9.0, 2: 1.0, 3: 2.0}     # config 3 wins the tie with config 1
+    for j in range(4):
+        rec = _planner_record(j, rates[j], distances[j])
+        (cell / f"seed_{tuning_seed(j)}.json").write_text(json.dumps(rec))
+    out = subprocess.run([sys.executable, str(ROOT / "scripts/select_config.py"),
+                          "--experiment", "t", "--task", "grn500", "--method", "lf_gfn",
+                          "--results-root", str(tmp_path)],
+                         check=False, capture_output=True, text=True, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+    assert "highest wins" in out.stdout
+    selected = json.loads((cell / "selected.json").read_text())
+    assert selected["metric"] == PLANNER_SELECTION_METRIC
+    assert selected["selected_config_index"] == 3
+    assert selected["selected_value"] == 0.70
+    # the printed table is in selection order: the best configuration is listed first
+    listed = [ln for ln in out.stdout.splitlines() if ln.strip().startswith("config ")]
+    assert listed[0].split()[1] == "3"

@@ -2,7 +2,73 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-008 — instruction 013 froze the world model, and nothing left can select a planner configuration  [OPEN]
+## ESC-009 — ESC-008's answer selects planners on success rate, and success rate needs a τ nobody has computed  [OPEN]
+- Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_024_esc008.md`
+- Trigger: E-7 (a pre-registered element is blocked on unbudgeted compute) with an E-5 edge: if τ
+  is not calibrated, planner selection either does not happen or happens on a metric `app:metrics`
+  does not pre-register for it.
+- **The collision, in three lines.** Instruction 014 selects planner configurations on the task's
+  primary metric, SR. SR is `1[distance < τ]`. τ is defined by `app:metrics` as the threshold at
+  which the expert succeeds on 100 % of validation episodes, which D-29 settled as a **greedy
+  oracle over the true simulator, calibrated on 200 validation episodes per seed**. That
+  calibration has never been run, so no record in this repository carries `success_rate` at all —
+  `grn_metrics` leaves the key out rather than filling in a stand-in (D-33's rule), and
+  `scripts/select_config.py` now refuses a planner sweep by name.
+- So ESC-003 is closed on the **method** and open in practice on the **number**. Nothing was done
+  wrong: SR was never needed before, because until instruction 014 nothing selected on it and no
+  final table had been produced. Instruction 014 is what turned τ from a reporting input into a
+  **blocker on the final runs**.
+- **The wider fact, which BUILD checked while writing this and which is the real reason to act now:
+  the greedy oracle D-29 approved does not exist in the repository at all.** There is no script for
+  it (`ls scripts/` has no oracle or expert entry), no `tau` key in any config, and no `"tau"` in
+  any result file. `scripts/run.py --oracle-shoot` is a *different* thing — k uniformly drawn plans
+  scored by log reward, a diagnostic, not a greedy search over all 501 actions per step. So D-29,
+  approved 2026-12-12, is approved and unbuilt, and three pre-registered elements rest on it, not
+  one:
+  1. **τ**, and therefore every SR cell in the paper, and now this selection.
+  2. **`R̄*`**, and therefore the optimality-gap column of `tab:grn`.
+  3. **The expert half of the training data.** `app:tasks` says plans are "half uniformly at random
+     and half from the expert". Every shard generated so far is the uniform half: `--source` in
+     `scripts/gen_grn_data.py` takes `uniform`, `held_out_pairs` and `singles` and has no `expert`
+     choice at all, so GRN-500's training data is **100 % uniform** against a pre-registered 50/50.
+     `configs/tasks/grn500.yaml` declares `expert_fraction: 0.5` and **no code reads it** — a grep
+     over the repository finds that key in the config file and nowhere else. This is DEV-001's own
+     scope and it is a larger deviation than this escalation's selection question, because it
+     changes what every world model in the paper was trained on, including the 24 shards per seed
+     already generated and the tuning dataset counted in this same report.
+  BUILD is raising all three here rather than only the one that blocks it today, because they share
+  a single cause and a single fix, and because item 3 has to be decided before the final 10-seed
+  runs train on data that is half missing by the appendix's own definition.
+- What is needed, exactly: either (a) build the greedy oracle and schedule the τ calibration, or
+  (b) rule what planners are selected on until it lands — **and separately, a ruling on item 3
+  above**, which this escalation does not propose an answer to beyond flagging it.
+- Cost of (a), from ESC-003's own measured table, unchanged: greedy (w=1), 200 validation episodes
+  × 10 seeds = 2,000 episodes ≈ **1,440 CPU-h**. It is CPU, not GPU, so it does not compete with
+  the pilots for the h100 queue — and our cpu FairShare is 0.332 against 0.109 on gpu, so it is the
+  resource we can actually get. It is also needed anyway: τ gates every SR cell in the paper and
+  `R̄*` in the optimality gap, not only this selection.
+- Options for (b), if (a) cannot be scheduled in time:
+  1. **Select on mean final distance alone** — the tie-break instruction 014 already names, which
+     exists in every record today and needs no new compute. It is monotone in the same quantity SR
+     thresholds, so it ranks configurations sensibly; but it is not the pre-registered primary
+     metric, and the paper would have to say that planners were selected on distance and reported
+     on SR. BUILD can implement it in one line (`PLANNER_SELECTION` with the tie-break promoted).
+  2. **Calibrate τ on fewer episodes** — e.g. 50 per seed rather than 200, ≈360 CPU-h. It is the
+     same oracle and the same definition, just a looser estimate of the threshold; τ enters every
+     SR cell, so a noisier τ moves every SR number in the paper, not only the selection.
+  3. **Wait.** The planner grids are small (4, 4, 4, 4, 1), so the sweeps themselves are cheap and
+     fast; what waits is the *selection*, and behind it the 10-seed final runs for every LF row.
+- BUILD recommends **(a) and 1 together**: submit the τ calibration now, because it is CPU-side and
+  is needed for the paper regardless, and in the meantime do **not** select anything. If the
+  calibration slips past the point where the final runs must start, fall back to option 1 and say
+  so in the paper. BUILD has not implemented any fallback and will not without a ruling: quietly
+  selecting on the tie-break is exactly the substitution this file exists to prevent.
+- Work continuing meanwhile: yes. The world-model sweep does not depend on τ — it is selected on
+  D-18's `val_end_point_relative` — and it is running (job 10380929). The LF planner sweeps can
+  also be *run* before τ exists; only their selection is blocked. Instruction 014 §3 holds them
+  until the ESC-008 PR passes VERIFY in any case.
+
+## ESC-008 — instruction 013 froze the world model, and nothing left can select a planner configuration  [CLOSED]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_022_instruction-013.md`
 - Trigger: E-2 (a pre-registered element — `app:common`'s "selected on the validation split" — has
   no reading that does what instruction 013 asks of it).
@@ -53,9 +119,25 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   cannot be selected. The grids are small enough that this is not the critical path — after the
   freeze LF-GFN, LF-GFN-product and LF-Joint have 4 planner configurations each, LF-CEM 4 and
   LF-Shoot 1 — but it does block the final runs, which need a selected configuration.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **ORCHESTRATOR, 2026-12-13 (instruction 014): option 1, a
+  validation episode set.** Planner configurations are selected on start states and a target drawn
+  from `protocol.validation_seed` (54321), scored by the **true simulator**, on the task's primary
+  pre-registered metric — success rate — with mean final distance as the tie-break; the world model
+  stays frozen at its own D-18 selection, and a `--phase1-only` world-model sweep keeps D-18's
+  metric. The same rule applies to a baseline's planner hyper-parameters, so every method is
+  treated alike. `selection_is_degenerate` is kept as a guard. Recorded as **D-43** and **DEV-009**;
+  `docs/PAPER_TODO.md` #36. Implemented on `build/esc008-validation`.
+- **One thing BUILD is flagging rather than closing quietly.** The ruling is implemented and
+  cannot yet be executed. Success rate needs τ; τ is D-29's greedy oracle calibrated on 200
+  validation episodes per seed; **that calibration has never been run** (≈1,440 CPU-h, not in any
+  submitted job) — ESC-003 is closed on the *method*, not on the number. So `grn_metrics` leaves
+  `success_rate` out, `val_episode_success_rate` is absent from every record, and
+  `scripts/select_config.py` **refuses** a planner sweep by name. It deliberately does not fall
+  through to the tie-break: mean final distance is not the pre-registered primary metric, and a
+  cell selected on it would not be comparable with one selected on SR. **No LF planner sweep can be
+  selected until τ is calibrated or ORCHESTRATOR rules otherwise** — see `ESC-009`.
 
-## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [OPEN]
+## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [CLOSED]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_021_M2.2-fix.md`
 - Trigger: E-1 (access). The standing entry `PROTOCOL.md` §7 provides for.
 - **What is needed: please run `ssh -fN fir` on the Mac.** One Duo push, one multiplexed master
@@ -74,7 +156,11 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 - What is not blocked, and is what BUILD did instead: everything in this report -- VERIFY 019's
   blocking issue and its re-check, instruction 012's per-agent SR with its measurements, and the
   four addendum items -- plus the whole local test suite.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (Vincent/ORCHESTRATOR, date): **Vincent, 2026-12-13 — the master connection was reopened**
+  ("the fir master connection is up"), and ORCHESTRATOR instruction 014 §1 says this entry can be
+  closed. `slurm/fir_check.sh` has reported `master connection alive` at every check since. The
+  standing entry stays in this file, closed, because `PROTOCOL.md` §7 provides for it being reopened
+  the next time the 12-hour master expires rather than raised afresh.
 
 ## ESC-007 — ESC-005's answer fixes Maze2D-N at N=1 only; SR is a **joint** metric, so E6 and `tab:twoagent`'s Maze2D-2 column still read 0.000 for N >= 2  [CLOSED]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_019_esc-answers.md`

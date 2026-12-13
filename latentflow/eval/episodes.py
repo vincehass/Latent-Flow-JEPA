@@ -46,6 +46,7 @@ from ..envs.grn import (
     rollout_plan,
     sample_uniform_plan,
 )
+from ..envs.grn_split import CompositionalSplit
 from ..utils.seed import make_rng
 from .metrics import optimality_gap, success_rate
 
@@ -81,11 +82,34 @@ class GRNTarget:
 
 def make_grn_target(graph: GRNGraph, pool: np.ndarray, eval_seed: int, horizon: int = HORIZON,
                     n_cells: int = N_CELLS, micro_steps: int = MICRO_STEPS,
-                    n_agents: int = 1) -> GRNTarget:
-    """The task's `x*`: the end profile of one uniformly drawn, held-out target plan (D-19)."""
+                    n_agents: int = 1, split: CompositionalSplit | None = None,
+                    max_draws: int = 1000) -> GRNTarget:
+    """The task's `x*`: the end profile of one uniformly drawn, held-out target plan (D-19).
+
+    `split` constrains the target plan to the **training** side of the compositional split, by
+    redrawing until `plans_are_training` accepts it. That is wrong for the test target, which is
+    meant to be a held-out composition -- it is what `tab:cipe`'s seen/unseen gap measures -- and
+    right for the validation target a planner configuration is selected on (ESC-008, instruction
+    014): selecting on a held-out composition would tune against the very compositions the paper
+    reports as unseen. So it defaults to None and the test target is untouched; with a split, the
+    first draw is still the same draw, and only an inadmissible one costs a redraw.
+    """
     rng = make_rng(eval_seed, "grn-target-plan")
     start = draw_start_cells(pool, rng, n_cells)
     plan = sample_uniform_plan(rng, n_genes=graph.n_genes, horizon=horizon, n_agents=n_agents)
+    if split is not None:
+        for _ in range(max_draws):
+            if bool(split.plans_are_training(plan.reshape(1, -1))[0]):
+                break
+            plan = sample_uniform_plan(rng, n_genes=graph.n_genes, horizon=horizon,
+                                       n_agents=n_agents)
+        else:
+            # ~12 % of uniform plans are inadmissible, so 1,000 consecutive rejections cannot
+            # happen by chance; it would mean the split and the plan shape disagree. Raising beats
+            # returning an inadmissible target that selection would then quietly use.
+            raise RuntimeError(
+                f"no admissible target plan in {max_draws} draws from seed {eval_seed}: "
+                "the compositional split and the plan shape disagree")
     cells, _ = rollout_plan(graph, plan, make_rng(eval_seed, "grn-target-exec"), x0=start,
                             micro_steps=micro_steps, n_cells=n_cells)
     return GRNTarget(x_star=profile(cells), plan=plan, start_cells=start)
