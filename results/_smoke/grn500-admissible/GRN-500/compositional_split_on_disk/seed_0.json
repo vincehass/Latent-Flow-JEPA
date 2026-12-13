@@ -8,12 +8,12 @@
     "split_sha256": "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
   },
   "config_hash": "66ae38d57573",
-  "created": "2026-12-12T12:19:02-0700",
+  "created": "2026-12-13T06:32:56-0700",
   "device": "cpu",
   "experiment": "grn500-admissible",
   "git_dirty": false,
-  "git_sha": "51327b5daa9d848f2739f03c613260f43d9863c5",
-  "host": "login2",
+  "git_sha": "b78ff0a15abc10e5e0fb6fedf295390ffe3a36e1",
+  "host": "fc30556",
   "index_kind": "seed",
   "method": "compositional_split_on_disk",
   "metrics": {
@@ -53,7 +53,7 @@
   },
   "seed": 0,
   "slurm_array_task_id": null,
-  "slurm_job_id": null,
+  "slurm_job_id": "10367137",
   "task": "GRN-500",
-  "wall_time_s": 0.4783773422241211
+  "wall_time_s": 17.164467334747314
 }

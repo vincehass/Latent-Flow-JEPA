@@ -24,6 +24,7 @@ from latentflow.eval import (
     collision_rate,
     count_flops,
     de_gene_f1,
+    de_gene_f1_from_mean,
     de_genes,
     effective_rank,
     f1_from_masks,
@@ -31,6 +32,7 @@ from latentflow.eval import (
     nashconv,
     nashconv_from_samplers,
     optimality_gap,
+    predicted_population_from_mean,
     success_grn,
     success_maze,
     success_maze_per_agent,
@@ -569,3 +571,93 @@ def test_the_per_agent_flags_agree_with_the_environment_s_own_scoring():
     assert success(state, goals, 0.5) is False
     assert success_maze_per_agent(state.pos[None], goals[None], 0.5).tolist() == \
         [per_agent_success(state, goals, 0.5).tolist()]
+
+
+# --------------------------------------------- D-38 option (a): DE-gene F1 for a point output
+def test_the_predicted_population_is_the_mean_plus_the_controls_own_residuals():
+    """Instruction 013's option (a), exactly as worded.
+
+    The synthetic population must have the predicted mean and the control population's spread:
+    that is the whole construction, and it is what makes the column a statement about the mean.
+    """
+    rng = np.random.default_rng(3)
+    control = rng.normal(loc=5.0, scale=2.0, size=(32, 7))
+    mean = np.arange(7, dtype=float)
+    pred = predicted_population_from_mean(mean, control)
+
+    assert pred.shape == control.shape                      # 32 synthetic cells, D-14
+    assert np.allclose(pred.mean(axis=0), mean)             # the predicted mean, exactly
+    # The control's own within-condition spread. Stated as "the shift is constant per gene",
+    # which is the exact claim: re-deriving the residuals through `pred.mean(axis=0)` recomputes a
+    # mean that is 1e-15 rather than 0, so bit-equality there would be a statement about
+    # floating-point summation and not about the construction.
+    # Stated as "the shift is constant per gene", which is the claim that matters: it is what
+    # makes the rank-sum test see two samples identical up to a location shift. Checked to a
+    # tolerance, not bit-exactly -- `(mean + (c - c.mean())) - c` rounds differently from row to
+    # row, by up to 8.9e-16 here, so bit-equality would be a statement about floating-point
+    # summation rather than about the construction.
+    shift = pred - control
+    assert np.allclose(shift, shift[0], atol=1e-12)
+    assert np.allclose(shift[0], mean - control.mean(axis=0), atol=1e-12)
+    assert np.allclose(pred - pred.mean(axis=0), control - control.mean(axis=0), atol=1e-12)
+    with pytest.raises(ValueError, match="gene counts differ"):
+        predicted_population_from_mean(np.zeros(3), control)
+
+
+def test_a_predicted_mean_equal_to_the_control_mean_calls_no_de_genes():
+    """The degenerate case that says the construction is not inventing signal.
+
+    If the model predicts the control mean, its synthetic population *is* the control population,
+    so no gene can be differentially expressed against it and the F1 is 1.0 only when the truth
+    also says nothing responded.
+    """
+    rng = np.random.default_rng(4)
+    control = rng.normal(size=(32, 20))
+    pred = predicted_population_from_mean(control.mean(axis=0), control)
+    assert np.allclose(pred, control)
+    assert not de_genes(pred, control).any()
+    # truth says nothing responded either: both sets empty, F1 = 1.0 by definition
+    assert de_gene_f1_from_mean(control.mean(axis=0), control, control) == pytest.approx(1.0)
+
+
+def test_the_f1_from_a_mean_agrees_with_scoring_the_population_directly():
+    """`de_gene_f1_from_mean` must be exactly `de_gene_f1` on the synthesised population.
+
+    Only the *predicted* population is synthesised; the ground-truth set is still called on the
+    real perturbed cells, as pre-registered. This pins that the two paths cannot drift apart.
+    """
+    rng = np.random.default_rng(5)
+    control = rng.normal(size=(32, 30))
+    truth = control + np.concatenate([np.full(10, 3.0), np.zeros(20)])
+    mean = control.mean(axis=0) + np.concatenate([np.full(8, 3.0), np.zeros(22)])
+    assert de_gene_f1_from_mean(mean, truth, control) == de_gene_f1(
+        predicted_population_from_mean(mean, control), truth, control)
+
+
+def test_option_a_behaves_as_a_threshold_on_the_mean_shift_and_saturates():
+    """The property the paper has to disclose (`docs/PAPER_TODO.md` #35).
+
+    The predicted population is the control population plus a constant per gene, so the two
+    samples the rank-sum test compares are identical up to that shift and its p-value is a
+    deterministic, monotone function of the shift. Measured at 32 cells and 500 genes
+    (`scripts/diagnose_de_f1.py`, `results/_smoke/de-f1-threshold/`): a lone responding gene needs
+    1.125 control sd to be called, all 500 responding need 0.605, and the p-value floors at
+    6.212e-12 from a shift of 2.6 sd upward -- so two methods whose predicted shifts both exceed
+    that are indistinguishable in this column. This test pins the shape of that behaviour, not the
+    constants, which belong to the record.
+    """
+    rng = np.random.default_rng(6)
+    control = rng.normal(size=(32, 50))
+
+    def called(shift: float) -> bool:
+        mean = np.zeros(50)
+        mean[0] = shift
+        return bool(de_genes(predicted_population_from_mean(mean, control), control)[0])
+
+    assert not called(0.5)                 # a half-sd shift is invisible
+    assert called(2.0)                     # a two-sd shift is called
+    # monotone: once called, never uncalled by shifting further
+    shifts = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 5.0]
+    flags = [called(s) for s in shifts]
+    assert flags == sorted(flags), dict(zip(shifts, flags, strict=True))
+
