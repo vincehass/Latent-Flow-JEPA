@@ -166,3 +166,17 @@ def test_the_single_cpu_template_appends_no_array_index(tmp_path):
     body = [ln for ln in (root / "slurm" / "fir_cpu_one.sbatch").read_text().splitlines()
             if ln.strip() and not ln.lstrip().startswith("#")]
     assert not any("SLURM_ARRAY_TASK_ID" in ln for ln in body)
+
+
+@pytest.mark.parametrize("template", ["fir_gpu_probe.sbatch", "fir_cpu_one.sbatch"])
+def test_the_worktree_templates_pin_pythonpath_to_the_checkout_they_run_from(template):
+    """Both new templates are submitted from a git worktree, so that the queued 8-hour pilot's
+    checkout is left alone. `latentflow` is installed editable into the shared venv with a finder
+    pinned to the main checkout, so without PYTHONPATH an `import latentflow` from a worktree
+    resolves to whatever branch that other checkout happens to be on -- and the record's git_sha
+    would name a commit whose library code never ran. That is a provenance bug that no result
+    would show.
+    """
+    body = (REPO / "slurm" / template).read_text()
+    assert 'export PYTHONPATH="$PWD' in body
+

@@ -20,6 +20,12 @@ source slurm/fir.env
 module load StdEnv/2023 python/3.11.5 cuda/12.6
 source "$VENV/bin/activate"
 export LF_DEVICE=cuda
+# Run the code checked out HERE, not wherever the editable install points. These two templates
+# are meant to be submitted from a git worktree, so that the queued 8-hour pilot's checkout is
+# left alone; `latentflow` is installed editable into the shared venv with a finder pinned to the
+# main checkout, so without this `import latentflow` would resolve to that other branch and the
+# record's git_sha would name a commit whose library code never ran.
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
 DET_FLAG=""
