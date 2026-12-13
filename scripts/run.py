@@ -271,6 +271,11 @@ def main() -> None:
                          "$SCRATCH_DIR/wm_cache, then data/wm_cache")
     ap.add_argument("--no-wm-cache", action="store_true",
                     help="train phase 1 here and neither read nor write the shared cache")
+    ap.add_argument("--phase1-only", action="store_true",
+                    help="train (or load) the world model, measure its end-point metrics, write "
+                         "the record and stop. The world-model tuning sweep of instruction 013: "
+                         "no planner is built and no episode is evaluated, so the record cannot "
+                         "carry a planner's reward even by accident.")
     ap.add_argument("--smoke", action="store_true",
                     help="cut every budget and write under results/_smoke/")
     ap.add_argument("--dry-run", action="store_true", help="resolve config and exit")
@@ -468,6 +473,45 @@ def main() -> None:
                     "wm_train_seconds": wm_seconds, "method_that_trained_it": args.method}
             wm_path = save_world_model(args.wm_cache, spec, model, meta)
             stage(f"phase 1 cached at {anonymise_path(wm_path)}")
+
+    # ---------------------------------------------------- the world-model sweep (instruction 013)
+    # For each (task, seed) the five LF methods share ONE world model, so the `world_model` block
+    # is tuned once rather than five times, and -- D-18 -- on the world model's own validation
+    # end-point loss. Stopping here is what makes "never on a planner's reward" structural instead
+    # of a promise: no planner is constructed, no episode is evaluated, and the record holds no
+    # planner metric that a selection rule could reach for. It is also most of the saving, since
+    # phase 2 and the 100 episodes are skipped for every one of the sweep's configurations.
+    if args.phase1_only:
+        metrics = {
+            **({"val_end_point": val["end_point"],
+                "val_end_point_relative": val["end_point_relative"]} if val else {}),
+            "train_end_point": train_ep["end_point"],
+            "train_end_point_relative": train_ep["end_point_relative"],
+            "wm_train_seconds": wm_seconds, "wm_steps": wm_out["steps"],
+            "n_train_examples": len(train_data), "n_val_examples": len(val_data),
+        }
+        extra = {"device_report": device_report({"world_model": model}), "phase1_only": True,
+                 "wm_history_tail": wm_out["history"][-5:],
+                 "world_model_cache": {
+                     "key": wm_key, "enabled": use_cache, "hit": cached is not None,
+                     "root": anonymise_path(cache_root(args.wm_cache)) if use_cache else None,
+                     "trained_by": (cached or {}).get("method_that_trained_it")
+                     if cached is not None else args.method}}
+        if tune_record is not None:
+            extra["tune"] = tune_record
+        root = Path(args.results_root) if args.results_root else Path(
+            cfg.get("results_root", "results"))
+        if args.smoke:
+            root = root / "_smoke"
+        written = save_result(root, args.experiment, task_label(cfg), args.method, args.seed,
+                              metrics, cfg, device=describe_device(device),
+                              wall_time_s=time.time() - t0, extra=extra)
+        stage(f"phase 1 only: wrote {anonymise_path(written)}")
+        print(json.dumps({"result": str(written),
+                          **{k: metrics[k] for k in ("val_end_point_relative",
+                                                     "train_end_point_relative", "wm_steps")
+                             if k in metrics}}, indent=2))
+        return
 
     # VERIFY report 019 §3: phase 2 must not depend on whether phase 1 trained here or was
     # loaded from the shared cache. `train_world_model` advances the global torch RNG; a cache hit

@@ -34,6 +34,7 @@ from latentflow.utils.tuning import (
     sample_configs,
     sampler_seed,
     select_best,
+    selection_is_degenerate,
 )
 
 
@@ -96,6 +97,22 @@ def main() -> None:
               f"{args.metric} (seeds {[r.get('seed') for r in diverged]}). They are ranked last, "
               f"so the selection is effectively over the "
               f"{len(records) - len(diverged)} that converged. Say this in the report.")
+
+    # A sweep that distinguishes none of its configurations has not tuned anything, and
+    # `select_best`'s tie-break would quietly hand back configuration 0 with a protocol's name on
+    # it. Instruction 013 froze the world model and left each LF method's sweep varying its
+    # planner block alone, while the selection metric is `val_end_point_relative` -- a phase-1
+    # metric no planner can move. Refused here, at the point where a whole array is selected,
+    # rather than inside `select_best`, whose tie-break is the right answer for two configurations
+    # that merely happen to score alike. ESC-008 is the open question.
+    identical = selection_is_degenerate(records, args.metric)
+    if identical is not None and len(records) > 1:
+        raise SystemExit(
+            f"\nall {len(records)} configurations have the identical {args.metric} "
+            f"({identical!r}), so this sweep distinguishes none of them and selecting would "
+            f"return whichever sorts first. The search space varies keys the metric cannot see: "
+            f"a planner block selected on a phase-1 metric. See ESC-008; fix the metric or the "
+            f"search space, do not select.")
 
     best = select_best(records, args.metric)
     chosen = ((best.get("extra") or {}).get("tune") or {}).get("chosen", {})

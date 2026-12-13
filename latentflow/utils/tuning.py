@@ -33,9 +33,19 @@ import numpy as np
 # module re-exports it rather than writing a second.
 from latentflow.utils.seed import tuning_seed
 
-__all__ = ["SAMPLER_BASE_SEED", "SELECTION_METRIC", "config_overrides", "grid_size",
-           "load_tuning_records", "sample_configs", "sampler_seed", "scale_budget",
-           "select_best", "tuning_seed"]
+__all__ = [
+    "SAMPLER_BASE_SEED",
+    "SELECTION_METRIC",
+    "config_overrides",
+    "grid_size",
+    "load_tuning_records",
+    "sample_configs",
+    "sampler_seed",
+    "scale_budget",
+    "select_best",
+    "selection_is_degenerate",
+    "tuning_seed",
+]
 
 # One fixed base seed for the whole project. Changing it re-draws every method's grid, which
 # invalidates every tuning run, so it is a constant and not a config value.
@@ -155,6 +165,31 @@ def select_best(records: Iterable[dict], metric: str = SELECTION_METRIC) -> dict
         return (0 if ok else 1, value if ok else 0.0, math.inf if idx is None else int(idx))
 
     return min(rows, key=key)
+
+
+def selection_is_degenerate(records: Iterable[dict],
+                            metric: str = SELECTION_METRIC) -> float | None:
+    """The metric's value if every record carries the identical one, else None.
+
+    `select_best` breaks a tie by the lowest `config_index`, which is the right answer for two
+    configurations that happen to score alike. It is the wrong answer when **every** configuration
+    scores alike, because then the metric saw nothing the sweep varied and "selection" is just
+    "configuration 0" wearing a protocol's name.
+
+    Which is a live hazard, not a hypothetical one. Instruction 013 froze the world model and left
+    each LF method's sweep varying its planner block alone, while `SELECTION_METRIC` is
+    `val_end_point_relative` -- a phase-1 metric that no planner can move. Measured: four LF-GFN
+    configurations differing in `logz_lr` and `explore_eps` returned
+    `val_end_point_relative = 0.29459766032660406` to the last bit, sharing one world-model cache
+    key, while `tb_loss_final` ranged over 15.9-25.4. See ESC-008.
+
+    Non-finite values are ignored here: `select_best` already refuses a sweep in which every
+    record diverged, and that failure deserves its own message rather than this one.
+    """
+    values = {float(r["metrics"][metric]) for r in records
+              if metric in (r.get("metrics") or {})
+              and math.isfinite(float(r["metrics"][metric]))}
+    return values.pop() if len(values) == 1 else None
 
 
 def non_finite_records(records: Iterable[dict], metric: str = SELECTION_METRIC) -> list[dict]:
