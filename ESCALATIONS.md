@@ -26,7 +26,13 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   on a GPU partition is the time limit.** Whether shortening it works is genuinely open: the one job
   that ever got through was a 10-minute request that waited **2 h 38 m**, and the 20-minute probe has
   so far waited 1.9 h — less than that. It is the one thread still worth pulling, and it is also the
-  reason this escalation is about the *share* and not about job shape.
+  reason this escalation is about the *share* and not about job shape. **Pulled, 2026-12-14:** job
+  **10489063** asks for exactly the shape that worked — a **10-minute** limit — with the probe's step
+  counts cut to 60 phase-1 and 20 phase-2 steps so it finishes well inside. `probe_gpu_cost.py`
+  measures `wm_train_seconds / wm_steps` with setup counted separately, so even 60 steps yield a
+  per-step rate, biased high by warm-up, which is the safe direction for a budget. If it lands, the
+  phase-1 GPU rate instruction 015 §3 asks for can be reported from 10-minute slices while this
+  escalation is open.
 - **What it blocks.** Every GPU item in the plan: the world-model tuning sweep (20 tasks, 1 of
   which is queued), the G1 pilot, Main-1's 900 runs, Main-3, and the phase-1 GPU rate instruction
   015 §3 asks BUILD to report — which cannot be reported because no phase-1 training has ever
