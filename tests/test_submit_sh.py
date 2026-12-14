@@ -372,6 +372,37 @@ def test_the_chain_template_asks_for_the_signal_and_passes_the_chaining_flags(tm
     assert '$SCRATCH_DIR/state/${EXP}/${TASK}/${METHOD}/seed${SEED}' in text
 
 
+@pytest.mark.parametrize(("name", "script"), [("fir_gpu_chain.sbatch", "scripts/run.py"),
+                                              ("fir_gpu_pack.sbatch", "scripts/pack_runs.py")])
+def test_the_fir_chain_templates_exec_python_so_slurm_can_signal_it(name, script):
+    """Instruction 016 s7, after VERIFY report 031 note 1: parse the template and check.
+
+    `--signal=B:USR1@60` delivers to the batch *shell*. A shell defers a signal until its
+    foreground child exits, so Python never saw SIGUSR1 and the 60-second warning was thrown away;
+    the link still stopped cleanly, but only because SIGTERM at the kill does the same thing with
+    no warning at all, which leaves the periodic checkpoint as the only safety net. BUILD's own CLI
+    test passed throughout, because it sends SIGUSR1 to Python directly -- which is exactly why
+    this check has to be made against the template text.
+
+    `exec` is the remedy instruction 016 s7 prefers over a trap, because it removes the shell
+    rather than teaching it to forward: there is then nothing between Slurm and Python to defer
+    anything.
+    """
+    text = (REPO / "slurm" / name).read_text()
+    assert f"exec python {script}" in text, (
+        f"{name} runs python as a child of the batch shell, so --signal=B:USR1 never reaches it")
+    # and nothing live after it, or that code would silently never run. The exec'd command may
+    # span several lines with trailing backslashes, so the continuation is consumed first.
+    lines = text.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.strip().startswith(f"exec python {script}"))
+    i = start
+    while lines[i].rstrip().endswith("\\"):
+        i += 1
+    rest = [ln.strip() for ln in lines[i + 1:]]
+    assert not [ln for ln in rest if ln and not ln.startswith("#")], \
+        f"{name} has live code after the exec, which can never run: {rest!r}"
+
+
 def test_the_pack_kind_passes_its_item_list_through(tmp_path):
     """One allocation, several cached runs. The item list is one env var, so it must survive
     quoting: `lf_gfn:0 lf_cem:0` reaching the job as two items and not as one nonsense item."""

@@ -455,26 +455,18 @@ CHAIN_STEPS = 400          # long enough that the signal lands mid-training, sho
 CHAIN_EVERY = 50
 
 
-def _chain_cmd(data_root: Path, results_root: Path, state: Path,
-               wm_cache: Path | None = None) -> list:
-    # A cache directory of its own, NOT --no-wm-cache. run.py refuses that combination (VERIFY
-    # report 031 note 2): the phase-1 checkpoint is cleared the moment phase 1 completes and the
-    # cache is where the finished world model then lives, so a chain with the cache off retrains
-    # phase 1 in every link after the first. A per-test directory keeps the isolation that
-    # --no-wm-cache was here for, without turning off the mechanism the chain depends on.
-    # Keyed by the results root, so the chain's three links share one cache and the uninterrupted
-    # run compared against them does NOT. A single shared directory would make that comparison
-    # vacuous: the second link finishes phase 1 and caches it, and the "uninterrupted" run would
-    # then load those very weights instead of training its own, so the metrics would agree whether
-    # or not resumption works. A sibling of the results root rather than a directory inside it,
-    # because `rglob("seed_*.json")` over that tree is how the test checks that an interrupted
-    # link wrote no record.
-    cache = (wm_cache if wm_cache is not None
-             else results_root.parent / f"wm_cache_{results_root.name}")
+def _chain_cmd(data_root: Path, results_root: Path, state: Path) -> list:
+    # `--no-wm-cache`, deliberately. The chain must be shown to work with the cache off, both
+    # because that is the configuration VERIFY report 031 note 2 found broken and because a shared
+    # cache would make the comparison below vacuous: the link that finishes phase 1 would cache it,
+    # and the "uninterrupted" run compared against the chain would then load those very weights
+    # instead of training its own, so the metrics would agree whether or not resumption works.
+    # With the cache off there is nothing to share, and the only route from the first link to the
+    # second is the checkpoint -- which is the claim.
     return [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
             "--method", "lf_gfn", "--seed", "0", "--smoke", "--wm-steps", str(CHAIN_STEPS),
             "--tb-steps", "10", "--episodes", "2", "--data-root", str(data_root),
-            "--results-root", str(results_root), "--wm-cache", str(cache), "--skip-if-done",
+            "--results-root", str(results_root), "--no-wm-cache", "--skip-if-done",
             "--checkpoint-dir", str(state), "--checkpoint-every", str(CHAIN_EVERY),
             *TASK, "timing.timed_calls=5", "timing.warmup_calls=2", "device=cpu"]
 
@@ -516,6 +508,9 @@ def test_a_run_killed_mid_phase_1_resumes_and_lands_on_the_same_numbers(data_roo
     second = subprocess.run(_chain_cmd(data_root, chained_root, state),
                             cwd=ROOT, capture_output=True, text=True, check=False)
     assert second.returncode == 0, second.stdout[-3000:] + second.stderr[-3000:]
+    # Cleared by run.py once the RECORD exists, not by phase 1 when it finishes (instruction 016
+    # s7): until the record is written that state is the only thing between a killed link and an
+    # hour of retraining.
     assert not saved.exists(), "a finished run left a checkpoint behind for the next one to find"
     chained = json.loads((chained_root / "_smoke/e2e/GRN-60/lf_gfn/seed_0.json").read_text())
 
@@ -585,10 +580,7 @@ def test_two_tuning_configurations_do_not_share_a_checkpoint_directory(data_root
             [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
              "--method", "lf_gfn", "--seed", str(100 + index), "--smoke", "--phase1-only",
              "--wm-steps", "4", "--episodes", "1", "--data-root", str(data_root),
-             "--results-root", str(tmp_path / "res"),
-             # a cache of its own rather than --no-wm-cache, which run.py refuses alongside
-             # --checkpoint-dir (VERIFY report 031 note 2)
-             "--wm-cache", str(tmp_path / f"wm{index}"),
+             "--results-root", str(tmp_path / "res"), "--no-wm-cache",
              "--checkpoint-dir", str(state), "--checkpoint-every", "2",
              f"tune.config_index={index}", "tune.data_seed=0",
              *TASK, "timing.timed_calls=2", "timing.warmup_calls=1", "device=cpu"],
@@ -633,3 +625,61 @@ def test_a_link_with_no_time_for_the_episodes_stops_after_phase_1(data_root, tmp
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     record = json.loads((tmp_path / "_smoke/e2e/GRN-60/lf_gfn/seed_0.json").read_text())
     assert record["extra"]["world_model_cache"]["hit"] is True
+
+
+@requires_sergio
+def test_a_link_killed_in_phase_2_does_not_retrain_phase_1_without_the_cache(data_root, tmp_path):
+    """Instruction 016 s7, through the CLI, with the cache off -- the exact case VERIFY 031 saw.
+
+    `--no-wm-cache` used to be the one way to make a chain thrash forever. Phase 1 finished and
+    cleared its own state; the finished model lived only in the cache, which was off; so the next
+    link found nothing and trained phase 1 again from step 0, and so did every link after it. On an
+    H100 those 20,000 steps are 68 minutes, longer than any link's time limit, so the chain could
+    never get past phase 1 and would have spent the whole allocation writing no record.
+
+    Phase 1 now keeps its final state until the run's record exists. The observable is the resume
+    line: the second link must report `resumed from step N/N` for phase 1 rather than starting it.
+    Comparing weights or metrics would prove nothing, because a retrained phase 1 is seeded
+    identically and would reach the same numbers -- just an hour later.
+    """
+    import os
+    import signal
+    import time
+
+    state = tmp_path / "state"
+    results_root = tmp_path / "res"
+    wm_steps, tb_steps = 20, 400
+    cmd = [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+           "--method", "lf_gfn", "--seed", "0", "--smoke", "--wm-steps", str(wm_steps),
+           "--tb-steps", str(tb_steps), "--episodes", "2", "--data-root", str(data_root),
+           "--results-root", str(results_root), "--no-wm-cache", "--skip-if-done",
+           "--checkpoint-dir", str(state), "--checkpoint-every", "20",
+           *TASK, "timing.timed_calls=5", "timing.warmup_calls=2", "device=cpu"]
+
+    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True)
+    phase2 = state / "phase2" / "training_state.pt"
+    deadline = time.time() + 300
+    while not phase2.is_file() and proc.poll() is None and time.time() < deadline:
+        time.sleep(0.01)
+    assert phase2.is_file(), "phase 2 never checkpointed; the kill would not have landed there"
+    os.kill(proc.pid, signal.SIGUSR1)
+    first_out, first_err = proc.communicate(timeout=300)
+    assert proc.returncode == 0, first_out[-3000:] + first_err[-3000:]
+    # phase 2's own wording, which is `train_tb`'s and not `train_world_model`'s -- asserted
+    # exactly so that a kill landing in phase 1 instead could not pass this test
+    assert "[tb] stopping at step" in first_out, first_out[-2000:]
+    assert "phase 2 stopped on signal" in first_out, first_out[-2000:]
+    assert not list(results_root.rglob("seed_*.json")), "an interrupted link wrote a record"
+
+    # The point of the whole change: phase 1 is finished AND its state is still there.
+    phase1 = state / "phase1" / "training_state.pt"
+    assert phase1.is_file(), "phase 1 threw its state away, so the next link must retrain it"
+
+    second = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+    assert second.returncode == 0, second.stdout[-3000:] + second.stderr[-3000:]
+    assert f"resumed from step {wm_steps}/{wm_steps}" in second.stdout, second.stdout[-3000:]
+    assert list(results_root.rglob("seed_*.json")), "the finishing link wrote no record"
+    # and once the record exists the state is a trap, not a safety net, so it goes
+    assert not phase1.exists() and not phase2.exists(), \
+        "a finished run left its checkpoints behind"
