@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-14_016_instruction.md (ESC-011 short chained GPU jobs; ESC-010 pending Vincent)
+Latest instruction: reports/orchestrator/2026-12-14_017_instruction.md (LUMI becomes the GPU platform; all results by 3 Jan)
