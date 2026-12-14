@@ -252,3 +252,36 @@ def test_the_verdict_records_whether_only_signed_zero_differs(tmp_path):
     assert comparison["only_signed_zero"] is True
     assert comparison["gaps"]["pool"]["equal_once_signed_zero_is_normalised"] is True
     assert "spell zero two ways" in res.stderr
+
+
+@requires_sergio
+def test_dumping_the_arrays_gives_back_exactly_what_was_digested(tmp_path):
+    """The dump has to be the same arrays the record's digests describe, or it diagnoses nothing.
+
+    Seed 0 came back from LUMI differing in `edge_half`, `pool` and `steady_state` with every
+    summary statistic -- min, max, mean, sum, the first eight elements -- bit-identical and no
+    negative zero anywhere. Two digests cannot say how far apart the arrays are, only that they
+    are, so there is no honest way to write the magnitude into a report without dumping both sides
+    and subtracting. This test checks the dump is trustworthy for that: re-digesting a loaded
+    `.npy` must reproduce the sha the record carries. A dump that silently changed dtype or
+    C-ordering would make the subtraction a measurement of the dump.
+    """
+    import hashlib
+
+    dump = tmp_path / "arrays"
+    proc = _parity("--label", "ref", "--dump-arrays", str(dump), root=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    record = json.loads(_record(tmp_path, "ref-smoke").read_text())
+    digests = record["extra"]["digests"]
+
+    assert set(digests) == {p.stem for p in dump.glob("*.npy")}, "the dump skipped an array"
+    for name, want in digests.items():
+        got = np.load(dump / f"{name}.npy")
+        assert got.dtype.str == np.dtype(want["dtype"]).str, name
+        assert list(got.shape) == want["shape"], name
+        # the bytes alone: `digest` keeps dtype and shape as identity fields beside the hash,
+        # not inside it, so that a float32/float64 difference reads as what it is
+        h = hashlib.sha256(np.ascontiguousarray(got).tobytes())
+        assert h.hexdigest() == want["sha256"], (
+            f"{name} does not round-trip through the dump, so a diff taken from it would be "
+            f"measuring the dump and not the two clusters")

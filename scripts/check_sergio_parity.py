@@ -168,6 +168,14 @@ def main() -> int:
                     help="a 60-gene graph integrated for 20 micro-steps, for checking that this "
                          "script runs on a new cluster. NOT the parity check itself: the record "
                          "is labelled `<label>-smoke` and carries is_smoke.")
+    ap.add_argument("--dump-arrays", default=None, metavar="DIR",
+                    help="also write every array to DIR as <name>.npy. The record stores digests "
+                         "and summary statistics, which is enough to say THAT two platforms "
+                         "disagree and not WHERE: seed 0 came back differing in edge_half, pool "
+                         "and steady_state with every summary statistic bit-identical and no "
+                         "signed zero, and no element-wise magnitude can be recovered from two "
+                         "digests. Dumping both sides is the only way to put a number on it "
+                         "instead of guessing one. The directory is scratch, never committed.")
     ap.add_argument("--label", default=None,
                     help="how this platform is named in the record's path (default: the node's "
                          "hostname family, e.g. `lumi` or `fir`)")
@@ -183,6 +191,13 @@ def main() -> int:
     started = time.time()
     digests, arrays = collect(args.seed, args.task, workdir, smoke=args.smoke)
     elapsed = time.time() - started
+
+    if args.dump_arrays:
+        dump = Path(args.dump_arrays)
+        dump.mkdir(parents=True, exist_ok=True)
+        for name, a in arrays.items():
+            np.save(dump / f"{name}.npy", a)
+        print(f"[parity] dumped {len(arrays)} arrays to {anonymise_path(str(dump))}")
 
     # The versions are the point of the check: a mismatch is only interpretable next to them.
     import scipy

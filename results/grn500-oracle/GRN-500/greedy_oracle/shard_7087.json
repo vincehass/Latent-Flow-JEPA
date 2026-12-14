@@ -1,0 +1,85 @@
+{
+  "config": {
+    "cost_probe": 0,
+    "decision": "D-29",
+    "episode_count": 2,
+    "episode_seed": 54321,
+    "episode_set": "validation",
+    "episode_start": 174,
+    "episodes": 200,
+    "escalation": "ESC-009",
+    "expert": "greedy_one_step_lookahead",
+    "graph_seed": 7,
+    "horizon": 5,
+    "micro_steps": 1000,
+    "n_cells": 32,
+    "n_genes": 500,
+    "shoot_k": 10,
+    "task": "grn500",
+    "workdir": "$SCRATCH_DIR/grn_graph_oracle_7_87/grn_graph_oracle_7"
+  },
+  "config_hash": "cc7c06d3fe83",
+  "created": "2026-12-13T22:55:56-0700",
+  "device": "cpu",
+  "experiment": "grn500-oracle",
+  "extra": {
+    "per_episode": {
+      "distance": [
+        16.73314656847778,
+        17.367193816733657
+      ],
+      "distance_start": [
+        26.931855079146935,
+        26.783862223008892
+      ],
+      "log_reward": [
+        -279.99819408215967,
+        -301.61942106799177
+      ],
+      "log_reward_start": [
+        -725.3248180041724,
+        -717.3752755811229
+      ],
+      "plans": [
+        [
+          33,
+          156,
+          172,
+          259,
+          329
+        ],
+        [
+          156,
+          33,
+          259,
+          172,
+          329
+        ]
+      ]
+    }
+  },
+  "git_dirty": false,
+  "git_sha": "47893f0c3de336c0c4395b7f3102950d29c5e407",
+  "host": "fc30630",
+  "index_kind": "shard",
+  "method": "greedy_oracle",
+  "metrics": {
+    "R_star_seed": -290.8088075750757,
+    "cpu_seconds_per_episode": 1887.9668275000001,
+    "distance_max": 17.367193816733657,
+    "distance_mean": 17.05017019260572,
+    "distance_ratio_to_start": 0.6348298430679777,
+    "distance_start_mean": 26.857858651077912,
+    "log_reward_mean": -290.8088075750757,
+    "n_episodes": 2,
+    "plan_wall_seconds_per_episode": 1900.2973008155823,
+    "tau_seed": 17.36719381673366,
+    "wall_seconds_per_episode": 1903.774922966957,
+    "workers": 1
+  },
+  "seed": 7087,
+  "slurm_array_task_id": "787",
+  "slurm_job_id": "10508139",
+  "task": "GRN-500",
+  "wall_time_s": 3807.5498876571655
+}
