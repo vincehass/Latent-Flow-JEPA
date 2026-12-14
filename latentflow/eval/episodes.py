@@ -86,13 +86,23 @@ def make_grn_target(graph: GRNGraph, pool: np.ndarray, eval_seed: int, horizon: 
                     max_draws: int = 1000) -> GRNTarget:
     """The task's `x*`: the end profile of one uniformly drawn, held-out target plan (D-19).
 
+    "Held-out" is D-19's sense and is about the *plan*, not about the compositional split: the
+    target plan is never shown to any method, so `x*` is a profile no method has been trained to
+    reproduce. The test target is drawn **uniformly**, with no split constraint, so its own
+    composition may fall on either side of the D-22 holdout -- which is correct, because the
+    seen/unseen gap the paper reports is `tab:cipe`'s, measured by `cipe` over held-out **gene
+    pairs** under the world model alone (`latentflow/eval/metrics.py`). Nothing about that gap is
+    carried by the task's single target, and constraining the test target either way would not
+    change it. (Earlier wording here said the test target is "meant to be a held-out composition"
+    and that this is what `tab:cipe` measures. Both were wrong -- instruction 015 section 4,
+    VERIFY cycle 10.)
+
     `split` constrains the target plan to the **training** side of the compositional split, by
-    redrawing until `plans_are_training` accepts it. That is wrong for the test target, which is
-    meant to be a held-out composition -- it is what `tab:cipe`'s seen/unseen gap measures -- and
-    right for the validation target a planner configuration is selected on (ESC-008, instruction
-    014): selecting on a held-out composition would tune against the very compositions the paper
-    reports as unseen. So it defaults to None and the test target is untouched; with a split, the
-    first draw is still the same draw, and only an inadmissible one costs a redraw.
+    redrawing until `plans_are_training` accepts it. That is what the validation target a planner
+    configuration is selected on needs (ESC-008, instruction 014): selecting on a composition the
+    paper reports as unseen would tune against the holdout. So it defaults to None and the test
+    target is untouched; with a split, the first draw is still the same draw, and only an
+    inadmissible one costs a redraw.
     """
     rng = make_rng(eval_seed, "grn-target-plan")
     start = draw_start_cells(pool, rng, n_cells)

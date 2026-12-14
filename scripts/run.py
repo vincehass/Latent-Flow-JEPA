@@ -36,6 +36,7 @@ from latentflow.data import load_grn_dataset
 from latentflow.envs.grn import sample_graph, start_state_pool
 from latentflow.envs.grn_split import CompositionalSplit
 from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
+from latentflow.eval.calibration import load_calibration
 from latentflow.eval.timing import (
     TimingConfig,
     amortised_cost,
@@ -67,6 +68,10 @@ from latentflow.utils.config import apply_override, load_config
 from latentflow.utils.device import describe_device, get_device
 from latentflow.utils.results import anonymise_path, save_result, task_label
 from latentflow.utils.seed import derive_seed, seed_everything
+from latentflow.utils.selected_wm import (
+    load_world_model_selection,
+    refuse_hand_typed_world_model_overrides,
+)
 from latentflow.utils.tuning import (
     PLANNER_SELECTION,
     WORLD_MODEL_SELECTION,
@@ -88,6 +93,9 @@ from latentflow.utils.wm_cache import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+# `scripts/greedy_oracle.py`'s default --experiment: the calibration is a property of the
+# task, not of main1/main2, so every experiment reads the same one.
+ORACLE_EXPERIMENT = "grn500-oracle"
 LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
 METHODS = LF_METHODS + BASELINES
 SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
@@ -273,6 +281,16 @@ def main() -> None:
                          "$SCRATCH_DIR/wm_cache, then data/wm_cache")
     ap.add_argument("--no-wm-cache", action="store_true",
                     help="train phase 1 here and neither read nor write the shared cache")
+    ap.add_argument("--wm-selected", default=None,
+                    help="the --phase1-only sweep's selected.json. A planner sweep reuses the "
+                         "world model it names (instruction 015 4); by default the path is "
+                         "derived from --results-root, the experiment and the task, so it does "
+                         "not have to be passed. Only for tests and one-offs.")
+    ap.add_argument("--allow-wm-train-on-planner-sweep", action="store_true",
+                    help="let a planner sweep train phase 1 on a cache miss instead of refusing. "
+                         "The budget has 0 world-model trainings for a planner sweep, so a miss "
+                         "normally means the cache is gone or the tree moved, not that training "
+                         "is wanted. Needs a DEVIATIONS.md entry if it reaches a reported run.")
     ap.add_argument("--phase1-only", action="store_true",
                     help="train (or load) the world model, measure its end-point metrics, write "
                          "the record and stop. The world-model tuning sweep of instruction 013: "
@@ -294,14 +312,27 @@ def main() -> None:
              ROOT / f"configs/tasks/{args.task}.yaml", *args.extra_config]
     cfg = load_config(*files, overrides=[*args.overrides, f"seed={args.seed}"])
 
+    # Resolved here, not at the end, because two things are read from it before a single step is
+    # trained: the `--phase1-only` sweep's selected.json (instruction 015 4) and the greedy
+    # oracle's tau/R* calibration (ESC-009). A smoke run reads its own `_smoke` subtree for both.
+    results_root = Path(args.results_root) if args.results_root else Path(
+        cfg.get("results_root", "results"))
+    if args.smoke:
+        results_root = results_root / "_smoke"
+
     # ----------------------------------------------------- the tuning protocol (`app:common`)
     # 20 configurations per (method, task), config j at seed 100+j and half budget, selected on
     # validation. `tune.config_index` is null for a final run. Until M2.2 this block did not
     # exist and `slurm/fir_tune_array.sbatch` passed the index to nobody: see
     # `latentflow/utils/tuning.py`.
     tune_record = None
+    wm_selection = None
     selection_rule = WORLD_MODEL_SELECTION if args.phase1_only else PLANNER_SELECTION
     data_seed = args.seed          # a final run's data and graph are its own seed's
+    # The seed the world-model cache key carries. A final run and a --phase1-only sweep train
+    # their own phase 1, so it is the run's own seed; a planner sweep overwrites it below with
+    # the selected model's, which is the whole of instruction 015 4.
+    wm_spec_seed = args.seed
     tune_index = cfg.get("tune", {}).get("config_index")
     if tune_index is not None:
         tune_index = int(tune_index)
@@ -340,6 +371,37 @@ def main() -> None:
                        "selection_maximise": selection_rule.maximise,
                        "selection_tiebreak": selection_rule.tiebreak}
         print(f"[run] tuning configuration {tune_index} of {len(configs)}: {chosen}")
+        if not args.phase1_only:
+            # Instruction 015 4: a PLANNER sweep varies its planner block on top of the world
+            # model the --phase1-only sweep chose. It must reuse that model, not train its own --
+            # see latentflow/utils/selected_wm.py for the two failures that would otherwise be
+            # invisible. The refusal comes first, so a hand-typed world_model.* is reported
+            # instead of being silently overwritten by the selection below.
+            refuse_hand_typed_world_model_overrides(args.overrides)
+            wm_selection = load_world_model_selection(
+                results_root, args.experiment, task_label(cfg), args.task, args.wm_selected)
+            clash = sorted({o.split("=", 1)[0] for o in args.overrides}
+                           & {o.split("=", 1)[0] for o in wm_selection.overrides})
+            if clash:
+                raise SystemExit(
+                    f"the command line sets {clash}, which {wm_selection.source} also sets as "
+                    f"part of the selected phase-1 configuration. The selection would overwrite "
+                    f"it and the run would not be the one that was typed. Remove it, or re-run "
+                    f"the world-model sweep.")
+            for item in wm_selection.overrides:
+                apply_override(cfg, item)
+            # The seed in the world-model cache key is the SELECTED model's, not this planner
+            # configuration's 100+j. Keyed on 100+j every configuration misses and retrains:
+            # 20 trainings where the budget has 0.
+            wm_spec_seed = wm_selection.for_spec
+            print(f"[run] phase 1 fixed by {wm_selection.source}: config "
+                  f"{wm_selection.config_index} at seed {wm_selection.seed} "
+                  f"({wm_selection.metric}={wm_selection.value:.6f}); overrides "
+                  f"{list(wm_selection.overrides)}")
+            tune_record["world_model_selection"] = {
+                "source": wm_selection.source, "config_index": wm_selection.config_index,
+                "seed": wm_selection.seed, "metric": wm_selection.metric,
+                "value": wm_selection.value, "overrides": list(wm_selection.overrides)}
 
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
     seed_everything(args.seed)
@@ -433,10 +495,26 @@ def main() -> None:
          "split_file": str(task.get("split_file") or ""),
          "n_train": len(train_data), "n_val": len(val_data),
          "provenance": train_data.provenance},
-        args.seed, device)
+        wm_spec_seed, device)
     wm_key = cache_key(spec)
     use_cache = not args.no_wm_cache
     cached = load_world_model(args.wm_cache, spec, model) if use_cache else None
+    if wm_selection is not None and cached is None and not args.allow_wm_train_on_planner_sweep:
+        # Instruction 015 4 budgets a planner sweep at "0 new world-model trainings and 20 cache
+        # hits". A miss here is the one state that quietly breaks that: the run would train the
+        # selected configuration's phase 1 again, correctly but at 20x the cost, and the records
+        # would look identical to cache hits apart from `wm_cache.hit`. So it stops instead, and
+        # says which of the three things that can cause a miss to go and look at -- the key
+        # carries the git sha and the device, not just the configuration.
+        raise SystemExit(
+            f"a planner sweep found no cached world model for the configuration "
+            f"{wm_selection.source} selected (key {wm_key}" +
+            (", cache disabled by --no-wm-cache" if not use_cache else "") + "). The "
+            "--phase1-only sweep trained and cached it, so a miss means the cache root is not "
+            "the one that sweep wrote to, the tree has moved to another commit, or this run is "
+            "on a different device -- all three are in the key. Fix one of those; pass "
+            "--allow-wm-train-on-planner-sweep only if you mean to pay phase 1 per "
+            "configuration, and record it in DEVIATIONS.md.")
 
     def measure():
         v = (end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
@@ -552,9 +630,10 @@ def main() -> None:
         episode_seed = int(protocol["validation_seed"])
         n_eval_episodes = args.episodes or (SMOKE["episodes"] if args.smoke
                                             else int(protocol["validation_episodes"]))
-        # The validation target must be an ADMISSIBLE composition. The test target is deliberately
-        # a held-out one -- that is what tab:cipe's seen/unseen gap measures -- and selecting on a
-        # held-out composition would tune against the compositions the paper reports as unseen.
+        # The validation target must be an ADMISSIBLE composition: selecting on a composition the
+        # paper reports as unseen would tune against the D-22 holdout. The test target below is an
+        # unconstrained uniform draw and may fall on either side of it -- see `make_grn_target`,
+        # whose docstring used to claim otherwise (instruction 015 4).
         target_split = (CompositionalSplit.load(split_file) if split_file is not None else None)
     else:
         episode_seed = int(cfg["eval_seed"])
@@ -627,8 +706,21 @@ def main() -> None:
             flops["amortised"] = amortised_cost(flops["phase2_total"], flops["per_call"])
 
     stage("writing the result")
+    # ESC-009 / instruction 015: `tau` and `R*` are the greedy oracle's, read back from the one
+    # calibration record `scripts/greedy_oracle.py --pool` writes for this task. Absent it,
+    # `load_calibration` returns None, `grn_metrics` leaves `success_rate` and
+    # `optimality_gap_log` out, and the table cell stays \TBD. A default here would be the silent
+    # substitution ESC-009 exists to prevent, so there is none -- not even on a smoke run, which
+    # reads its own `_smoke` root and so finds no calibration unless one was written there.
+    calibration = load_calibration(results_root, ORACLE_EXPERIMENT, task_label(cfg))
+    if calibration is not None:
+        stage(f"calibration: tau={calibration.tau!r} R*={calibration.r_star!r} "
+              f"from {calibration.n_episodes} episodes of seeds {list(calibration.seeds)}")
     metrics = {
-        **grn_metrics(outcome),
+        **grn_metrics(outcome,
+                      tau=None if calibration is None else calibration.tau,
+                      reference_log_reward=(None if calibration is None
+                                            else calibration.r_star)),
         **({"val_end_point": val["end_point"],
             "val_end_point_relative": val["end_point_relative"]} if val else {}),
         "train_end_point": train_ep["end_point"],
@@ -691,6 +783,10 @@ def main() -> None:
         # selecting on the tie-break: tau is D-29's greedy oracle calibrated on 200 validation
         # episodes per seed (ESC-003, closed), and that calibration has not been run. See the
         # BUILD report for the dependency.
+    # Which calibration produced `tau` and `R*`, so a reviewer can tell a run scored under one
+    # threshold from a run scored under another without re-deriving either.
+    extra["calibration"] = (None if calibration is None else
+                            {**calibration.as_record(), "experiment": ORACLE_EXPERIMENT})
     if flops is not None:
         metrics["plan_call_flops"] = flops["per_call"]
         if "phase2_total" in flops:
@@ -702,10 +798,6 @@ def main() -> None:
         metrics["diagnostic_oracle_shoot_k"] = args.oracle_shoot
         extra["diagnostic_oracle_shoot"] = {k: np.asarray(v).tolist()
                                             for k, v in oracle.items() if k != "x_T"}
-    results_root = Path(args.results_root) if args.results_root else Path(
-        cfg.get("results_root", "results"))
-    if args.smoke:
-        results_root = results_root / "_smoke"
     path = save_result(results_root, args.experiment, task_label(cfg),
                        args.method + ("" if args.rule == "S" else "_ruleB"),
                        args.seed, metrics, cfg, device=describe_device(device),

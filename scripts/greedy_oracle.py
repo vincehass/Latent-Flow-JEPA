@@ -1,0 +1,280 @@
+#!/usr/bin/env python
+"""D-29's greedy oracle: calibrate `tau` and `R*`, and measure what an expert plan costs (ESC-009).
+
+Two modes.
+
+    # one seed: run the expert on this seed's validation episodes and store every episode
+    python scripts/greedy_oracle.py --task grn500 --seed 0 --episodes 200
+
+    # pool the seeds into the one calibration the eval code reads
+    python scripts/greedy_oracle.py --task grn500 --pool
+
+and one measurement mode that answers instruction 015 section 2 without calibrating anything:
+
+    python scripts/greedy_oracle.py --task grn500 --seed 0 --cost-probe 2 --shoot-k 10
+
+`tau` and `R*` are pooled over **all** validation episodes of **all** seeds, because
+`app:metrics` defines one threshold per task. The episodes are the **validation** set
+(`protocol.validation_seed`, with an admissible target -- ESC-008), never the test set: a
+threshold calibrated on the episodes the paper reports would be fitted to them.
+
+Instruction 015 sets the calibration size at 200 episodes x 10 seeds. That is deliberately larger
+than the 50 validation episodes a tuning run scores on: a threshold is a maximum over episodes,
+and a maximum keeps moving as episodes are added long after a mean has settled.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+from latentflow.envs.grn import (
+    profile,
+    rollout_plan,
+    sample_graph,
+    sample_uniform_plan,
+    start_state_pool,
+)
+from latentflow.envs.grn_split import CompositionalSplit
+from latentflow.eval import evaluate_grn, make_grn_episodes, make_grn_target
+from latentflow.eval.calibration import CALIBRATION_METHOD, calibrate, tau_from_distances
+from latentflow.eval.greedy_oracle import greedy_oracle_plan
+from latentflow.utils.config import load_config
+from latentflow.utils.results import anonymise_path, save_result, task_label
+from latentflow.utils.seed import make_rng
+
+ROOT = Path(__file__).resolve().parents[1]
+ORACLE_METHOD = "greedy_oracle"
+CALIBRATION_EPISODES = 200        # instruction 015 section 1
+CALIBRATION_SEEDS = tuple(range(10))
+
+
+def _plan_one(payload):
+    """One episode's expert plan, in a worker process.
+
+    Top-level so it pickles. Episodes are independent and every RNG here is derived from
+    `(eval_seed, tag, episode.index, step)`, never from a shared stream or from how many episodes
+    came before, so planning in parallel gives bit-identical plans to planning in series --
+    `tests/test_greedy_oracle.py::test_parallel_planning_matches_serial_planning_exactly` is the
+    check, because "it should be deterministic" is how a parallel rewrite usually stops being so.
+    """
+    graph, episode, x_star, horizon, micro_steps = payload
+    return episode.index, greedy_oracle_plan(graph, episode, x_star, horizon=horizon,
+                                             micro_steps=micro_steps)
+
+
+def expert_plans(graph, episodes, x_star, horizon: int, micro_steps: int,
+                 workers: int = 1) -> dict[int, np.ndarray]:
+    """`{episode index: plan}`. One greedy episode is ~500 rollouts, so this is the whole cost.
+
+    Parallel over episodes rather than over the 501 candidates at a step: an episode is coarse
+    enough that process startup is noise, and it needs nothing shared.
+    """
+    payloads = [(graph, ep, x_star, horizon, micro_steps) for ep in episodes]
+    if workers <= 1:
+        return dict(_plan_one(p) for p in payloads)
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        return dict(pool.map(_plan_one, payloads))
+
+
+def build_task(cfg: dict, seed: int, workdir: Path):
+    """The graph, start-state pool, validation target and validation episodes for one seed.
+
+    Mirrors `scripts/run.py`'s tuning branch: the same `validation_seed`, the same admissible
+    target, the same `make_grn_episodes`. It loads no dataset -- the expert reads the simulator,
+    not the shards -- which is why this runs without the 125 MB of `.npz` a training run needs.
+    """
+    task = cfg["task"]
+    n_genes, horizon = int(task["n_genes"]), int(task["horizon"])
+    micro_steps, n_cells = int(task["micro_steps"]), int(task.get("n_cells", 32))
+    graph = sample_graph(seed, n_genes=n_genes, mean_in_degree=int(task["mean_in_degree"]),
+                         workdir=workdir)
+    pool = start_state_pool(graph, seed, burn_in=micro_steps)
+    split_file = ROOT / task["split_file"] if task.get("split_file") else None
+    split = CompositionalSplit.load(split_file) if split_file is not None else None
+    episode_seed = int(cfg["protocol"]["validation_seed"])
+    target = make_grn_target(graph, pool, episode_seed, horizon=horizon, n_cells=n_cells,
+                             micro_steps=micro_steps, split=split)
+    return graph, pool, target, episode_seed, horizon, micro_steps, n_cells, n_genes
+
+
+def cost_probe(graph, pool, target, episodes, horizon, micro_steps, n_cells, n_genes,
+               shoot_k: int, n_plans: int, seed: int) -> dict:
+    """Seconds per plan for the three plan sources instruction 015 section 2 compares.
+
+    A uniform plan is the unit: it is what `scripts/gen_grn_data.py` writes today. The greedy
+    expert and the best-of-k shooting expert are the two candidates for the expert half of the
+    training data, and the point of measuring all three in one process is that they then share a
+    machine, a graph and a cell count, so the ratios are comparable.
+    """
+    x_star = np.asarray(target.x_star)
+    probe_episodes = episodes[:n_plans]
+
+    t0 = time.time()
+    for ep in probe_episodes:
+        rng = make_rng(seed, "cost-uniform", ep.index)
+        plan = sample_uniform_plan(rng, n_genes=n_genes, horizon=horizon)
+        rollout_plan(graph, plan, make_rng(seed, "cost-uniform-exec", ep.index),
+                     x0=ep.start_cells, micro_steps=micro_steps, n_cells=n_cells)
+    uniform_s = (time.time() - t0) / len(probe_episodes)
+
+    t0 = time.time()
+    for ep in probe_episodes:
+        rng = make_rng(seed, "cost-shoot", ep.index)
+        best_d = np.inf
+        for j in range(shoot_k):
+            plan = sample_uniform_plan(rng, n_genes=n_genes, horizon=horizon)
+            cells, _ = rollout_plan(graph, plan, make_rng(seed, "cost-shoot-exec", ep.index, j),
+                                    x0=ep.start_cells, micro_steps=micro_steps, n_cells=n_cells)
+            best_d = min(best_d, float(np.linalg.norm(profile(cells) - x_star)))
+    shoot_s = (time.time() - t0) / len(probe_episodes)
+
+    t0 = time.time()
+    for ep in probe_episodes:
+        greedy_oracle_plan(graph, ep, x_star, horizon=horizon, micro_steps=micro_steps)
+    greedy_s = (time.time() - t0) / len(probe_episodes)
+
+    # 17,500 expert plans per seed is half of GRN-500's 35,000 (30,000 train + 5,000 validation)
+    # at `expert_fraction: 0.5`; 11 seeds is the 10 run seeds plus tuning seed 100.
+    n_expert_plans, n_seeds = 17_500, 11
+    total = n_expert_plans * n_seeds
+    return {
+        "cost_probe_n_plans": len(probe_episodes),
+        "cost_probe_shoot_k": shoot_k,
+        "seconds_per_uniform_plan": uniform_s,
+        "seconds_per_shoot_plan": shoot_s,
+        "seconds_per_greedy_plan": greedy_s,
+        "shoot_over_uniform": shoot_s / uniform_s if uniform_s else float("nan"),
+        "greedy_over_uniform": greedy_s / uniform_s if uniform_s else float("nan"),
+        "projected_cpu_hours_uniform_all_seeds": total * uniform_s / 3600.0,
+        "projected_cpu_hours_shoot_all_seeds": total * shoot_s / 3600.0,
+        "projected_cpu_hours_greedy_all_seeds": total * greedy_s / 3600.0,
+    }
+
+
+def run_one_seed(args, cfg) -> Path:
+    workdir = Path(args.workdir or (ROOT / "scratch")) / f"grn_graph_oracle_{args.seed}"
+    (graph, pool, target, episode_seed, horizon, micro_steps, n_cells,
+     n_genes) = build_task(cfg, args.seed, workdir)
+    episodes = make_grn_episodes(pool, episode_seed, n_episodes=args.episodes, n_cells=n_cells)
+
+    t0 = time.time()
+    metrics: dict = {}
+    extra: dict = {}
+    if args.cost_probe:
+        metrics.update(cost_probe(graph, pool, target, episodes, horizon, micro_steps, n_cells,
+                                  n_genes, args.shoot_k, args.cost_probe, args.seed))
+        metrics["n_episodes"] = 0
+    else:
+        # Plan first (the expensive part, parallel), then execute through the SAME `evaluate_grn`
+        # every method is scored by -- under the episode's own execution noise, which the expert
+        # did not get to select against. See latentflow/eval/greedy_oracle.py on why that is what
+        # makes tau achievable rather than a winner's-curse artefact.
+        plans = expert_plans(graph, episodes, target.x_star, horizon, micro_steps, args.workers)
+        plan_seconds = time.time() - t0
+        outcome = evaluate_grn(episodes, lambda ep: plans[ep.index],
+                               graph, target, micro_steps=micro_steps, n_cells=n_cells)
+        d, lr = outcome["distance"], outcome["log_reward"]
+        metrics.update({
+            "n_episodes": len(d),
+            "distance_mean": float(d.mean()), "distance_max": float(d.max()),
+            "log_reward_mean": float(lr.mean()),
+            "distance_start_mean": float(outcome["distance_start"].mean()),
+            "distance_ratio_to_start": float(d.mean() / outcome["distance_start"].mean()),
+            # This seed's threshold alone. The one the eval code reads is the pooled `--pool`
+            # value; this is here so the per-seed spread is visible in the record.
+            "tau_seed": tau_from_distances(d),
+            "R_star_seed": float(lr.mean()),
+            "seconds_per_episode": (time.time() - t0) / max(len(d), 1),
+            # the planning half alone, which is what scales with the 501-action search
+            "plan_seconds_per_episode": plan_seconds / max(len(d), 1),
+            "workers": int(args.workers),
+        })
+        extra["per_episode"] = {k: np.asarray(v).tolist() for k, v in outcome.items()
+                                if k not in ("x_T",)}
+    wall = time.time() - t0
+    return save_result(
+        args.results_root, args.experiment, task_label(cfg), ORACLE_METHOD, args.seed, metrics,
+        {"task": args.task, "episodes": args.episodes, "episode_seed": episode_seed,
+         "episode_set": "validation", "horizon": horizon, "micro_steps": micro_steps,
+         "n_cells": n_cells, "n_genes": n_genes, "expert": "greedy_one_step_lookahead",
+         "decision": "D-29", "escalation": "ESC-009",
+         "cost_probe": int(args.cost_probe), "shoot_k": int(args.shoot_k),
+         "workdir": anonymise_path(workdir)},
+        "cpu", wall, extra or None)
+
+
+def pool_seeds(args, cfg) -> Path:
+    label = task_label(cfg)
+    folder = Path(args.results_root) / args.experiment / label / ORACLE_METHOD
+    paths = sorted(folder.glob("seed_*.json"))
+    records = [json.loads(p.read_text()) for p in paths]
+    records = [r for r in records if int(r["metrics"].get("n_episodes", 0)) > 0]
+    if not records:
+        raise SystemExit(
+            f"no greedy-oracle records with episodes in {folder}; run the per-seed mode first "
+            "(a --cost-probe record stores no episodes and cannot calibrate a threshold)")
+    short = sorted((int(r["seed"]), int(r["metrics"]["n_episodes"])) for r in records
+                   if int(r["metrics"]["n_episodes"]) < args.episodes)
+    if short and not args.allow_partial:
+        raise SystemExit(
+            f"these seeds have fewer than {args.episodes} episodes: {short}. A canary run (1 seed "
+            f"x 10 episodes, instruction 015 1) writes a record in exactly this place, and tau is "
+            f"a MAXIMUM over episodes -- pooling a canary would set the threshold from 10 episodes "
+            f"while the record claimed the calibration size. Re-run them at --episodes "
+            f"{args.episodes}, or pass --allow-partial and say so in DEVIATIONS.md.")
+    missing = sorted(set(CALIBRATION_SEEDS) - {int(r["seed"]) for r in records})
+    if missing and not args.allow_partial:
+        raise SystemExit(
+            f"seeds {missing} have no greedy-oracle record. tau is a maximum over episodes, so a "
+            "partial pool is a threshold calibrated on easier episodes than it claims. Re-run the "
+            "missing seeds, or pass --allow-partial and say so in DEVIATIONS.md.")
+    cal = calibrate(records)
+    print(f"[greedy-oracle] tau={cal.tau!r} R*={cal.r_star!r} over {cal.n_episodes} episodes "
+          f"of seeds {list(cal.seeds)}")
+    print(f"[greedy-oracle] per-seed tau: {list(cal.tau_per_seed)}")
+    return save_result(
+        args.results_root, args.experiment, label, CALIBRATION_METHOD, 0,
+        {"tau": cal.tau, "R_star": cal.r_star, "n_episodes": cal.n_episodes},
+        {"task": args.task, "seeds": list(cal.seeds), "episode_set": "validation",
+         "expert": "greedy_one_step_lookahead", "decision": "D-29", "escalation": "ESC-009",
+         "partial": bool(missing)},
+        "cpu", 0.0, {"tau_per_seed": list(cal.tau_per_seed),
+                     "source_records": [p.name for p in paths]})
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--task", default="grn500")
+    ap.add_argument("--experiment", default="grn500-oracle")
+    ap.add_argument("--seed", type=int, default=0, help="graph seed; the run seeds are 0-9")
+    ap.add_argument("--episodes", type=int, default=CALIBRATION_EPISODES)
+    ap.add_argument("--pool", action="store_true", help="pool the per-seed records into tau/R*")
+    ap.add_argument("--allow-partial", action="store_true",
+                    help="pool fewer than 10 seeds (needs a DEVIATIONS.md entry)")
+    ap.add_argument("--cost-probe", type=int, default=0, metavar="N",
+                    help="measure seconds per plan over N plans instead of calibrating")
+    ap.add_argument("--shoot-k", type=int, default=10,
+                    help="k for the best-of-k shooting expert in --cost-probe")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="plan this many episodes at once. One episode is about 500 rollouts of "
+                         "the true simulator, so a seed's 200 episodes are ~140 CPU-h in series "
+                         "and will not fit a queue slot; episodes are independent and seeded "
+                         "per index, so this changes the wall time and not the plans.")
+    ap.add_argument("--results-root", default=str(ROOT / "results"))
+    ap.add_argument("--workdir", default=None)
+    ap.add_argument("overrides", nargs="*")
+    args = ap.parse_args()
+
+    cfg = load_config(ROOT / "configs/base.yaml", ROOT / f"configs/tasks/{args.task}.yaml",
+                      overrides=args.overrides)
+    path = pool_seeds(args, cfg) if args.pool else run_one_seed(args, cfg)
+    print(f"[greedy-oracle] wrote {path}")
+
+
+if __name__ == "__main__":
+    main()

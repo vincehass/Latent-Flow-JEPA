@@ -1,0 +1,259 @@
+"""D-29's greedy oracle, and the `tau`/`R*` calibration it feeds (ESC-009, instruction 015).
+
+The expensive property -- that the expert beats a uniform plan -- is checked on a real small
+SERGIO graph. Everything about *how* `tau` is defined is checked on arrays, because the
+definition is where a wrong number would be invisible: a threshold that is off by one episode
+still looks like a threshold.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from latentflow.envs.grn import profile, rollout_plan, sample_graph, start_state_pool
+from latentflow.envs.sergio_loader import sergio_dir
+from latentflow.eval import evaluate_grn, make_grn_episodes, make_grn_target
+from latentflow.eval.calibration import (
+    CALIBRATION_METHOD,
+    Calibration,
+    calibrate,
+    load_calibration,
+    tau_from_distances,
+)
+from latentflow.eval.greedy_oracle import greedy_oracle_plan, greedy_oracle_plan_fn
+from latentflow.eval.metrics import success_rate
+from latentflow.utils.results import save_result
+
+has_clone = (sergio_dir() / "SERGIO" / "sergio.py").is_file()
+requires_sergio = pytest.mark.skipif(not has_clone, reason="SERGIO clone absent (docs/DATA.md)")
+
+ROOT = Path(__file__).resolve().parents[1]
+SMALL = {"n_genes": 60, "n_mr": 5, "mean_in_degree": 3, "n_cells": 5, "sampling_state": 3}
+MICRO = 20          # 1,000 in the real task; 20 keeps 61 candidates x 3 steps affordable here
+HORIZON = 3
+
+
+@pytest.fixture(scope="module")
+def small_task(tmp_path_factory):
+    graph = sample_graph(0, workdir=tmp_path_factory.mktemp("grn"), **SMALL)
+    pool = start_state_pool(graph, 0, burn_in=MICRO)
+    target = make_grn_target(graph, pool, 54321, horizon=HORIZON, n_cells=SMALL["n_cells"],
+                             micro_steps=MICRO)
+    episodes = make_grn_episodes(pool, 54321, n_episodes=2, n_cells=SMALL["n_cells"])
+    return graph, pool, target, episodes
+
+
+# ------------------------------------------------------------------ the expert itself
+@requires_sergio
+def test_greedy_plan_has_the_right_shape_and_legal_actions(small_task):
+    graph, _, target, episodes = small_task
+    plan = greedy_oracle_plan(graph, episodes[0], target.x_star, horizon=HORIZON,
+                              micro_steps=MICRO)
+    assert plan.shape == (HORIZON, 1)
+    assert plan.dtype == np.int64
+    assert np.all((plan >= 0) & (plan <= graph.n_genes)), "action outside 0..n_genes"
+
+
+@requires_sergio
+def test_greedy_plan_is_deterministic_given_the_episode(small_task):
+    """The expert reads the simulator, so it must still be a function of (graph, episode, x*)."""
+    graph, _, target, episodes = small_task
+    a = greedy_oracle_plan(graph, episodes[0], target.x_star, horizon=HORIZON, micro_steps=MICRO)
+    b = greedy_oracle_plan(graph, episodes[0], target.x_star, horizon=HORIZON, micro_steps=MICRO)
+    assert np.array_equal(a, b)
+
+
+@requires_sergio
+def test_greedy_expert_beats_a_uniform_plan(small_task):
+    """The whole point of an expert: it must get closer to `x*` than a plan drawn at random.
+
+    If this fails, `tau` calibrated from it would be *looser* than a random planner's own worst
+    case, and every method would score 100% success.
+    """
+    graph, _, target, episodes = small_task
+    x_star = np.asarray(target.x_star)
+    greedy = evaluate_grn(episodes, greedy_oracle_plan_fn(graph, x_star, horizon=HORIZON,
+                                                          micro_steps=MICRO),
+                          graph, target, micro_steps=MICRO, n_cells=SMALL["n_cells"])
+    rng = np.random.default_rng(0)
+    uniform_d = []
+    for ep in episodes:
+        for _ in range(5):
+            plan = rng.integers(0, graph.n_genes + 1, size=(HORIZON, 1))
+            cells, _ = rollout_plan(graph, plan, np.random.default_rng(1), x0=ep.start_cells,
+                                    micro_steps=MICRO, n_cells=SMALL["n_cells"])
+            uniform_d.append(float(np.linalg.norm(profile(cells) - x_star)))
+    assert greedy["distance"].mean() < float(np.mean(uniform_d))
+
+
+@requires_sergio
+def test_greedy_oracle_refuses_the_two_agent_task(small_task):
+    graph, _, target, episodes = small_task
+    with pytest.raises(ValueError, match="single-agent"):
+        greedy_oracle_plan(graph, episodes[0], target.x_star, horizon=HORIZON,
+                           micro_steps=MICRO, n_agents=2)
+
+
+# ------------------------------------------------------------------ what tau means
+def test_tau_is_the_smallest_threshold_that_succeeds_everywhere():
+    d = np.array([1.0, 2.0, 3.0])
+    tau = tau_from_distances(d)
+    assert success_rate(d < tau) == 1.0
+    # and nothing smaller does: the infimum itself fails the worst episode
+    assert success_rate(d < float(d.max())) < 1.0
+    assert tau > d.max()
+
+
+def test_tau_is_the_next_float_not_a_padded_maximum():
+    """A 1% or 1e-6 pad would be an invented number. The threshold is exactly nextafter(max)."""
+    d = np.array([0.5, 7.25])
+    assert tau_from_distances(d) == np.nextafter(7.25, np.inf)
+
+
+def test_tau_refuses_an_empty_or_diverged_episode_set():
+    with pytest.raises(ValueError, match="at least one"):
+        tau_from_distances([])
+    with pytest.raises(ValueError, match="non-finite"):
+        tau_from_distances([1.0, np.inf])
+
+
+def test_tau_is_pooled_over_seeds_not_averaged():
+    """One threshold per task (`app:metrics`), set by the hardest episode of any seed."""
+    records = [
+        {"seed": 0, "extra": {"per_episode": {"distance": [1.0, 2.0],
+                                              "log_reward": [-1.0, -4.0]}}},
+        {"seed": 1, "extra": {"per_episode": {"distance": [9.0], "log_reward": [-81.0]}}},
+    ]
+    cal = calibrate(records)
+    assert cal.tau == np.nextafter(9.0, np.inf)
+    assert cal.n_episodes == 3
+    assert cal.seeds == (0, 1)
+    # the per-seed thresholds are kept, and seed 0's is far below the pooled one
+    assert cal.tau_per_seed == (np.nextafter(2.0, np.inf), np.nextafter(9.0, np.inf))
+
+
+def test_r_star_is_the_mean_log_reward_over_every_episode():
+    records = [
+        {"seed": 0, "extra": {"per_episode": {"distance": [1.0, 2.0],
+                                              "log_reward": [-1.0, -4.0]}}},
+        {"seed": 1, "extra": {"per_episode": {"distance": [3.0], "log_reward": [-9.0]}}},
+    ]
+    # the mean over the 3 episodes, NOT the mean of the two per-seed means
+    assert calibrate(records).r_star == pytest.approx((-1.0 - 4.0 - 9.0) / 3)
+
+
+def test_calibrate_refuses_a_record_without_per_episode_arrays():
+    with pytest.raises(ValueError, match="per_episode.distance"):
+        calibrate([{"seed": 0, "metrics": {"distance_mean": 2.0}}])
+    with pytest.raises(ValueError, match="per_episode.log_reward"):
+        calibrate([{"seed": 0, "extra": {"per_episode": {"distance": [1.0]}}}])
+
+
+def test_calibrate_refuses_an_empty_pool():
+    with pytest.raises(ValueError, match="no greedy-oracle records"):
+        calibrate([])
+
+
+# ------------------------------------------------------------------ the loader the eval reads
+def test_load_calibration_is_none_before_the_oracle_has_run(tmp_path):
+    """ESC-009's state. `None` is not an error, and must not become a default tau."""
+    assert load_calibration(tmp_path, "grn500-oracle", "GRN-500") is None
+
+
+def test_load_calibration_round_trips_what_pooling_wrote(tmp_path):
+    cal = Calibration(tau=3.5, r_star=-12.25, n_episodes=2000, seeds=tuple(range(10)),
+                      tau_per_seed=tuple(float(i) for i in range(10)))
+    save_result(tmp_path, "grn500-oracle", "GRN-500", CALIBRATION_METHOD, 0,
+                {"tau": cal.tau, "R_star": cal.r_star, "n_episodes": cal.n_episodes},
+                {"seeds": list(cal.seeds)}, "cpu", 0.0,
+                {"tau_per_seed": list(cal.tau_per_seed)})
+    back = load_calibration(tmp_path, "grn500-oracle", "GRN-500")
+    assert back == cal
+
+
+def test_calibration_record_is_not_filed_under_a_method(tmp_path):
+    """It must not be picked up as if it were a method's seed results."""
+    path = save_result(tmp_path, "grn500-oracle", "GRN-500", CALIBRATION_METHOD, 0,
+                       {"tau": 1.0, "R_star": -1.0, "n_episodes": 1}, {"seeds": [0]}, "cpu", 0.0)
+    assert path.parent.name == CALIBRATION_METHOD == "calibration"
+    assert json.loads(path.read_text())["method"] == "calibration"
+
+
+# ------------------------------------------------------------------ parallel planning
+@requires_sergio
+def test_parallel_planning_matches_serial_planning_exactly(small_task):
+    """`--workers` must change the wall time and nothing else.
+
+    200 episodes a seed is ~140 CPU-h in series, so the calibration has to run in parallel; the
+    usual way a parallel rewrite goes wrong is that work-splitting reaches the RNG and the answers
+    drift by an amount too small to notice. Every draw here is keyed on the episode index and the
+    step, so this is exact equality, not a tolerance.
+    """
+    from scripts.greedy_oracle import expert_plans
+    graph, _, target, episodes = small_task
+    x_star = np.asarray(target.x_star)
+    serial = expert_plans(graph, episodes, x_star, HORIZON, MICRO, workers=1)
+    parallel = expert_plans(graph, episodes, x_star, HORIZON, MICRO, workers=2)
+    assert sorted(serial) == sorted(parallel) == [ep.index for ep in episodes]
+    for index in serial:
+        assert np.array_equal(serial[index], parallel[index]), f"episode {index} drifted"
+
+
+# ------------------------------------------------------------------ what --pool refuses
+def _oracle_record(root, seed: int, n_episodes: int) -> None:
+    from scripts.greedy_oracle import ORACLE_METHOD
+    rng = np.random.default_rng(seed)
+    d = rng.uniform(1.0, 2.0, size=n_episodes)
+    save_result(root, "grn500-oracle", "GRN-500", ORACLE_METHOD, seed,
+                {"n_episodes": n_episodes, "tau_seed": tau_from_distances(d)},
+                {"task": "grn500"}, "cpu", 1.0,
+                {"per_episode": {"distance": d.tolist(), "log_reward": (-d**2).tolist()}})
+
+
+def _pool(root, *extra):
+    return subprocess.run(
+        [sys.executable, "scripts/greedy_oracle.py", "--pool", "--results-root", str(root),
+         *extra],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+def test_pooling_refuses_a_canary_sized_record(tmp_path):
+    """The canary writes 10 episodes into exactly the place the calibration is read from.
+
+    tau is a maximum, so a 10-episode pool is a looser threshold than a 200-episode one, and the
+    record would still say `episode_set: validation` and carry a real git sha. This is the single
+    most likely way a wrong tau reaches a table.
+    """
+    for seed in range(10):
+        _oracle_record(tmp_path, seed, n_episodes=10)
+    out = _pool(tmp_path)
+    assert out.returncode != 0
+    assert "fewer than 200 episodes" in out.stdout + out.stderr
+    assert not (tmp_path / "grn500-oracle/GRN-500/calibration/seed_0.json").exists()
+
+
+def test_pooling_refuses_a_missing_seed(tmp_path):
+    for seed in range(9):
+        _oracle_record(tmp_path, seed, n_episodes=200)
+    out = _pool(tmp_path)
+    assert out.returncode != 0
+    assert "[9] have no greedy-oracle record" in out.stdout + out.stderr
+
+
+def test_pooling_writes_the_calibration_when_every_seed_is_complete(tmp_path):
+    for seed in range(10):
+        _oracle_record(tmp_path, seed, n_episodes=200)
+    out = _pool(tmp_path)
+    assert out.returncode == 0, out.stdout + out.stderr
+    cal = load_calibration(tmp_path, "grn500-oracle", "GRN-500")
+    assert cal is not None
+    assert cal.n_episodes == 2000
+    assert cal.seeds == tuple(range(10))
+    assert len(cal.tau_per_seed) == 10
+    # the pooled threshold is the largest of the per-seed ones, not their mean
+    assert cal.tau == max(cal.tau_per_seed)

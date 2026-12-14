@@ -2,8 +2,33 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-009 — ESC-008's answer selects planners on success rate, and success rate needs a τ nobody has computed  [OPEN]
+## ESC-009 — ESC-008's answer selects planners on success rate, and success rate needs a τ nobody has computed  [OPEN — parts 1–2 answered, part 3 open]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_024_esc008.md`
+- **Answer to parts 1 and 2 (τ and `R̄*`): ORCHESTRATOR, 2026-12-13 (instruction 015 §1) — option
+  (a), with option 1 as a dated fallback.** Recorded as **D-44**. Build the greedy oracle now and
+  do not block the sweeps on it. Implemented on branch `build/greedy-oracle`:
+  `latentflow/eval/greedy_oracle.py` (the expert), `latentflow/eval/calibration.py` (τ, `R̄*` and
+  the loader `run.py` reads), `scripts/greedy_oracle.py` (per-seed runs, `--pool`, and the
+  `--cost-probe` mode section 2 asks for). τ is `nextafter(max distance, +inf)` over 200 validation
+  episodes × 10 seeds; `R̄*` is the oracle's mean log reward. `scripts/select_config.py` still
+  refuses planner selection while τ is absent and no fallback has been added.
+  **Fallback, not yet in force:** if τ is not on main by G2 (Sun 3 Jan), select planners on mean
+  final distance (option 1), with a DEVIATIONS entry and a PAPER_TODO line, and ORCHESTRATOR
+  confirming in writing first.
+  **Cost, re-measured independently rather than taken from the escalation:** 1.019 CPU-s per
+  candidate at 500 genes and 32 cells, so 0.71 CPU-h per episode and **1,421 CPU-h** for 200 × 10 —
+  within 1 % of ESC-003's 1.03 CPU-s and of instruction 015's ~1,440. The budget line holds. One
+  consequence the escalation did not state: at 0.71 CPU-h per episode a single seed's 200 episodes
+  are ~142 CPU-h **in series**, which no queue slot fits, so the oracle plans episodes in parallel
+  (`--workers`); episodes are independent and seeded per index, and a test pins parallel output
+  bit-identical to serial.
+- **Part 3 (the expert half of the training data) remains OPEN and is Vincent's.** Instruction 015
+  §2: it changes what every world model in the paper trains on, so no shard is to be regenerated or
+  deleted until the ruling arrives, and the final 10-seed world-model training does not start. The
+  `--phase1-only` world-model sweep may continue as a tuning run. BUILD is measuring the three
+  numbers §2 asks for on the canary — the greedy oracle's CPU-h per plan as a data generator, the
+  cheaper best-of-k shooting expert's, and each one's cost for 17,500 expert plans × 11 seeds — and
+  still proposes no answer to part 3 itself.
 - Trigger: E-7 (a pre-registered element is blocked on unbudgeted compute) with an E-5 edge: if τ
   is not calibrated, planner selection either does not happen or happens on a metric `app:metrics`
   does not pre-register for it.
