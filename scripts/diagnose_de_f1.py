@@ -172,8 +172,14 @@ def main() -> None:
     print(f"\np-value floor (complete separation): {previous:.3e}, reached at a shift of "
           f"{saturation} control sd")
 
+    # The control source goes in the METHOD, not in the seed index: two runs that differ in what
+    # they measure must not sit in one directory as `seed_0` and `seed_1`, where a reader would
+    # take them for two seeds of one thing.
+    method = "option_a_predicted_mean_plus_control_residuals"
+    if args.real_controls:
+        method += f"_real_controls_graph{args.graph_seed}"
     path = save_result(args.results_root, "de-f1-threshold", f"GRN-{args.n_genes}",
-                       "option_a_predicted_mean_plus_control_residuals", args.seed,
+                       method, args.seed,
                        metrics, {"n_cells": args.n_cells, "n_genes": args.n_genes,
                                  "fdr": args.fdr,
                                  "controls": ("real GRN-500 unperturbed population"
