@@ -124,6 +124,26 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   BUILD has not run E1 and is not predicting its outcome — the point is that whichever way it comes
   out, the GRN-500 version of it cannot by itself support or refuse P3 while this holds. E1 is cheap
   and runs on the M1; the five Maze2D and PushT encoders are where the same probe keeps its meaning.
+- **One consequence BUILD is reporting and deliberately not acting on: τ's calibration may be
+  buying the same plan 200 times.** If the end point depends only on the knockout set, the oracle's
+  choice cannot depend on the episode except through the noise it scores candidates under. Measured
+  on a 60-gene graph at the task's own 1,000 micro-steps and horizon 5 — the same set-dominated
+  regime, with a 61-candidate search instead of 501 — six episodes produced **three distinct ordered
+  plans and exactly one distinct knockout set**, `{4, 19, 21, 31, 40}`, chosen by every episode. The
+  orderings differ; ordering moves the outcome by 0.3 % of the noise. The per-episode distances do
+  vary (4.15 to 4.91, spread 0.27), and **that spread is precisely what τ is a maximum over** — it
+  is the simulator's noise, not a difference between episodes.
+
+  So in principle a seed needs **one** search (0.488 CPU-h) and 200 cheap evaluations (3.43 CPU-s
+  each, 0.19 CPU-h), about **0.7 CPU-h instead of 97.5** — the whole calibration for ~7 CPU-h rather
+  than 975, a 140× saving. BUILD is **not** doing that: it changes how a pre-registered metric is
+  calibrated, which is E-5 and Vincent's; instruction 015 §1 released the 975 CPU-h explicitly
+  (option (a), D-44); CPU is not the scarce resource here (FairShare 0.29, and CPU jobs start within
+  minutes while ESC-011's GPU jobs do not start at all); and the 60-gene result may not carry to 501
+  candidates, where more near-equal candidates give noise more chances to flip the arg-min. The
+  calibration is submitted as pre-registered. The canary's two full-scale episodes are the first
+  real check, and the 1,000 chunk records will contain all 2,000 plans, so the question can be
+  answered from the calibration's own output rather than by spending anything to ask it.
 - **What it does not touch.** τ, `R̄*` and the greedy oracle are unaffected (the oracle searches
   actions step by step and its plan is still the best set it can reach greedily). SR, optimality
   gap, CIPE and DE-gene F1 stay computable and comparable. Main-2's conditions are single and
