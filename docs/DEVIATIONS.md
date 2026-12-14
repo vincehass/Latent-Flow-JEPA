@@ -359,9 +359,19 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   cheapest search that is one, costs **554**; the k ≈ 10 the instruction names costs **2,030**.
   D-29's greedy oracle as a generator costs **93,860 CPU-h**, 47× the whole go-ahead.
   The generator exists (`scripts/gen_grn_data.py --source expert`, tested) and is not used.
-- Effect on any number or prediction: the training distribution covers the action space more
-  uniformly and contains fewer high-reward end points than pre-registered, so **every GRN-500 world
-  model is fit on a lower-reward region than the appendix describes**, and the planners are asked to
+- Effect on any number or prediction, **measured rather than described**: the canary's 20 expert
+  plans and the 1,750 uniform plans of graph seed 0's first shard share the same graph, the same
+  `x_star` and the same unperturbed profile (checked: both identical to machine precision), so their
+  log rewards are comparable. The expert's median plan scores **−925.74** against the uniform
+  median's **−1,064.74** — **139 nats better, and at the 92.4th percentile of the uniform
+  distribution**. That gap is what the deviation removes from half of every seed's training set. In
+  the other direction, and worth stating because it bounds the claim: the best of 1,750 uniform
+  plans (−692.75) beats the best of 20 expert plans (−779.79), so the uniform stream does reach the
+  high-reward region — it just visits it 8 times in 100 instead of 50.
+
+  So the training distribution covers the action space more uniformly and reaches high-reward end
+  points far less often than pre-registered, and **every GRN-500 world model is fit on a lower-reward
+  region than the appendix describes**, and the planners are asked to
   extrapolate further than intended. This cuts the same way for all nine methods — equal treatment
   holds, since no method gets expert data — so it should not reorder `tab:grn`, and P1 and P2's
   comparisons stay internally valid. What it can change is the **level** of every GRN-500 number:
