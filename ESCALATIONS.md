@@ -93,6 +93,14 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
      how well they order interventions, because ordering moves the outcome by 0.3 % of the noise.
      `tab:grn`'s and `tab:twoagent`'s GRN columns still measure something — which *set* a method
      finds, which is a real difficulty — but not sequential credit assignment.
+- **The experiment to look at first, because it is the one that reads this latent directly.** E1
+  probes a frozen encoder for `z_i` against `z_s` on five GRN-500 graphs, and P3 rests on it. If the
+  end point does not depend on the start, nothing in the JEPA loss pushes `z_s` to carry the start:
+  the predictor can reach `z_T` from the plan alone, so a near-zero probe R² on `z_s` would be a
+  property of GRN-500's dynamics and not evidence about the partition, which is what P3 reads it as.
+  BUILD has not run E1 and is not predicting its outcome — the point is that whichever way it comes
+  out, the GRN-500 version of it cannot by itself support or refuse P3 while this holds. E1 is cheap
+  and runs on the M1; the five Maze2D and PushT encoders are where the same probe keeps its meaning.
 - **What it does not touch.** τ, `R̄*` and the greedy oracle are unaffected (the oracle searches
   actions step by step and its plan is still the best set it can reach greedily). SR, optimality
   gap, CIPE and DE-gene F1 stay computable and comparable. Main-2's conditions are single and
