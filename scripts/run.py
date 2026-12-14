@@ -25,6 +25,7 @@ import argparse
 import copy
 import json
 import os
+import signal
 import time
 from pathlib import Path
 
@@ -33,7 +34,8 @@ import torch
 
 from latentflow.baselines import BASELINES, baseline_plan_fn, build_baseline
 from latentflow.data import load_grn_dataset
-from latentflow.envs.grn import sample_graph, start_state_pool
+from latentflow.envs.grn_cache import cache_key as graph_cache_key
+from latentflow.envs.grn_cache import graph_spec, load_or_build
 from latentflow.envs.grn_split import CompositionalSplit
 from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
 from latentflow.eval.calibration import load_calibration
@@ -64,9 +66,10 @@ from latentflow.planners import (
     start_latents,
 )
 from latentflow.planners.train import TBTrainConfig, train_tb
+from latentflow.utils.checkpoint import Chaining, StopAfterStep, seconds_left
 from latentflow.utils.config import apply_override, load_config
 from latentflow.utils.device import describe_device, get_device
-from latentflow.utils.results import anonymise_path, save_result, task_label
+from latentflow.utils.results import anonymise_path, result_path, save_result, task_label
 from latentflow.utils.seed import derive_seed, seed_everything
 from latentflow.utils.selected_wm import (
     load_world_model_selection,
@@ -124,7 +127,7 @@ def build_world_model(cfg: dict, n_genes: int, horizon: int,
 
 
 def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
-                 n_genes: int, tb_steps: int, rule: str, generator):
+                 n_genes: int, tb_steps: int, rule: str, generator, chaining=None):
     """The method's planning call, plus whatever phase-2 history it produced.
 
     Returns `(plan_fn, diag, planner, curves)`. `diag` holds only numbers, because every metric is
@@ -145,7 +148,8 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                              "horizon": horizon, "latent_dim": model.cfg.latent_dim})
         tb = TBTrainConfig(steps=tb_steps)
         planner, history = fit_amortised_gfn(model, pool_z, x_star, pcfg, tb,
-                                             generator=generator, per_gene=per_gene)
+                                             generator=generator, per_gene=per_gene,
+                                             chaining=chaining)
         tail = history[-20:]
         diag = {"phase2_steps": len(history), "log_reward_per_gene": float(per_gene)}
         if tail:                      # `tb_steps=0` builds the planner without training it,
@@ -279,6 +283,37 @@ def main() -> None:
     ap.add_argument("--wm-cache", default=None,
                     help="where shared world models live; default $LF_WM_CACHE, then "
                          "$SCRATCH_DIR/wm_cache, then data/wm_cache")
+    # Instruction 016 §3 (ESC-011): Fir admits ~10-minute jobs and phase 1 is 68 minutes of H100
+    # time, so a run is spread over a chain of short jobs. Each one resumes the last one's state,
+    # and the batch sequence crosses the boundary intact, so the chain trains exactly what one
+    # uninterrupted run would (`tests/test_checkpoint_resume.py`).
+    ap.add_argument("--checkpoint-dir", default=None,
+                    help="where training state is saved and resumed from. One directory per RUN; "
+                         "phase 1 and phase 2 get subdirectories of it")
+    ap.add_argument("--checkpoint-every", type=int, default=200,
+                    help="save every N steps. At 0.2044 s a phase-1 step, 200 steps is ~41 s of "
+                         "work at risk and ~41 s between writes; only used with --checkpoint-dir")
+    # A chain is submitted as K links with `--dependency=afterany`, and K is an upper bound: the
+    # run usually finishes at link 3 of 6. Without this, links 4-6 would each find no checkpoint,
+    # train the whole thing again and overwrite the finished record with a fresh one -- the same
+    # numbers, but a later `created` and a different wall time, and three wasted GPU hours. With
+    # it they cost a few seconds each. It deliberately does not look at the checkpoint: a run
+    # that is done is done, and a stale checkpoint beside a finished record is not a reason to
+    # redo it (a finished run clears its own).
+    ap.add_argument("--skip-if-done", action="store_true",
+                    help="exit 0 without training if this run's result file already exists; for "
+                         "the trailing links of a --dependency=afterany chain")
+    ap.add_argument("--phase2-reserve", type=float, default=900.0,
+                    help="seconds phase 2 and the 100 episodes are assumed to need. A chained "
+                         "link with less than this left after phase 1 stops rather than starting "
+                         "them: the episodes cannot be resumed. Default 900 = the 14.3 measured "
+                         "minutes of a cached run, rounded up. Only used with --checkpoint-dir")
+    ap.add_argument("--graph-cache", default=None,
+                    help="where scripts/prepare_graph.py put the graph and the start-state pool; "
+                         "default $LF_GRAPH_CACHE, then $SCRATCH_DIR/graph_cache, then "
+                         "data/graph_cache")
+    ap.add_argument("--no-graph-cache", action="store_true",
+                    help="build the graph and the pool here even if a prepared one exists")
     ap.add_argument("--no-wm-cache", action="store_true",
                     help="train phase 1 here and neither read nor write the shared cache")
     ap.add_argument("--wm-selected", default=None,
@@ -319,6 +354,16 @@ def main() -> None:
         cfg.get("results_root", "results"))
     if args.smoke:
         results_root = results_root / "_smoke"
+
+    # The row this run writes: rule B is its own method row in `tab:grn`, so it is its own
+    # directory. `--phase1-only` writes under the bare method name (the sweep has no rule).
+    method_row = args.method if args.phase1_only else \
+        args.method + ("" if args.rule == "S" else "_ruleB")
+    if args.skip_if_done:
+        done = result_path(results_root, args.experiment, task_label(cfg), method_row, args.seed)
+        if done.is_file():
+            print(f"[run] already done: {anonymise_path(done)}; nothing to do")
+            return 0
 
     # ----------------------------------------------------- the tuning protocol (`app:common`)
     # 20 configurations per (method, task), config j at seed 100+j and half budget, selected on
@@ -404,6 +449,33 @@ def main() -> None:
                 "value": wm_selection.value, "overrides": list(wm_selection.overrides)}
 
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
+    # Instruction 016 §3. SIGUSR1 arrives 60 s before Slurm's kill (`--signal=B:USR1@60`); the
+    # handler only sets a flag, and training stops at the next step boundary, where the state it
+    # writes is consistent. Checkpointing from inside the handler would save the middle of a
+    # backward pass. The spec identifies this run, so another configuration's checkpoint in the
+    # same directory is refused rather than resumed under this run's name.
+    stop = StopAfterStep()
+    # A tuning configuration gets its own state directory AND its own line in the spec. The
+    # world-model sweep is 20 configurations of one method, and `slurm/submit.sh chain` is how
+    # they are now released, so two chains for the same (method, seed) with different
+    # `tune.config_index` would otherwise resume each other's weights -- silently, since both are
+    # phase 1 of the same method at the same step count. The directory keeps them apart; the spec
+    # makes a collision fail loudly rather than train a blend of two configurations.
+    tune_index = (cfg.get("tune") or {}).get("config_index")
+    state_dir = args.checkpoint_dir
+    if state_dir is not None and tune_index is not None:
+        state_dir = str(Path(state_dir) / f"cfg{int(tune_index)}")
+    chaining = Chaining(directory=state_dir, every=args.checkpoint_every,
+                        spec={"experiment": args.experiment, "task": args.task,
+                              "method": args.method, "seed": int(args.seed),
+                              "rule": args.rule, "phase1_only": bool(args.phase1_only),
+                              "config_index": None if tune_index is None else int(tune_index)},
+                        stop=stop)
+    if chaining.enabled:
+        signal.signal(signal.SIGUSR1, stop)
+        signal.signal(signal.SIGTERM, stop)
+        print(f"[run] chained: state in {state_dir}, saved every "
+              f"{args.checkpoint_every} steps, SIGUSR1/SIGTERM stop at a step boundary")
     seed_everything(args.seed)
     print(f"[run] {args.experiment}/{args.task}/{args.method} seed={args.seed} "
           f"device={describe_device(device)} rule={args.rule}"
@@ -463,12 +535,20 @@ def main() -> None:
     # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
     # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
     tag = os.environ.get("SLURM_JOB_ID") or f"pid{os.getpid()}"
-    graph = sample_graph(data_seed, n_genes=n_genes,
-                         mean_in_degree=int(task["mean_in_degree"]),
-                         workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
-                         / f"scratch/grn_graph_run_{data_seed}_{tag}")
-    stage(f"graph has {graph.n_edges} edges; integrating the start-state pool")
-    pool = start_state_pool(graph, data_seed, burn_in=micro_steps)
+    # Instruction 016 3: read the graph and the pool from disk if a CPU job has already built
+    # them. Together they are the 75 s of `fixed_overhead_s` the GPU probe measured -- 12.5 % of
+    # a ten-minute link, paid again at every link of a chain, with the GPU idle throughout. A
+    # miss builds them here exactly as this script always has; `latentflow/envs/grn_cache.py`
+    # says what the key covers and why a hit is safe to use.
+    gspec = graph_spec(data_seed, n_genes=n_genes,
+                       mean_in_degree=int(task["mean_in_degree"]), micro_steps=micro_steps)
+    graph, pool, graph_hit = load_or_build(
+        args.graph_cache, gspec, use_cache=not args.no_graph_cache,
+        workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
+        / f"scratch/grn_graph_run_{data_seed}_{tag}")
+    stage(f"graph has {graph.n_edges} edges and a pool of {len(pool)} cells"
+          + (f" (prepared, key {graph_cache_key(gspec)[:12]})" if graph_hit
+             else " (built here: no prepared graph)"))
 
     # --------------------------------------------------------- phase 1: the world model
     model = build_world_model(cfg, n_genes, horizon, args.method).to(device)
@@ -552,7 +632,14 @@ def main() -> None:
         t_wm = time.time()
         wm_out = train_world_model(model, train_data, wm_cfg,
                                    val_data=val_data if has_val else None, device=device,
-                                   generator=gen)
+                                   generator=gen, **chaining.kwargs("phase1"))
+        if "stopped_at_step" in wm_out:
+            # The job is out of time and the state is saved. Write no record: this run has not
+            # produced a result, and the next job in the chain continues from here. Exiting 0 so
+            # `--dependency=afterany` is not needed to tolerate a failure that is not one.
+            stage(f"phase 1 stopped at step {wm_out['stopped_at_step']}/{wm_steps}; "
+                  f"the next job in the chain resumes it")
+            return 0
         wm_seconds = time.time() - t_wm
         freeze(model)
         val, train_ep = measure()
@@ -582,6 +669,8 @@ def main() -> None:
         }
         extra = {"device_report": device_report({"world_model": model}), "phase1_only": True,
                  "wm_history_tail": wm_out["history"][-5:],
+                 "graph_cache": {"key": graph_cache_key(gspec), "hit": graph_hit,
+                                 "spec": gspec},
                  "world_model_cache": {
                      "key": wm_key, "enabled": use_cache, "hit": cached is not None,
                      "root": anonymise_path(cache_root(args.wm_cache)) if use_cache else None,
@@ -593,7 +682,7 @@ def main() -> None:
             cfg.get("results_root", "results"))
         if args.smoke:
             root = root / "_smoke"
-        written = save_result(root, args.experiment, task_label(cfg), args.method, args.seed,
+        written = save_result(root, args.experiment, task_label(cfg), method_row, args.seed,
                               metrics, cfg, device=describe_device(device),
                               wall_time_s=time.time() - t0, extra=extra)
         stage(f"phase 1 only: wrote {anonymise_path(written)}")
@@ -602,6 +691,19 @@ def main() -> None:
                                                      "train_end_point_relative", "wm_steps")
                              if k in metrics}}, indent=2))
         return
+
+    # Instruction 016 §3: do not START what this link cannot finish. Phase 1 is done and cached by
+    # here; phase 2 resumes, but the 100-episode evaluation does not, so a link that begins the
+    # episodes with eight minutes left spends its GPU and produces nothing, and the next link
+    # redoes all of it -- including phase 2, whose checkpoint a completed training clears. That is
+    # the thrash a chain of ten-minute links would otherwise fall into the moment phase 1 ends.
+    # Stopping costs nothing: the world model is in the cache, so the next link starts from it.
+    left = seconds_left() if chaining.enabled else None
+    if left is not None and left < args.phase2_reserve:
+        stage(f"phase 1 is done and cached, and this link has {left / 60:.1f} min left against "
+              f"the {args.phase2_reserve / 60:.1f} min phase 2 and the episodes need; stopping "
+              f"here so the next link starts them with a full slot")
+        return 0
 
     # VERIFY report 019 §3: phase 2 must not depend on whether phase 1 trained here or was
     # loaded from the shared cache. `train_world_model` advances the global torch RNG; a cache hit
@@ -649,7 +751,11 @@ def main() -> None:
     t_p2 = time.time()
     plan_fn, phase2, planner, phase2_curves = make_plan_fn(
         args.method, model, cfg, target.x_star, pool_z,
-                                            horizon, n_genes, tb_steps, args.rule, gen_plan)
+                                            horizon, n_genes, tb_steps, args.rule, gen_plan,
+                                            chaining=chaining if chaining.enabled else None)
+    if chaining.enabled and bool(chaining.stop):
+        stage("phase 2 stopped on signal; the next job in the chain resumes it")
+        return 0
     phase2_seconds = time.time() - t_p2
 
     stage(f"phase 2 done in {phase2_seconds:.1f}s; evaluating {len(episodes)} episodes")
@@ -740,6 +846,7 @@ def main() -> None:
         # M2.2: whether phase 1 was trained by this run or loaded from the shared cache, and the
         # key either way. A reviewer must be able to tell the two apart in the record, and two
         # records that share a world model must show the same key.
+        "graph_cache": {"key": graph_cache_key(gspec), "hit": graph_hit, "spec": gspec},
         "world_model_cache": {
             "key": wm_key, "enabled": use_cache, "hit": cached is not None,
             "root": anonymise_path(cache_root(args.wm_cache)) if use_cache else None,
@@ -798,8 +905,7 @@ def main() -> None:
         metrics["diagnostic_oracle_shoot_k"] = args.oracle_shoot
         extra["diagnostic_oracle_shoot"] = {k: np.asarray(v).tolist()
                                             for k, v in oracle.items() if k != "x_T"}
-    path = save_result(results_root, args.experiment, task_label(cfg),
-                       args.method + ("" if args.rule == "S" else "_ruleB"),
+    path = save_result(results_root, args.experiment, task_label(cfg), method_row,
                        args.seed, metrics, cfg, device=describe_device(device),
                        wall_time_s=time.time() - t0, extra=extra)
     print(json.dumps({"result": str(path),

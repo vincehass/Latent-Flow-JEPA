@@ -9,6 +9,8 @@
 #   slurm/submit.sh cpu   "python scripts/gen_grn_data.py --graph-seed"  0-9
 #   slurm/submit.sh cpu1  "python scripts/count_admissible.py --from-disk $SCRATCH_DIR/data/grn500"
 #   slurm/submit.sh probe grn500 lf_gfn det
+#   slurm/submit.sh chain main1 grn500 lf_gfn 0 9      # a seed as 9 chained short jobs
+#   slurm/submit.sh pack  main1 grn500 "lf_gfn:0 lf_cem:0"   # cached runs, one allocation
 #
 # Extra sbatch flags can be passed in SBATCH_EXTRA, e.g.
 #   SBATCH_EXTRA="--time=02:00:00 --array=0-3" slurm/submit.sh cpu "python ..." 
@@ -37,7 +39,7 @@ for var in FIR_ACCOUNT PROJECT_DIR SCRATCH_DIR; do
   esac
 done
 
-KIND=${1:?kind = seeds|tune|one|probe|cpu|cpu1}
+KIND=${1:?kind = seeds|tune|one|chain|pack|probe|cpu|cpu1}
 mkdir -p slurm/logs
 # shellcheck disable=SC2206
 read -r -a EXTRA <<< "${SBATCH_EXTRA:-}"
@@ -66,6 +68,52 @@ case $KIND in
     sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
       --export=ALL,TASK="$TASK",METHOD="$METHOD",DET="$DET",OVR="${5:-}" \
       slurm/fir_gpu_probe.sbatch
+    ;;
+  chain)
+    # slurm/submit.sh chain <exp> <task> <method> <seed> [links] [overrides]
+    #
+    # One GRN-500 seed bought as a chain of short GPU jobs, because short GPU jobs are the only
+    # ones that start (slurm/fir_gpu_chain.sbatch has the measurements). Each link depends on the
+    # previous one with afterany, NOT afterok: a link that is killed at its time limit has done
+    # its job -- it leaves a checkpoint -- and afterok would cancel the rest of the chain exactly
+    # when the chain is needed.
+    #
+    # LINKS is an upper bound, not a plan. 1.373 GPU-h at 10 minutes a link is 9 links, and the
+    # last one gets TAIL (default 20 minutes) because the 100-episode evaluation cannot be
+    # resumed and does not fit in 10. Links after the one that finishes exit in seconds on
+    # --skip-if-done, so over-ordering costs queue position and nothing else.
+    EXP=${2:?experiment}; TASK=${3:?task}; METHOD=${4:?method}; SEED=${5:?seed}
+    LINKS=${6:-9}; OVR=${7:-}
+    LINK_TIME=${LINK_TIME:-00:10:00}; TAIL=${TAIL:-00:20:00}
+    case "$LINKS" in ''|*[!0-9]*) echo "links must be a number: '$LINKS'" >&2; exit 3 ;; esac
+    [ "$LINKS" -ge 1 ] || { echo "links must be at least 1" >&2; exit 3; }
+    git pull --ff-only
+    DEP=""
+    for ((i = 1; i <= LINKS; i++)); do
+      THIS_TIME=$LINK_TIME
+      [ "$i" -eq "$LINKS" ] && THIS_TIME=$TAIL
+      OUT=$(sbatch --account="$FIR_ACCOUNT" --time="$THIS_TIME" \
+        ${DEP:+--dependency=afterany:$DEP} ${EXTRA[@]+"${EXTRA[@]}"} \
+        --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",SEED="$SEED",OVR="$OVR" \
+        slurm/fir_gpu_chain.sbatch)
+      echo "$OUT"
+      DEP=$(echo "$OUT" | awk '/Submitted batch job/ {print $NF}' | tail -1)
+      [ -n "$DEP" ] || { echo "could not read a job id from: $OUT" >&2; exit 4; }
+    done
+    echo "chained $LINKS link(s) of $LINK_TIME (last $TAIL) for $METHOD seed $SEED" >&2
+    ;;
+  pack)
+    # slurm/submit.sh pack <exp> <task> "<items>" [overrides]
+    # Items are METHOD:SEED or METHOD:SEED:CONFIG_INDEX, space-separated. For runs whose phase 1
+    # is already in the world-model cache: scripts/pack_runs.py stops starting items when the
+    # allocation has less time left than one needs, so the time limit is an upper bound and not a
+    # promise. SBATCH_EXTRA sets --time (default 01:00:00 in the template).
+    EXP=${2:?experiment}; TASK=${3:?task}; ITEMS=${4:?items, e.g. "lf_gfn:0 lf_cem:0"}
+    OVR=${5:-}
+    git pull --ff-only
+    sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      --export=ALL,EXP="$EXP",TASK="$TASK",ITEMS="$ITEMS",RESERVE="${RESERVE:-900}",OVR="$OVR" \
+      slurm/fir_gpu_pack.sbatch
     ;;
   seeds|tune|one)
     EXP=${2:?experiment}; TASK=${3:?task}; METHOD=${4:?method}; OVR=${5:-}
@@ -103,5 +151,5 @@ case $KIND in
                slurm/fir_gpu.sbatch ;;
     esac
     ;;
-  *) echo "kind = seeds|tune|one|probe|cpu|cpu1" >&2; exit 1 ;;
+  *) echo "kind = seeds|tune|one|chain|pack|probe|cpu|cpu1" >&2; exit 1 ;;
 esac

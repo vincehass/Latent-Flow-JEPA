@@ -25,6 +25,14 @@ from dataclasses import dataclass
 import torch
 
 from ..data.grn import GRNEndPointDataset
+from ..utils.checkpoint import (
+    TrainingState,
+    clear_training_state,
+    load_training_state,
+    restore_rng,
+    rng_snapshot,
+    save_training_state,
+)
 from .world_model import WorldModel
 
 
@@ -99,11 +107,21 @@ def end_point_loss(model: WorldModel, data: GRNEndPointDataset, batch_size: int 
 def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
                       cfg: WMTrainConfig | None = None,
                       val_data: GRNEndPointDataset | None = None,
-                      device=None, generator: torch.Generator | None = None) -> dict:
+                      device=None, generator: torch.Generator | None = None,
+                      checkpoint_dir=None, checkpoint_every: int = 0,
+                      checkpoint_spec: dict | None = None, stop=None) -> dict:
     """Train in place and return the history plus the final validation end-point loss.
 
     One optimiser step per batch; the EMA target encoder is updated after each step, which is
     what makes `sg[f_target(o_T)]` a slowly moving target rather than the online encoder.
+
+    **Resumable** when `checkpoint_dir` is given (instruction 016 §3, ESC-011): state is written
+    every `checkpoint_every` steps and whenever `stop` becomes true, and a run started in a
+    directory that already holds a checkpoint continues from it. The batch sequence survives the
+    boundary -- the epoch's permutation and the position in it are part of the state -- so a run
+    split over a chain of short jobs trains on exactly the batches an uninterrupted run would, in
+    the same order. `out["stopped_at_step"]` is set when training returned early for the signal
+    rather than because it finished; the caller's next job picks it up.
     """
     cfg = cfg or WMTrainConfig()
     device = device or next(model.parameters()).device
@@ -117,13 +135,49 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
     # the step counter would never advance.
     drop_last = len(train_data) >= 2 * cfg.batch_size
     history, step = [], 0
+    resume_order, resume_at = None, 0
+    spec = dict(checkpoint_spec or {}, steps=int(cfg.steps), phase="world_model")
+    saved = (load_training_state(checkpoint_dir, spec) if checkpoint_dir else None)
+    if saved is not None:
+        model.load_state_dict(saved["model"])
+        opt.load_state_dict(saved["optimizer"])
+        if sched is not None and saved.get("scheduler") is not None:
+            sched.load_state_dict(saved["scheduler"])
+        restore_rng(saved, generator)
+        step, history = int(saved["step"]), list(saved["history"])
+        resume_order, resume_at = saved.get("epoch_order"), int(saved.get("batch_in_epoch", 0))
+        print(f"[wm] resumed from step {step}/{cfg.steps} "
+              f"(batch {resume_at} of its epoch)", flush=True)
+
+    def _save(order, batch_in_epoch) -> None:
+        save_training_state(checkpoint_dir, TrainingState(
+            step=step, model=model.state_dict(), optimizer=opt.state_dict(),
+            scheduler=None if sched is None else sched.state_dict(),
+            epoch_order=order, batch_in_epoch=batch_in_epoch, history=history, spec=spec,
+            **rng_snapshot(generator)))
+
     while step < cfg.steps:
         n_batches = 0
-        for batch in train_data.iter_batches(cfg.batch_size, generator=generator,
-                                             drop_last=drop_last):
+        # One permutation per epoch, drawn HERE rather than inside `iter_batches`, so it can be
+        # checkpointed. The draw is the same one from the same generator, so an uninterrupted run
+        # is bit-for-bit what it was before this was added.
+        if resume_order is not None:
+            order, batch_in_epoch = resume_order, resume_at
+            resume_order = None
+        else:
+            order = torch.randperm(len(train_data), generator=generator)
+            batch_in_epoch = 0
+        for batch in train_data.iter_batches(cfg.batch_size, drop_last=drop_last,
+                                             order=order, start_at=batch_in_epoch):
             n_batches += 1
             if step >= cfg.steps:
                 break
+            if stop is not None and bool(stop):
+                _save(order, batch_in_epoch)
+                out = {"history": history, "steps": step, "stopped_at_step": step}
+                print(f"[wm] stopping at step {step}/{cfg.steps} on "
+                      f"{getattr(stop, 'reason', 'request')}; state saved", flush=True)
+                return out
             b = batch.to(device)
             payload = b.as_dict()
             if model.cfg.info_lambda != 0.0:
@@ -152,10 +206,15 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
                 print(f"step {step:6d} total {logs['total']:.5f} "
                       f"end_point {logs['end_point']:.5f}", flush=True)
             step += 1
+            batch_in_epoch += 1
+            if checkpoint_dir and checkpoint_every and step % checkpoint_every == 0:
+                _save(order, batch_in_epoch)
         if n_batches == 0:
             raise ValueError(f"no batches: {len(train_data)} examples, "
                              f"batch_size {cfg.batch_size}")
     out = {"history": history, "steps": step}
+    if checkpoint_dir:                      # the run finished; the next job must not resume it
+        clear_training_state(checkpoint_dir)
     if val_data is not None:
         val = end_point_metrics(model, val_data, cfg.batch_size, cfg.eval_batches, device)
         out["val_end_point"] = val["end_point"]

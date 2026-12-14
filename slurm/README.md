@@ -51,6 +51,102 @@ Two things followed:
   `squeue -u $USER` before moving any checkout. A worktree costs a directory; a wrong `git_sha`
   costs the provenance of every number in the run.
 
+## Submit the planner arrays from the world-model sweep's commit, not from `main`
+
+The world-model cache key includes the **git sha and the dirty flag** (`latentflow/utils/wm_cache.py`,
+`world_model_spec`), because a world model trained from different code is a different world model. A
+planner sweep therefore hits the `--phase1-only` sweep's cached models **only if it is submitted from
+the same commit**, and any commit in between turns all 20 configurations into misses. A miss on a
+planner sweep is refused rather than silently retrained (D-45), so nothing is corrupted — but the
+array dies on task 1 and the budget's "0 new world-model trainings and 20 cache hits" becomes 20
+refusals.
+
+So: **tag the commit the `--phase1-only` sweep ran from, and check out that tag in the worktree the
+planner arrays are submitted from.** `scripts/run.py --dry-run` on one configuration is the
+pre-flight — it performs the selection load and the cache-key check before returning, so a mismatch
+costs one login-node second instead of an array. Raised as VERIFY 030 note 1.
+
+## A GPU run is a chain of short jobs (instruction 016 §3, ESC-011)
+
+The GPU queue admits short jobs and nothing else. Measured on 2026-12-14, four submissions from
+the same account in one 36-hour window, same FairShare (GPU 0.107, EffectvUsage 0.000017):
+
+| time limit asked | what happened |
+|---|---|
+| **10 min** | waited ~15 min, **RAN** |
+| 20 min | 2.6 h pending |
+| 2 h | 13.9 h pending |
+| 3 h | 11.3 h pending |
+| 8 h | 33.7 h pending |
+
+A GRN-500 seed needs 1.373 GPU-h (0.2044 s a phase-1 step × 20,000; 0.1519 s a planner step ×
+2,000; 4.770 s an episode × 100; job 10489063). So it is bought as a chain, not as a job:
+
+```bash
+# 1. once per seed, on a CPU, so no GPU link pays the 75 s of SERGIO setup
+slurm/submit.sh cpu "python scripts/prepare_graph.py --task grn500 --seed" 0-9
+
+# 2. the seed, as nine ten-minute links plus a twenty-minute tail
+slurm/submit.sh chain main1 grn500 lf_gfn 0          # links defaults to 9
+
+# 3. runs whose phase 1 is already cached: several per allocation
+slurm/submit.sh pack main1 grn500 "lf_gfn:0 lf_cem:0 lf_shoot:0"
+```
+
+Four things make that safe, and each is a line someone could leave out:
+
+* **`--signal=B:USR1@60`** in the template. Slurm sends SIGUSR1 to the batch step 60 s before the
+  kill; `run.py` sets a flag, the training loop stops at the next step boundary and writes a
+  consistent checkpoint. `--checkpoint-every 200` is the belt to that brace — at most ~41 s of
+  work is ever at risk.
+* **`afterany`, never `afterok`.** A link killed at its time limit has done its job. `afterok`
+  would cancel the rest of the chain in exactly the case the chain exists for.
+* **`--skip-if-done`.** The link count is an upper bound: the run usually finishes at link 3 of 9.
+  Without this flag, links 4–9 would each find no checkpoint, retrain the whole seed and overwrite
+  the finished record.
+* **The tail link is 20 minutes** (D-48). Phase 1 and phase 2 resume; the 100-episode evaluation
+  does not, and a cached-phase-1 link needs 14.3 minutes. A chain of ten-minute links alone would
+  finish phase 1 and then thrash forever in the episodes.
+* **A link with no time for the episodes stops once phase 1 is cached** (`--phase2-reserve`,
+  default 900 s, read against Slurm's own `SLURM_JOB_END_TIME`). So when phase 1 finishes at link 3
+  of 9, links 4–8 cost a minute each instead of ten, and the 20-minute tail does phase 2 and the
+  episodes with a full slot. The consequence to know: **only the tail link writes the record.** If
+  the tail is killed for some other reason, resubmit one more tail — everything before it is
+  cached, so it costs 20 minutes and not an hour.
+
+`scripts/pack_runs.py` applies the same arithmetic the other way: it asks how long the allocation
+has left and **does not start** an item it cannot finish, rather than starting it and losing it.
+
+### The world-model sweep, as 20 chains
+
+Instruction 016 §3 replaces the 3-hour array (job 10380929) with chains. A sweep task is a
+`--phase1-only` run at half budget — 10,000 steps, 34 measured minutes — and it evaluates no
+episodes, so its tail link does **not** need the 20 minutes a full run's does:
+
+```bash
+for j in $(seq 0 19); do
+  TAIL=00:10:00 slurm/submit.sh chain main1_tune grn500 world_model $((100 + j)) 6 \
+    "--phase1-only tune.config_index=$j"
+done
+```
+
+The experiment is `main1_tune` and the seed is `100 + j`, exactly as `fir_tune_array.sbatch` passes
+them, so the records land where the selection rule looks for them. Flags in the override string
+come before the `key=value` overrides because `run.py`'s argparse cannot resume a `nargs="*"`
+positional once a flag follows it.
+
+`run.py` puts each configuration's state in its own `cfg<j>` subdirectory of `--checkpoint-dir` and
+writes the index into the checkpoint spec: two configurations of one method at one seed are
+otherwise indistinguishable to a resume, and a shared directory would have one continuing the
+other's training.
+
+### After a commit that touches `latentflow/envs/grn.py`, re-run `prepare_graph.py`
+
+The prepared graph's key carries the git sha, like the world-model cache's, so such a commit turns
+every prepared graph into a miss — the GPU link then rebuilds it correctly and 75 s more slowly,
+and says `(built here: no prepared graph)` in its log. That is the safe direction of the trade; the
+fix is one CPU array that takes about a minute.
+
 ## Recorded Fir facts (B0.2, 2026-12-11)
 
 Discovered on the login node and written into the templates. The **account name and username are
