@@ -69,11 +69,20 @@ echo "[lumi] job $SLURM_JOB_ID on $(hostname), state $STATE"
 # `latentflow` and record a git_sha naming a commit whose library code never ran (job 10369408).
 # `--system-site-packages` means torch and ROCm come from the image and only this package and its
 # small pure-Python dependencies come from the venv.
+# `--require-graph-cache`: instruction 017 section 2's parity check FAILS on this cluster. SERGIO
+# here reproduces every structural array of a seed's graph bit for bit and its *simulated* output
+# only to about 5 ULP -- 4.4e-15 absolute in `steady_state` and `edge_half`, 4.9e-13 relative in the
+# start-state pool, measured by dumping both sides (BUILD report 028). Small, and not the point: a
+# GRN-500 seed evaluated against a pool built here is not the same problem instance as the Fir
+# seeds it is paired against, and the protocol's comparison is paired. So LUMI consumes graphs and
+# never builds them, and a cache miss has to stop the job rather than quietly build one -- which is
+# what `scripts/run.py` did before this flag existed, and what the sha in the cache key makes the
+# DEFAULT outcome of any ordinary commit.
 exec singularity exec "$LUMI_SIF" bash -c '
   set -eu
   source "$VENV/bin/activate"
   export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
   exec python scripts/run.py --experiment "$EXP" --task "$TASK" --method "$METHOD" \
     --seed "$SEED" --checkpoint-dir "$STATE" --checkpoint-every "$CKPT_EVERY" \
-    --skip-if-done $OVR
+    --skip-if-done --require-graph-cache $OVR
 '

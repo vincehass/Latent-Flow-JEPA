@@ -683,3 +683,44 @@ def test_a_link_killed_in_phase_2_does_not_retrain_phase_1_without_the_cache(dat
     # and once the record exists the state is a trap, not a safety net, so it goes
     assert not phase1.exists() and not phase2.exists(), \
         "a finished run left its checkpoints behind"
+
+
+@requires_sergio
+def test_a_run_that_requires_a_prepared_graph_refuses_to_build_its_own(data_root, tmp_path):
+    """On LUMI a cache miss is not a lost 75 seconds, it is a different problem instance.
+
+    Instruction 017 §2's parity check FAILS: the same seed gives a different `steady_state`,
+    `edge_half` and start-state pool on LUMI than on Fir. Every structural array matches, so the
+    graph is wired the same way and only the integrated expression differs -- which is precisely
+    the kind of difference that would never announce itself in a result. `scripts/run.py` has
+    always built the graph itself on a miss, and the cache key carries the commit, so one ordinary
+    commit turns every prepared graph into a miss. Silently, on the cluster that must not build.
+
+    The refusal has to come BEFORE the build, or it is a report of what already happened.
+    """
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "e2e-require", "--task", "grn500",
+         "--method", "lf_gfn", "--seed", "0", "--smoke", "--wm-steps", "2", "--tb-steps", "2",
+         "--episodes", "1", "--data-root", str(data_root),
+         "--results-root", str(tmp_path / "results"),
+         "--graph-cache", str(tmp_path / "empty-cache"), "--require-graph-cache",
+         *TASK, "timing.timed_calls=2", "timing.warmup_calls=1"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode != 0, "a missing prepared graph was allowed to be built here"
+    assert "--require-graph-cache" in out.stdout + out.stderr
+    assert "prepare_graph.py" in out.stdout + out.stderr, "the refusal does not say how to fix it"
+    # before the build: no graph was written, and the run never reached phase 1
+    assert not list((tmp_path / "empty-cache").rglob("*.npz")), "it built the graph it refused"
+    assert "[run] phase 1" not in out.stdout
+    assert not list((tmp_path / "results").rglob("seed_*.json")), "it wrote a record anyway"
+
+
+def test_requiring_and_disabling_the_graph_cache_is_refused_as_a_contradiction(tmp_path):
+    """Together they would pass the check and then build anyway -- the exact outcome prevented."""
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "e2e-contra", "--task", "grn500",
+         "--method", "lf_gfn", "--seed", "0", "--smoke", "--require-graph-cache",
+         "--no-graph-cache", "--results-root", str(tmp_path)],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 2, out.stdout[-1500:] + out.stderr[-1500:]
+    assert "opposite things" in out.stderr

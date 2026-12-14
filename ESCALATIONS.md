@@ -2,6 +2,58 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-012 — SERGIO gives a different start-state pool on LUMI than on Fir, by 5e-13, and a tolerance is not BUILD's to pick  [OPEN]
+- Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_028_instruction-017.md`
+- Trigger: E-2 (a pre-registered quantity cannot be produced as specified on the platform the work
+  has moved to), raised the way instruction 017 §2 directs: "check that the pinned SERGIO commit
+  gives identical outputs to Fir on one seed before any LUMI-generated data is used." It does not.
+- What is blocked: **nothing today.** The remedy is in place (see "Work continuing meanwhile"). What
+  is blocked is the *option* of generating GRN-500 graphs or data on LUMI, which M2.2's tuning
+  sweep and any later top-up would otherwise want, since Fir keeps only the CPU allocation.
+- What is needed, exactly: a ruling on whether a difference of this size is acceptable, and if so
+  at what tolerance and recorded where. BUILD is not proposing a number: instruction 017 §2 says
+  "Raise it, do not pick a tolerance here," so the measurement is below and the choice is not here.
+
+  Measured, seed 0, GRN-500, Fir job 10608224 against LUMI job 24493548, both at `7e42746`, by
+  dumping all twelve arrays on each cluster and subtracting (`--dump-arrays`; two digests can say
+  only *that* arrays differ):
+
+  | array | elements differing | max abs | max relative | max ULP |
+  |---|---|---|---|---|
+  | `steady_state` | 37 of 500 | 4.441e-15 | 6.096e-16 | 5 |
+  | `edge_half` | 87 of 1,920 | 4.441e-15 | 6.096e-16 | 5 |
+  | `pool` | 169,750 of 512,000 | 2.487e-14 | 4.877e-13 | 3,584 |
+
+  The other **nine arrays are bit-identical**: `edge_target`, `edge_reg`, `edge_k_abs`, `edge_hill`,
+  `edge_repressive`, `is_mr`, `basal`, `decay`, `noise_q`. That is the whole network -- every edge,
+  every rate, every Hill coefficient. The three that differ are exactly the three that come out of
+  `sim.simulate()`, and `pool` is integrated from `steady_state`, which is why its ULP count is
+  three orders larger while its relative error is still 5e-13. numpy is 2.4.2 on Fir and 2.3.5 in
+  the container. Fir reproduces its own committed reference on all twelve, so this is between
+  clusters, not between runs; and ROCm phase 1 is separately bit-exact run to run on one GCD
+  (24 of 24 tensors, `max_abs_diff` 0.0), so the GPU side is not in question.
+
+  Two things make this smaller and one makes it bigger, and the ruling should weigh all three.
+  Smaller: 5e-13 is far below any threshold in the protocol, and the *network* is identical.
+  Bigger: **the protocol's comparison is paired across seeds.** A seed evaluated against a pool
+  built on LUMI is not the instance the Fir seeds are paired against, and the difference would never
+  announce itself in a result -- it would arrive as a slightly different number in a cell, with
+  nothing to attribute it to.
+- Recommended answer: keep the remedy as the standing rule rather than set a tolerance -- graphs are
+  prepared on Fir and LUMI only consumes -- because it makes the question moot at a cost of ~7 CPU
+  minutes per ten seeds, and a tolerance would have to be defended in the paper. If a ruling is
+  wanted for the case where Fir is unavailable, 1e-9 relative on every array is ~3 orders above what
+  was measured and ~3 below anything the protocol reads.
+- Work continuing meanwhile: the remedy is built, tested and in use, so nothing waits.
+  * All ten GRN-500 graphs are prepared on Fir (job 10609659, 10/10 COMPLETED, ~41 s each) and the
+    cache is copied to LUMI.
+  * `scripts/run.py --require-graph-cache` makes a cache **miss fatal**, and every LUMI template
+    passes it. This is the part that matters: before the flag, a miss built the graph locally and
+    said so in one line of a log, and because the cache key carries the commit, a miss is what any
+    ordinary commit produces. "LUMI only consumes" was a convention; it is now enforced.
+  * The Fir templates deliberately do **not** pass it -- Fir is where graphs are prepared.
+- Answer (Vincent, date):
+
 ## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
 - **Answer: Vincent, 2026-12-14 (instruction 017) — a GPU allocation with real priority was

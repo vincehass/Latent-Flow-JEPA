@@ -287,6 +287,38 @@ It digests every array `GRNGraph` declares plus the start-state pool, as sha256 
 and exits 1 if they differ. `--smoke` runs a 60-gene version to check the script itself on a new
 cluster; it is **not** the check.
 
+#### The check was run, and it fails
+
+Seed 0, GRN-500, Fir job 10608224 against LUMI job 24493548, both at `7e42746`. Fir reproduces its
+own committed reference on all twelve arrays, so the difference is between clusters and not between
+runs. `--dump-arrays` on both sides gives the magnitude, which no pair of digests can:
+
+| array | elements differing | max abs | max relative | max ULP |
+|---|---|---|---|---|
+| `steady_state` | 37 of 500 | 4.441e-15 | 6.096e-16 | 5 |
+| `edge_half` | 87 of 1,920 | 4.441e-15 | 6.096e-16 | 5 |
+| `pool` | 169,750 of 512,000 | 2.487e-14 | 4.877e-13 | 3,584 |
+
+The other nine arrays are **bit-identical**: `edge_target`, `edge_reg`, `edge_k_abs`, `edge_hill`,
+`edge_repressive`, `is_mr`, `basal`, `decay`, `noise_q`. Those are the network — every edge, every
+rate, every Hill coefficient. The three that differ are exactly the three that come out of
+`sim.simulate()`, and `pool` is integrated from `steady_state`, which is why its ULP count is three
+orders larger while its relative error is still 5e-13. This is last-bit arithmetic divergence
+between numpy 2.4.2 on Fir and 2.3.5 in the container, not a different graph.
+
+**It is still not BUILD's call to accept it.** Instruction 017 §2 says a tolerance must not be
+picked here, so the size is reported and the question is **ESC-012**. Nothing waits on the answer:
+the remedy is already in place and does not depend on it.
+
+* All ten GRN-500 graphs are prepared on Fir (`slurm/submit.sh cpu "python scripts/prepare_graph.py
+  --task grn500 --seed" 0-9`, job 10609659, 10/10 COMPLETED in ~41 s each) and the cache is copied
+  to LUMI, so LUMI only ever consumes.
+* `scripts/run.py --require-graph-cache` makes a **miss fatal**, and every LUMI template passes it.
+  Without it a miss builds the graph locally and says so in one line of a log: the cache key carries
+  the commit, so one ordinary commit turns every prepared graph into a miss, which makes "build it
+  locally" the default behaviour rather than the rare one. The Fir templates deliberately do not
+  pass it -- Fir is where graphs are prepared.
+
 ### Data arrived by rsync via the Mac, with checksums
 
 There is no direct Fir-to-LUMI route, so the GRN-500 set went Fir -> Mac -> LUMI. The manifest is

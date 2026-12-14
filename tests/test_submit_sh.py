@@ -701,3 +701,31 @@ def test_a_planner_sweep_with_no_selection_yet_is_submitted(tmp_path):
               "tune", "main1_tune", "grn500", "lf_gfn")
     assert res.returncode == 0, res.stderr
     assert any(ln.startswith("STUB-SBATCH") for ln in res.stdout.splitlines())
+
+
+@pytest.mark.parametrize("template", ["slurm/lumi_gpu.sbatch", "slurm/lumi_gpu_pack.sbatch"])
+def test_every_lumi_template_that_runs_a_seed_requires_a_prepared_graph(template):
+    """LUMI consumes graphs and never builds them, and the templates are where that is enforced.
+
+    Instruction 017 §2's parity check fails: SERGIO on LUMI reproduces every structural array of a
+    seed's graph bit for bit and its simulated output only to about 5 ULP. The size is not the
+    argument -- the protocol's comparison is paired across seeds, so a seed whose start-state pool
+    was built here is not the instance the Fir seeds are paired against. Before
+    `--require-graph-cache` existed, a miss built the graph silently, and because the cache key
+    carries the commit, a miss is what any ordinary commit produces.
+    """
+    text = (REPO / template).read_text()
+    assert "--require-graph-cache" in text, (
+        f"{template} can start a run that builds its own graph on the cluster whose graphs differ")
+    run = (REPO / "scripts/run.py").read_text()
+    assert '"--require-graph-cache", action="store_true"' in run, "the flag it passes does not exist"
+
+
+def test_the_fir_templates_do_not_require_a_prepared_graph():
+    """Fir is where graphs are prepared, so requiring one there would refuse the first run.
+
+    The flag is about one cluster's SERGIO disagreeing with the other's, and Fir is the reference.
+    Pinning this so the LUMI rule does not get copied across as a tidy symmetry.
+    """
+    for template in ("slurm/fir_gpu_chain.sbatch", "slurm/fir_gpu_pack.sbatch"):
+        assert "--require-graph-cache" not in (REPO / template).read_text(), template

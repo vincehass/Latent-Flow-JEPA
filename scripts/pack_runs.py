@@ -70,6 +70,13 @@ def main() -> int:
     ap.add_argument("--checkpoint-root", default=None,
                     help="each item gets <root>/<experiment>/<task>/<method>/seed<seed> as its "
                          "--checkpoint-dir, so a packed item is itself resumable")
+    ap.add_argument("--require-graph-cache", action="store_true",
+                    help="pass --require-graph-cache to every item. On LUMI this is not optional: "
+                         "instruction 017 section 2's parity check fails there, so a run that "
+                         "misses the prepared graph builds a measurably different problem instance "
+                         "instead of losing 75 seconds. A pack is exactly where it would go "
+                         "unnoticed -- one of a dozen items quietly building its own graph while "
+                         "the others hit.")
     ap.add_argument("--run-script", default=str(ROOT / "scripts/run.py"),
                     help="the script each item runs; a seam for the tests, which have no GPU")
     ap.add_argument("--dry-run", action="store_true", help="print the commands and run nothing")
@@ -103,6 +110,8 @@ def main() -> int:
                "--task", args.task, "--method", method, "--seed", str(seed), "--skip-if-done"]
         if config_index is not None:
             cmd += [f"tune.config_index={config_index}"]
+        if args.require_graph_cache:
+            cmd += ["--require-graph-cache"]
         if args.checkpoint_root:
             cmd += ["--checkpoint-dir",
                     str(Path(args.checkpoint_root) / args.experiment / args.task / method

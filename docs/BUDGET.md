@@ -41,6 +41,49 @@ A run is now spread over short jobs, because short jobs are the only ones the qu
 
 None of this changes a projection in the table above: 1.373 GPU-h a seed is the work, and the chain is how the work is bought.
 
+## The GRN-500 GPU rate on LUMI, measured (instruction 017 §3)
+
+**D-1 moved the timing GPU** from Fir's H100 to **one AMD MI250X GCD on LUMI**, so this is the rate
+the budget is planned against and the H100 section above is the cross-check D-1 keeps. Allocation:
+`project_<id>` (git-ignored `slurm/lumi.env.local`), **100,000 GPU-h, 0 used** as of 2026-12-14.
+
+Four clean LF-GFN records at `9480c43`: `results/_smoke/lumi-gpu-cost-probe/grn500/lf_gfn/seed_0.json`
+and `…-probe-r3/-r4/-r5/…`. Four and not one because the first two disagreed by half on the phase-1
+step, and a budget for the whole project rests on that number.
+
+| what | × the pre-registered budget | min | median | max | spread |
+|---|---|---|---|---|---|
+| phase-1 (world-model) step | 20,000 steps | 0.01777 | 0.02997 | **0.03203** | 1.803× |
+| phase-2 (planner) step | 2,000 steps | 0.02180 | 0.03558 | **0.03694** | 1.694× |
+| evaluation episode | 100 episodes | 9.1972 | 9.2492 | **9.3055** | 1.012× |
+| fixed overhead (data, graph, start pool) | once per run | 76.9785 | 77.0575 | **77.1389** | 1.002× |
+| **one seed, world model trained** |  | 0.39073 | 0.46506 | **0.47445** | 1.214× |
+| **one seed, world model from the cache** |  | 0.29202 | 0.29752 | **0.29855** | 1.022× |
+
+**Planning uses the maximum**, and the spread column is why there is a spread column. The two
+quantities that barely move are the two that dominate: evaluation is 919 of a 1,642-second seed and
+is bound by the true simulator on the CPU, and the overhead is torch's import plus loading 35,000
+plans. The variance is all in phase 1, which the probe measures over 500 steps — ten seconds of GPU
+work, so a second of ROCm autotuning is a fifth of the measurement — and one of eight GCDs on a node
+shares its package with whatever else is on it. Either reading makes the maximum the honest figure
+and makes it an **upper bound rather than a rate**. It also explains why the cached-world-model row
+is stable to 2 %: D-42 means most runs never pay for phase 1, and phase 1 is where the variance is.
+
+**The H100 figure is not comparable and must not be quoted as a speed-up.** Per seed it reads 1.373
+GPU-h against the GCD's 0.474, but 1.136 of the H100's 1.373 is a phase-1 cost measured over **60**
+steps against the GCD's 500, so the H100 number is warm-up and the GCD number is not. The two
+measurements that *are* comparable say the opposite thing: the GCD's evaluation episode is **9.31 s
+against the H100's 4.77**, roughly 2× dearer, and that is the part of a run no cache removes. What
+would settle phase 1 is a 500-step H100 probe, which is a GPU job on the queue ESC-011 moved this
+project off; until there is one, "the MI250X GCD costs 0.474 GPU-h a seed" is a measurement and
+"LUMI is 2.9× cheaper" is not.
+
+**ROCm phase 1 is bit-exact run to run on one GCD**, which is instruction 017 §3's tolerance
+question answered rather than assumed: the same record's `determinism` block reports 24 of 24
+tensors bit-identical, `max_abs_diff` 0.0, and the training end-point loss reproduced to every
+digit (`0.00423187627646087` both times). So a world-model cache hit on LUMI can be verified at the
+same 1e-5 relative tolerance the CUDA path uses, with room to spare.
+
 | Exp | Stated upper bound | Derived (not in paper) | Planned after pilot | Used | Status |
 |---|---|---|---|---|---|
 | Main-1 | 900 | — | | 0 | |

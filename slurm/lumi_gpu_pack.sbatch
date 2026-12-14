@@ -65,5 +65,6 @@ exec singularity exec "$LUMI_SIF" bash -c '
   ARGS=()
   for ITEM in $ITEMS; do ARGS+=(--item "$ITEM"); done
   exec python scripts/pack_runs.py --experiment "$EXP" --task "${TASK:-grn500}" \
-    "${ARGS[@]}" --reserve "$RESERVE" --checkpoint-root "$STATE_ROOT" $OVR
+    "${ARGS[@]}" --reserve "$RESERVE" --checkpoint-root "$STATE_ROOT" \
+    --require-graph-cache $OVR
 '

@@ -35,6 +35,7 @@ import torch
 from latentflow.baselines import BASELINES, baseline_plan_fn, build_baseline
 from latentflow.data import load_grn_dataset
 from latentflow.envs.grn_cache import cache_key as graph_cache_key
+from latentflow.envs.grn_cache import cache_path as graph_cache_path
 from latentflow.envs.grn_cache import graph_spec, load_or_build
 from latentflow.envs.grn_split import CompositionalSplit
 from latentflow.eval import evaluate_grn, grn_metrics, make_grn_episodes, make_grn_target
@@ -334,6 +335,14 @@ def main() -> None:
                          "data/graph_cache")
     ap.add_argument("--no-graph-cache", action="store_true",
                     help="build the graph and the pool here even if a prepared one exists")
+    ap.add_argument("--require-graph-cache", action="store_true",
+                    help="refuse to run if there is no prepared graph, instead of building one. "
+                         "For LUMI: instruction 017 §2's parity check FAILS -- the same seed gives "
+                         "a different `steady_state`, `edge_half` and start pool there than on "
+                         "Fir -- so a LUMI run that misses the cache does not lose 75 seconds, it "
+                         "silently evaluates on a different problem instance than the Fir seeds it "
+                         "is paired against. The cache key carries the commit, so an ordinary "
+                         "commit is enough to turn every hit into a miss.")
     ap.add_argument("--no-wm-cache", action="store_true",
                     help="train phase 1 here and neither read nor write the shared cache")
     ap.add_argument("--wm-selected", default=None,
@@ -356,6 +365,12 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="resolve config and exit")
     ap.add_argument("overrides", nargs="*")
     args = ap.parse_args()
+
+    if args.require_graph_cache and args.no_graph_cache:
+        ap.error("--require-graph-cache and --no-graph-cache ask for opposite things: one refuses "
+                 "to run without a prepared graph, the other ignores prepared graphs. Together "
+                 "the run would pass the check and then build its own graph anyway, which is the "
+                 "exact outcome --require-graph-cache exists to prevent.")
 
     # VERIFY report 031 note 2, answered as instruction 016 s7 directs: NOT by refusing
     # `--checkpoint-dir` with `--no-wm-cache`, but by keeping phase 1's final state until the run's
@@ -569,6 +584,16 @@ def main() -> None:
     # says what the key covers and why a hit is safe to use.
     gspec = graph_spec(data_seed, n_genes=n_genes,
                        mean_in_degree=int(task["mean_in_degree"]), micro_steps=micro_steps)
+    # Checked before `load_or_build`, not after: afterwards the graph has already been built, and
+    # on LUMI building it is the thing being prevented, not a cost being avoided.
+    if args.require_graph_cache and not graph_cache_path(args.graph_cache, gspec).is_file():
+        raise SystemExit(
+            f"--require-graph-cache: no prepared graph for seed {data_seed} at "
+            f"{anonymise_path(str(graph_cache_path(args.graph_cache, gspec)))}. Build it on Fir "
+            f"with `scripts/prepare_graph.py --task {args.task} --seed {data_seed}` and copy the "
+            f"cache over; do NOT drop this flag to make the run start. The key covers the commit, "
+            f"so if the graphs were prepared at another commit this is a re-prepare and not a "
+            f"missing file.")
     graph, pool, graph_hit = load_or_build(
         args.graph_cache, gspec, use_cache=not args.no_graph_cache,
         workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
