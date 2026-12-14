@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-13_015_instruction.md (ESC-009: build greedy oracle for tau; expert-data ruling pending)
+Latest instruction: reports/orchestrator/2026-12-14_016_instruction.md (ESC-011 short chained GPU jobs; ESC-010 pending Vincent)
