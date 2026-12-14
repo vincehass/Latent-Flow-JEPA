@@ -439,3 +439,55 @@ def test_the_oracle_writes_the_calibration_where_run_py_reads_it():
         f"({run_py.ORACLE_EXPERIMENT!r})")
     assert "--experiment" not in (ROOT / "slurm" / "fir_tau_array.sbatch").read_text(), (
         "the array overrides the experiment name; this test no longer checks what it claims")
+
+
+# ------------------------------- one graph dominating the pooled threshold (instruction 016 §6)
+def _oracle_record_with_distances(root, seed: int, distances) -> None:
+    """A per-seed record whose episode distances are given, so tau_seed is controlled exactly."""
+    from scripts.greedy_oracle import ORACLE_METHOD
+    d = np.asarray(distances, dtype=float)
+    save_result(root, "grn500-oracle", "GRN-500", ORACLE_METHOD, seed,
+                {"n_episodes": int(d.size), "tau_seed": tau_from_distances(d)},
+                {"task": "grn500"}, "cpu", 1.0,
+                {"per_episode": {"distance": d.tolist(), "log_reward": (-d**2).tolist()}})
+
+
+def test_pooling_flags_a_graph_whose_tau_is_over_twice_the_median(tmp_path):
+    """Instruction 016 §6, VERIFY 031 note 2.
+
+    tau is a MAXIMUM over episodes, pooled over seeds, so one graph whose greedy expert reaches
+    much further sets the threshold for all ten -- and success rate is measured against that
+    threshold. If that happens, SR reads "the planner came within reach of the best of ten graphs'
+    experts" rather than "of a typical one", and the report has to say so. The comparison is the
+    MEDIAN, because the mean is moved by the very outlier being looked for.
+    """
+    for seed in range(10):
+        # nine graphs around 1.0, one at 5x: the median is unmoved, the pooled maximum is not
+        scale = 5.0 if seed == 7 else 1.0
+        _oracle_record_with_distances(tmp_path, seed, np.full(3, scale))
+    res = _pool(tmp_path, "--episodes", "3")
+    assert res.returncode == 0, res.stderr[-2000:]
+    assert "exceed twice the median" in res.stdout, res.stdout
+    assert "(7," in res.stdout, res.stdout            # named, so the report can name it
+
+    record = json.loads((tmp_path / "grn500-oracle" / "GRN-500" / CALIBRATION_METHOD
+                         / "seed_0.json").read_text())
+    assert record["metrics"]["n_graphs_over_twice_median_tau"] == 1.0
+    flagged = record["extra"]["graphs_over_twice_median_tau"]
+    assert [f["seed"] for f in flagged] == [7]
+    assert flagged[0]["times_median"] == pytest.approx(5.0)
+    # the pooled threshold is the outlier's, which is the thing that matters
+    assert record["metrics"]["tau_pooled_over_median"] == pytest.approx(5.0)
+
+
+def test_pooling_says_so_when_no_graph_dominates(tmp_path):
+    """The other half: a check that only ever warns would be ignored within a week."""
+    for seed in range(10):
+        _oracle_record_with_distances(tmp_path, seed, np.full(3, 1.0 + 0.01 * seed))
+    res = _pool(tmp_path, "--episodes", "3")
+    assert res.returncode == 0, res.stderr[-2000:]
+    assert "no graph exceeds twice the median" in res.stdout, res.stdout
+    record = json.loads((tmp_path / "grn500-oracle" / "GRN-500" / CALIBRATION_METHOD
+                         / "seed_0.json").read_text())
+    assert record["metrics"]["n_graphs_over_twice_median_tau"] == 0.0
+    assert record["extra"]["graphs_over_twice_median_tau"] == []

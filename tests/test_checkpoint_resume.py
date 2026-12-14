@@ -114,11 +114,71 @@ def test_the_history_survives_the_chain(data, tmp_path):
     assert [h["step"] for h in out["history"]] == [h["step"] for h in out_whole["history"]]
 
 
-def test_a_finished_run_leaves_no_checkpoint_for_the_next_job(data, tmp_path):
-    """Otherwise the next job in the chain resumes a run that is already done and writes nothing."""
+def test_a_finished_run_keeps_its_final_state_until_the_record_is_written(data, tmp_path):
+    """Instruction 016 s7, reversing what this test used to assert, and why.
+
+    Clearing the state the moment phase 1 finished was right only while the world-model cache was
+    on: the cache was then where the finished model lived, so the next link loaded it from there.
+    With `--no-wm-cache` the handover had nowhere to land. VERIFY report 031 note 2 watched link 3
+    of a real chain retrain phase 1 from step 0 for exactly this reason, and on a GPU that is over
+    an hour -- longer than any link's time limit, so the chain would run to the deadline writing
+    nothing at all.
+
+    So the finished state stays, and `scripts/run.py` clears it once the run's RECORD exists, which
+    is the first moment the work cannot be lost. `--skip-if-done` is what stops a trailing link of
+    the chain; this state is only a trap if it outlives the record, which it no longer does.
+    """
+    d = tmp_path / "chain"
+    _, out = _run(data, checkpoint_dir=d, every=5)
+    assert out["steps"] == STEPS and "stopped_at_step" not in out
+    assert checkpoint_path(d).exists(), "a finished phase 1 threw its state away"
+    saved = load_training_state(d, SPEC)
+    assert saved is not None and saved["step"] == STEPS
+
+
+def test_reloading_a_finished_state_does_not_train_a_single_step_again(data, tmp_path):
+    """The test instruction 016 s7 asks for, at the level where it can be stated exactly.
+
+    Checking the weights or the history would prove nothing here: this training is deterministic
+    and seeded, so a link that retrained phase 1 from scratch would reach the very same numbers,
+    just an hour later. What has to be observed is whether the loop was ENTERED at all.
+
+    `StopAfter(0)` is how: it reports true the first time the loop asks, which is once a batch. If
+    the training loop runs at all, the run returns `stopped_at_step` and nothing else. If phase 1
+    is recognised as finished, the loop never executes, the stop is never consulted, and the run
+    returns the finished step count. Those two outcomes cannot be confused.
+    """
     d = tmp_path / "chain"
     _run(data, checkpoint_dir=d, every=5)
-    assert not checkpoint_path(d).exists()
+
+    tripwire = StopAfter(0)
+    _, second = _run(data, checkpoint_dir=d, every=5, stop=tripwire)
+    assert "stopped_at_step" not in second, "phase 1 was re-entered after it had finished"
+    assert second["steps"] == STEPS
+    assert tripwire.seen == 0, "the training loop ran"
+
+
+def test_a_resumed_finished_phase_1_leaves_the_rng_where_training_left_it(data, tmp_path):
+    """What phase 2 depends on, and half the reason the final save exists at all.
+
+    Phase 2 draws from the stream phase 1 leaves behind, so a link that reloads a finished phase 1
+    must find every RNG stream where the uninterrupted run would have left it -- not merely the
+    same weights. If this drifted, a chained run's planner would be initialised differently from an
+    uninterrupted one's and `distance_mean` would move, with nothing in the record to say why.
+
+    The second run is given a DIFFERENT seed, which is what makes this test say something: with the
+    same seed, a run that ignored the checkpoint and retrained from scratch would arrive at the
+    same RNG state and the same weights by sheer determinism. From seed 99 it cannot. So both
+    assertions below now have only one way to pass -- the state really came from the file.
+    """
+    d = tmp_path / "chain"
+    _run(data, checkpoint_dir=d, every=5)
+    after_whole = torch.get_rng_state().clone()
+    whole, _ = _run(data)
+
+    model_after, _ = _run(data, checkpoint_dir=d, every=5, seed=99)
+    assert torch.equal(torch.get_rng_state(), after_whole)
+    assert _same(whole, model_after), "the reloaded model is not the finished model"
 
 
 def test_a_periodic_checkpoint_is_written_without_any_signal(data, tmp_path):

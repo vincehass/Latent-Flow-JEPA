@@ -397,3 +397,49 @@ def test_select_config_maximises_a_planner_sweep_once_the_success_rate_is_there(
     # the printed table is in selection order: the best configuration is listed first
     listed = [ln for ln in out.stdout.splitlines() if ln.strip().startswith("config ")]
     assert listed[0].split()[1] == "3"
+
+
+def _select(tmp_path, records: dict) -> dict:
+    """Write a world-model sweep's records and select over them; return the selected.json."""
+    cell = tmp_path / "t" / "GRN-500" / "world_model"
+    cell.mkdir(parents=True, exist_ok=True)
+    for j, (value, sha) in records.items():
+        rec = _record(j, value)
+        rec["metrics"]["n_val_examples"] = 5000
+        rec["git_sha"] = sha
+        (cell / f"seed_{tuning_seed(j)}.json").write_text(json.dumps(rec))
+    out = subprocess.run([sys.executable, str(ROOT / "scripts/select_config.py"),
+                          "--experiment", "t", "--task", "grn500", "--method", "world_model",
+                          "--results-root", str(tmp_path), "--allow-incomplete"],
+                         check=False, capture_output=True, text=True, cwd=ROOT)
+    assert out.returncode == 0, out.stderr
+    return {**json.loads((cell / "selected.json").read_text()), "_stdout": out.stdout}
+
+
+def test_the_selection_records_the_commit_its_world_models_were_trained_at(tmp_path):
+    """Instruction 016 §6, VERIFY 031 note 1: the world-model cache key carries the git sha.
+
+    A planner sweep reuses these models, so it has to run at this commit or all 20 of its lookups
+    miss -- and `run.py` refuses a planner sweep on a miss, because the budget allows it zero
+    world-model trainings. The sha was not in `selected.json` at all, so nothing downstream could
+    check it; `slurm/submit.sh tune` reads this field and refuses before the array is queued.
+    """
+    sha = "c" * 40
+    written = _select(tmp_path, {0: (0.5, sha), 1: (0.4, sha)})
+    assert written["selected_config_index"] == 1             # 0.4 beats 0.5
+    assert written["world_model_git_sha"] == sha
+    assert written["git_shas_in_sweep"] == [sha]
+
+
+def test_a_sweep_that_straddles_two_commits_says_so(tmp_path):
+    """Every run's sha, not just the winner's. A sweep whose tasks ran across a commit has trained
+    its models under two different cache keys, so a planner sweep can match at most one of them --
+    and which one depends on which configuration happened to win. The winner's commit is still
+    recorded, because it is the one a planner sweep must use; the warning is what stops that being
+    read as "the sweep is fine"."""
+    old, new = "d" * 40, "e" * 40
+    written = _select(tmp_path, {0: (0.5, old), 1: (0.4, new), 2: (0.6, old)})
+    assert written["world_model_git_sha"] == new             # the winner's
+    assert written["git_shas_in_sweep"] == sorted([old, new])
+    assert "span 2 commits" in written["_stdout"]
+    assert "at most one" in written["_stdout"]

@@ -27,7 +27,6 @@ import torch
 from ..data.grn import GRNEndPointDataset
 from ..utils.checkpoint import (
     TrainingState,
-    clear_training_state,
     load_training_state,
     restore_rng,
     rng_snapshot,
@@ -213,8 +212,24 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             raise ValueError(f"no batches: {len(train_data)} examples, "
                              f"batch_size {cfg.batch_size}")
     out = {"history": history, "steps": step}
-    if checkpoint_dir:                      # the run finished; the next job must not resume it
-        clear_training_state(checkpoint_dir)
+    if checkpoint_dir:
+        # KEPT, not cleared (instruction 016 s7, after VERIFY report 031 note 2). Clearing it here
+        # was correct only while the world-model cache was on: the cache is where the finished
+        # model lived, so the next link loaded it from there. With `--no-wm-cache` the handover had
+        # nowhere to land -- link N finished phase 1, cleared the state, and link N+1 found neither
+        # a checkpoint nor a cache entry and started phase 1 again from step 0, as VERIFY saw. On a
+        # GPU that is over an hour, so no link's time limit could hold it and the chain would run
+        # to the deadline writing nothing.
+        #
+        # The final state is saved instead, and `scripts/run.py` clears it once the run's RECORD is
+        # written -- after the episodes, which is the first moment the work cannot be lost. A link
+        # that reloads it finds `step == cfg.steps`, so the `while` loop above does not execute and
+        # phase 1 is not re-entered: the model, the optimiser and every RNG stream come back as
+        # they were when training ended, which is what makes the phase 2 that follows identical.
+        #
+        # `order=None` and `batch_in_epoch=0`: an epoch position means nothing to a finished
+        # training, and nothing will read them, because no batch will be drawn.
+        _save(None, 0)
     if val_data is not None:
         val = end_point_metrics(model, val_data, cfg.batch_size, cfg.eval_batches, device)
         out["val_end_point"] = val["end_point"]

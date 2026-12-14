@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import resource
+import statistics
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -369,13 +370,46 @@ def pool_seeds(args, cfg) -> Path:
     print(f"[greedy-oracle] tau={cal.tau!r} R*={cal.r_star!r} over {cal.n_episodes} episodes "
           f"of seeds {list(cal.seeds)}")
     print(f"[greedy-oracle] per-seed tau: {list(cal.tau_per_seed)}")
+
+    # Instruction 016 §6 (VERIFY 031 note 2). tau is a MAXIMUM over episodes, pooled over seeds, so
+    # one graph whose greedy expert happens to reach much further sets the threshold for all ten --
+    # and success rate is measured against that threshold. A single dominating graph would mean SR
+    # reads "the planner came within reach of the best of ten graphs' experts" rather than "of a
+    # typical one". The comparison is the MEDIAN per-seed tau, not the mean, because the mean is
+    # moved by the very outlier being looked for; 2x is the factor the instruction names. Computed
+    # and recorded here so a report quotes the record rather than recomputing it. It feeds
+    # PAPER_TODO 13, where a looser greedy tau may saturate SR.
+    per_seed = [float(t) for t in cal.tau_per_seed]
+    median_tau = float(statistics.median(per_seed)) if per_seed else float("nan")
+    dominating = [
+        {"seed": int(seed), "tau_seed": t, "times_median": (t / median_tau if median_tau else None)}
+        for seed, t in zip(cal.seeds, per_seed, strict=True)
+        if median_tau and t > 2.0 * median_tau]
+    if median_tau:
+        print(f"[greedy-oracle] median per-seed tau {median_tau!r}; "
+              f"pooled tau is {cal.tau / median_tau:.3f}x it")
+    else:
+        print("[greedy-oracle] no per-seed tau to compare")
+    if dominating:
+        print(f"[greedy-oracle] WARNING: {len(dominating)} graph(s) exceed twice the median "
+              f"per-seed tau and so set the pooled threshold for all of them: "
+              f"{[(d['seed'], round(d['times_median'], 2)) for d in dominating]}. "
+              f"Report this (instruction 016 §6); it is what PAPER_TODO 13 is about.")
+    else:
+        print("[greedy-oracle] no graph exceeds twice the median per-seed tau")
+
     return save_result(
         args.results_root, args.experiment, label, CALIBRATION_METHOD, 0,
-        {"tau": cal.tau, "R_star": cal.r_star, "n_episodes": cal.n_episodes},
+        {"tau": cal.tau, "R_star": cal.r_star, "n_episodes": cal.n_episodes,
+         "tau_median_per_seed": median_tau,
+         "tau_pooled_over_median": (cal.tau / median_tau) if median_tau else float("nan"),
+         "n_graphs_over_twice_median_tau": float(len(dominating))},
         {"task": args.task, "seeds": list(cal.seeds), "episode_set": "validation",
          "expert": "greedy_one_step_lookahead", "decision": "D-29", "escalation": "ESC-009",
          "partial": bool(missing)},
         "cpu", 0.0, {"tau_per_seed": list(cal.tau_per_seed),
+                     "tau_median_per_seed": median_tau,
+                     "graphs_over_twice_median_tau": dominating,
                      "source_records": [p.name for p in paths]})
 
 
@@ -410,7 +444,11 @@ def main() -> None:
     cfg = load_config(ROOT / "configs/base.yaml", ROOT / f"configs/tasks/{args.task}.yaml",
                       overrides=args.overrides)
     path = pool_seeds(args, cfg) if args.pool else run_one_seed(args, cfg)
-    print(f"[greedy-oracle] wrote {path}")
+    # Anonymised, like `scripts/run.py`'s equivalent. This line gets pasted into BUILD reports,
+    # and on Fir the oracle runs out of a worktree that is not `$PROJECT_DIR`, so the raw path
+    # reads `/project/<allocation>/<user>/Latent-Flow-JEPA-wt-tau/...` -- the two things
+    # `prompts/BUILD.md` forbids most plainly, in a line written to be copied.
+    print(f"[greedy-oracle] wrote {anonymise_path(path)}")
 
 
 if __name__ == "__main__":

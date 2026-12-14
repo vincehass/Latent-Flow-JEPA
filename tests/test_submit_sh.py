@@ -6,6 +6,7 @@ submission exited 2. These tests run the script against a stub `sbatch`/`git` on
 throwaway copy of `slurm/`, so the repo's own `fir.env.local` is never read or written.
 """
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,20 +20,41 @@ requires_bash = pytest.mark.skipif(bash is None, reason="no bash")
 pytestmark = requires_bash
 
 
-def sandbox(tmp_path: Path, account: str | None) -> tuple[Path, dict]:
+def sandbox(tmp_path: Path, account: str | None,
+            lumi_project: str | None = None) -> tuple[Path, dict]:
     """A repo-shaped temp dir holding slurm/, plus stub sbatch and git on PATH."""
     shutil.copytree(REPO / "slurm", tmp_path / "slurm")
-    (tmp_path / "slurm" / "fir.env.local").unlink(missing_ok=True)
+    # BOTH, unconditionally. The copy above brings whatever .env.local files this machine has, and
+    # those hold the one thing that must never reach this repository -- the Fir account and the
+    # LUMI project id. A test that read the real file would also assert against the real account,
+    # so a leak would look like a pass.
+    for name in ("fir.env.local", "lumi.env.local"):
+        (tmp_path / "slurm" / name).unlink(missing_ok=True)
     if account is not None:
         (tmp_path / "slurm" / "fir.env.local").write_text(
             f'export FIR_ACCOUNT="{account}"\n'
             'export PROJECT_DIR="/tmp/proj"\nexport SCRATCH_DIR="/tmp/scratch"\n')
+    if lumi_project is not None:
+        # One line, as on the cluster: slurm/lumi.env derives every path from the project id, so
+        # this also pins that the derivation works and not just the guard.
+        (tmp_path / "slurm" / "lumi.env.local").write_text(
+            f'export LUMI_PROJECT="{lumi_project}"\n')
     stub = tmp_path / "bin"
     stub.mkdir()
     for name in ("sbatch", "git"):
         p = stub / name
         p.write_text(f'#!/bin/bash\necho "STUB-{name.upper()} $*"\n')
         p.chmod(0o755)
+    # `git rev-parse HEAD` has to answer with something sha-shaped, because submit.sh compares it
+    # to the sha a planner sweep's selected.json recorded. `HEAD_SHA_ANSWER` lets a test make the
+    # two agree or disagree on purpose.
+    (stub / "git").write_text(
+        '#!/bin/bash\n'
+        'case "$*" in\n'
+        '  "rev-parse HEAD") printf "%s\\n" "${HEAD_SHA_ANSWER:-0000000000000000000000000000000000000000}" ;;\n'
+        '  *) echo "STUB-GIT $*" ;;\n'
+        'esac\n')
+    (stub / "git").chmod(0o755)
     # `submit.sh chain` reads each link's job id back out of sbatch's output to make the next
     # link depend on it, so the stub has to answer the way sbatch does -- and with a DIFFERENT id
     # each time, or a chain of nine links would all claim to depend on the same job and the test
@@ -48,11 +70,29 @@ def sandbox(tmp_path: Path, account: str | None) -> tuple[Path, dict]:
     # the method has. The sandbox holds only slurm/, so the interpreter is stubbed to answer 7:
     # what is tested here is that submit.sh passes the answer through to sbatch. That the answer
     # is right for each real method is tests/test_tuning.py's job.
+    # It answers `--count` with 7 and `--world-model-sha` with whatever `WM_SHA_ANSWER` holds
+    # (empty by default, which is "no selection yet" -- the normal state before a world-model
+    # sweep has been selected, and the state in which `tune` must submit as usual).
     for name in ("python3", "python"):
         p = stub / name
-        p.write_text('#!/bin/bash\necho 7\n')
+        p.write_text('#!/bin/bash\n'
+                     'case "$*" in\n'
+                     '  *--world-model-sha*) printf "%s\\n" "${WM_SHA_ANSWER:-}" ;;\n'
+                     '  *) echo 7 ;;\n'
+                     'esac\n')
         p.chmod(0o755)
+    # Every variable `slurm/fir.env` and `slurm/lumi.env` would set is REMOVED from the child's
+    # environment. Both files use `${VAR:-<placeholder>}`, so a variable already exported in the
+    # shell wins over the sandbox's .env.local -- and on a cluster login node that is exactly the
+    # state, because the env file has been sourced there. The tests that would then pass for the
+    # wrong reason are the ones that matter most: a submission with an unfilled account must be
+    # refused, and a `--cluster lumi` submission must carry the DUMMY project id and not the real
+    # one. Found by running this suite on a LUMI compute node, where seven of these tests fail and
+    # cannot fail on the M1.
     env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}")
+    for var in ("FIR_ACCOUNT", "LUMI_PROJECT", "LUMI_ACCOUNT", "LUMI_SIF", "LUMI_SIF_SHA256",
+                "PROJECT_DIR", "SCRATCH_DIR", "FLASH_DIR", "VENV"):
+        env.pop(var, None)
     return tmp_path, env
 
 
@@ -260,8 +300,10 @@ def test_submit_sh_pins_pythonpath_before_it_sizes_a_tuning_array(tmp_path):
     # names the script too, and matching that made this test pass on the broken ordering
     sizing = text.index("N_CONFIGS=$(")
     assert export < sizing, "PYTHONPATH must be exported before the array is sized"
-    # and before anything else that could import latentflow
-    assert text.index("source slurm/fir.env") < export
+    # and before anything else that could import latentflow. The cluster's env file is sourced by
+    # name now that --cluster exists (instruction 017 s2), so the anchor is the sourcing line
+    # itself rather than Fir's filename.
+    assert text.index('source "slurm/$CLUSTER.env"') < export
 
 
 def test_the_sizing_interpreter_sees_the_checkout_on_pythonpath(tmp_path):
@@ -270,7 +312,11 @@ def test_the_sizing_interpreter_sees_the_checkout_on_pythonpath(tmp_path):
     # a stub that reports whether the repo copy is on PYTHONPATH, in place of the real count
     for name in ("python3", "python"):
         p = root / "bin" / name
-        p.write_text('#!/bin/bash\ncase ":$PYTHONPATH:" in *":$PWD:"*) echo 7 ;; *) echo nope ;; esac\n')
+        # `--world-model-sha` answers empty, as the real script does when there is no selection;
+        # only the sizing call reports whether the checkout is on PYTHONPATH, which is the point.
+        p.write_text('#!/bin/bash\n'
+                     'case "$*" in *--world-model-sha*) exit 0 ;; esac\n'
+                     'case ":$PYTHONPATH:" in *":$PWD:"*) echo 7 ;; *) echo nope ;; esac\n')
         p.chmod(0o755)
     res = run(root, env, "tune", "main1", "grn500", "lf_gfn")
     assert res.returncode == 0, res.stderr
@@ -359,6 +405,37 @@ def test_the_chain_template_asks_for_the_signal_and_passes_the_chaining_flags(tm
     assert '$SCRATCH_DIR/state/${EXP}/${TASK}/${METHOD}/seed${SEED}' in text
 
 
+@pytest.mark.parametrize(("name", "script"), [("fir_gpu_chain.sbatch", "scripts/run.py"),
+                                              ("fir_gpu_pack.sbatch", "scripts/pack_runs.py")])
+def test_the_fir_chain_templates_exec_python_so_slurm_can_signal_it(name, script):
+    """Instruction 016 s7, after VERIFY report 031 note 1: parse the template and check.
+
+    `--signal=B:USR1@60` delivers to the batch *shell*. A shell defers a signal until its
+    foreground child exits, so Python never saw SIGUSR1 and the 60-second warning was thrown away;
+    the link still stopped cleanly, but only because SIGTERM at the kill does the same thing with
+    no warning at all, which leaves the periodic checkpoint as the only safety net. BUILD's own CLI
+    test passed throughout, because it sends SIGUSR1 to Python directly -- which is exactly why
+    this check has to be made against the template text.
+
+    `exec` is the remedy instruction 016 s7 prefers over a trap, because it removes the shell
+    rather than teaching it to forward: there is then nothing between Slurm and Python to defer
+    anything.
+    """
+    text = (REPO / "slurm" / name).read_text()
+    assert f"exec python {script}" in text, (
+        f"{name} runs python as a child of the batch shell, so --signal=B:USR1 never reaches it")
+    # and nothing live after it, or that code would silently never run. The exec'd command may
+    # span several lines with trailing backslashes, so the continuation is consumed first.
+    lines = text.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.strip().startswith(f"exec python {script}"))
+    i = start
+    while lines[i].rstrip().endswith("\\"):
+        i += 1
+    rest = [ln.strip() for ln in lines[i + 1:]]
+    assert not [ln for ln in rest if ln and not ln.startswith("#")], \
+        f"{name} has live code after the exec, which can never run: {rest!r}"
+
+
 def test_the_pack_kind_passes_its_item_list_through(tmp_path):
     """One allocation, several cached runs. The item list is one env var, so it must survive
     quoting: `lf_gfn:0 lf_cem:0` reaching the job as two items and not as one nonsense item."""
@@ -379,3 +456,276 @@ def test_the_pack_template_never_trains_phase_1_by_accident(tmp_path):
     assert "scripts/pack_runs.py" in text
     assert "--reserve" in text and "--checkpoint-root" in text
     assert "fir_gpu_chain.sbatch" in text, "the template should point phase-1 runs at the chain"
+
+
+# ---------------------------------------------------------------------------
+# --cluster lumi (instruction 017 s2). LUMI is the main GPU platform from 2026-12-14; Fir keeps
+# the CPU work, so the default must stay `fir` and every command written before 017 must still
+# mean what it said.
+# ---------------------------------------------------------------------------
+
+DUMMY_PROJECT = "project_1234567"      # instruction 010's dummy convention; never a real id
+
+
+def test_the_default_cluster_is_still_fir(tmp_path):
+    """No --cluster means Fir, with no lumi.env.local present at all.
+
+    Every submission in slurm/README.md, in the reports and in the tau array's own docstring was
+    written without the flag. If the default moved, those commands would start submitting GPU work
+    to a cluster whose data had not been copied yet, or CPU work away from the machine whose
+    scratch holds the shards the job reads.
+    """
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "one", "main1", "grn500", "lf_gfn", "", "0")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "fir_gpu.sbatch" in line and "lumi" not in line
+
+
+def test_the_cluster_flag_must_come_first(tmp_path):
+    """Every other argument is positional, so a flag accepted anywhere would have to be filtered
+    out of "$@" before the positional reads. Put after the kind, it is read AS a positional -- so
+    this pins that it is refused rather than silently taken for an experiment name."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "one", "--cluster", "lumi", "main1", "grn500", "lf_gfn")
+    # "--cluster" lands in EXP and "lumi" in TASK; what must not happen is a LUMI submission
+    assert "lumi_gpu.sbatch" not in res.stdout
+
+
+@pytest.mark.parametrize(("kind", "args", "template"), [
+    ("one", ("main1", "grn500", "lf_gfn", "", "0"), "lumi_gpu.sbatch"),
+    ("seeds", ("main1", "grn500", "lf_gfn"), "lumi_gpu.sbatch"),
+    ("chain", ("main1", "grn500", "lf_gfn", "0", "1"), "lumi_gpu.sbatch"),
+    ("pack", ("main1", "grn500", "lf_gfn:0 lf_cem:0"), "lumi_gpu_pack.sbatch"),
+    ("cpu", ("python scripts/prepare_graph.py --task grn500 --seed", "0-9"), "lumi_cpu_array.sbatch"),
+    ("probe", ("grn500", "lf_gfn", "det"), "lumi_gpu_probe.sbatch"),
+])
+def test_each_lumi_kind_submits_a_lumi_template(tmp_path, kind, args, template):
+    """Four templates serve six kinds on LUMI, because that partition grants hours where Fir
+    granted ten minutes: the single run, the ten-seed array and a chain link are the same file.
+    What must never happen is a `--cluster lumi` submission reaching a `fir_*` template -- it would
+    load Fir's modules, read Fir's scratch and charge Fir's account."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", kind, *args)
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert template in line, line
+    assert "fir_" not in line, line
+    assert f"--account={DUMMY_PROJECT}" in line, line
+
+
+def test_the_lumi_seed_array_is_the_ten_seeds(tmp_path):
+    """Fir's seeds template carries `#SBATCH --array=0-9`; LUMI's GPU template cannot, because the
+    same file is also the single run. So submit.sh adds the array, and seeds 0-9 are the protocol's
+    seeds -- an array of the wrong size is a silently incomplete experiment."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "seeds", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=0-9" in line
+    # and SBATCH_EXTRA still wins, for a rerun of one seed
+    res = run(root, dict(env, SBATCH_EXTRA="--array=3"), "--cluster", "lumi",
+              "seeds", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=3" in line and "--array=0-9" not in line
+
+
+def test_a_kind_with_no_lumi_template_fails_loudly_and_names_the_file(tmp_path):
+    """`tune` and `cpu1` have no LUMI template yet. The failure that matters is the quiet one:
+    falling back to `fir_tune_array.sbatch` would submit a sweep that loads Fir's modules on a LUMI
+    node, or -- worse, if it ran -- charge the wrong allocation. So the lookup refuses, and says
+    which file it wanted, which is also the to-do list for instruction 017 s4's sweeps."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    for kind, args in (("tune", ("main1", "grn500", "lf_gfn")),
+                       ("cpu1", ("python scripts/count_admissible.py",))):
+        res = run(root, env, "--cluster", "lumi", kind, *args)
+        assert res.returncode != 0, (kind, res.stdout)
+        assert "STUB-SBATCH" not in res.stdout, kind
+        assert f"slurm/lumi_{'tune_array' if kind == 'tune' else 'cpu_one'}.sbatch" in res.stderr
+
+
+def test_an_unknown_cluster_is_refused_before_anything_is_submitted(tmp_path):
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "narnia", "one", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 1
+    assert "narnia" in res.stderr and "STUB-SBATCH" not in res.stdout
+
+
+def test_a_missing_lumi_env_local_is_refused_and_names_that_file(tmp_path):
+    """The Fir guard's lesson (VERIFY 003 blocking issue 2) applied to the second cluster: refuse
+    on the VALUE, and tell the reader which git-ignored file to create."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=None)
+    res = run(root, env, "--cluster", "lumi", "one", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 2
+    assert "lumi.env.local" in res.stderr and "LUMI_PROJECT" in res.stderr
+    assert "STUB-SBATCH" not in res.stdout
+
+
+def test_the_lumi_templates_bill_one_eighth_of_a_node(tmp_path):
+    """LUMI-G bills a job for the largest share of a node it ties up, over cores, memory and GCDs
+    alike. A node is 8 GCDs, 56 allocatable cores and 480 GB, so one GCD's share is 7 cores and
+    60 GB; an eighth core or one extra gigabyte doubles what the same run costs the allocation.
+    These are ceilings set by the billing rule, which is why they are pinned rather than tuned."""
+    for name in ("lumi_gpu.sbatch", "lumi_gpu_pack.sbatch"):
+        text = (REPO / "slurm" / name).read_text()
+        assert "#SBATCH --partition=small-g" in text, name
+        assert "#SBATCH --gpus-per-node=1" in text, name
+        assert "#SBATCH --cpus-per-task=7" in text, name
+        assert "#SBATCH --mem=60G" in text, name
+
+
+@pytest.mark.parametrize("name",
+                         sorted(q.name for q in (REPO / "slurm").glob("lumi_*.sbatch")))
+def test_the_lumi_templates_exec_python_so_slurm_can_signal_it(name):
+    """VERIFY report 031 note 1. Slurm's `--signal=B:` reaches the batch *shell*, and a shell
+    defers a signal until its foreground child exits, so run.py's SIGUSR1 handler never fired: the
+    link stopped cleanly only because SIGTERM at the kill does the same thing, with no warning at
+    all. On LUMI there are two shells between Slurm and Python -- the batch shell and the one
+    inside `singularity exec` -- so both must be replaced.
+
+    Parametrised over the directory rather than a list of names: the Fir version of this was first
+    fixed in the two templates anyone had thought about, and job 10369408 then failed in a third.
+    A template added later must not be able to miss this.
+    """
+    text = (REPO / "slurm" / name).read_text()
+    assert "exec singularity exec" in text, name
+    assert text.count("\n  exec ") >= 1, f"{name} does not exec inside the container"
+
+
+@pytest.mark.parametrize("name",
+                         sorted(q.name for q in (REPO / "slurm").glob("lumi_*.sbatch")))
+def test_no_lumi_template_hard_codes_an_account_or_a_project_id(name):
+    """The id is the secret (instruction 017 s0). It is passed as --account from submit.sh, which
+    reads it from the git-ignored .env.local, and it must not be written in a committed file --
+    including as an example, which is how the Fir account nearly got in."""
+    text = (REPO / "slurm" / name).read_text()
+    assert "#SBATCH --account" not in text, name
+    import re as _re
+    assert not _re.search(r"project_\d+", text), f"{name} holds a literal project id"
+
+
+def test_the_lumi_probe_files_its_record_away_from_the_h100s():
+    """The first LUMI probe overwrote the H100's record, and D-1 keeps that one.
+
+    `result_path` is (experiment, task, method, seed) and carries no device, so two platforms
+    probing the same method and seed collide. D-1 says every timing number in the paper comes from
+    ONE GPU type and instruction 017 §3 keeps the H100 figure in `docs/BUDGET.md` as the
+    cross-check on the GCD's -- which only works if both records exist. Nothing in the record's own
+    fields prevents the collision, so the template has to.
+    """
+    text = (REPO / "slurm/lumi_gpu_probe.sbatch").read_text()
+    assert "--experiment" in text, "the LUMI probe does not name its own experiment"
+    assert "lumi-gpu-cost-probe" in text
+    assert "g1-gpu-cost-probe" not in text, "the LUMI probe must not write the H100's path"
+    # and the flag it relies on exists, with the H100's name still the default
+    probe = (REPO / "scripts/probe_gpu_cost.py").read_text()
+    assert 'ap.add_argument("--experiment", default="g1-gpu-cost-probe"' in probe
+
+
+def test_the_lumi_probe_runs_with_nothing_but_an_account():
+    """Every variable the probe hands its script has a default, so a bare submission works.
+
+    `set -u` holds inside the container, so an un-set variable is not a mild default-to-empty: it
+    aborts. The abort lands eight seconds after Slurm has committed a GCD to the job, with the
+    reason -- `METHOD: unbound variable` -- printed twenty lines below a `rocm-smi` dump that looks
+    like the real output. Jobs 24493264-24493266 died that way and were read as a GPU problem.
+
+    An account is the one thing the template cannot supply: a bare `sbatch` on LUMI lands in
+    `default_no_project`, whose MaxSubmit is 0, so it is refused at submission time rather than
+    after an allocation -- a failure that announces itself, which is why it is not covered here.
+    """
+    text = (REPO / "slurm/lumi_gpu_probe.sbatch").read_text()
+    body = text.split("singularity exec", 1)[1]
+    # every `$NAME` the container body reads, minus the ones the environment or Slurm provides
+    supplied = {"LUMI_SIF", "VENV", "PWD", "PYTHONPATH", "SCRATCH_DIR", "DET_FLAG"}
+    needed = {m for m in re.findall(r'\$\{?([A-Z_][A-Z0-9_]*)\}?', body)} - supplied
+    assert "METHOD" in needed, "the test is reading the wrong part of the template"
+    for name in sorted(needed):
+        assert re.search(rf'export [^\n]*\b{name}="\$\{{{name}:-', text), (
+            f"{name} reaches the container with no default, so a bare submission aborts under "
+            f"set -u after the GCD is allocated")
+
+
+# ------------------------------------------- the sha pin on a planner sweep (instruction 016 §6)
+# The world-model cache key carries the git sha (VERIFY 031 note 1, kept deliberately: dropping it
+# would let a commit that changes phase 1 serve the old weights). A planner sweep reuses the
+# models the --phase1-only sweep trained, so it has to run at that sweep's commit. Submitted from
+# another, all 20 array tasks miss the cache and run.py refuses each one -- which is 20 failures
+# discovered an hour later instead of one message before anything is queued.
+
+WM_SHA = "a" * 40
+OTHER_SHA = "b" * 40
+
+
+def test_a_planner_sweep_from_the_wrong_commit_is_refused_before_anything_is_queued(tmp_path):
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=OTHER_SHA),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 6, (res.returncode, res.stdout, res.stderr)
+    assert "STUB-SBATCH" not in res.stdout, "it queued the sweep anyway"
+    # both shas named, so the reader can tell which way round it is
+    assert WM_SHA in res.stderr and OTHER_SHA in res.stderr
+    # and the command it expects, which instruction 016 §6 asks for by name
+    assert f"git worktree add ../Latent-Flow-JEPA-wt-planner {WM_SHA}" in res.stderr
+
+
+def test_a_planner_sweep_from_the_right_commit_is_submitted(tmp_path):
+    """The other half. A check that refused both ways would pass the test above and block all
+    work, so the agreeing case has to be pinned too."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=WM_SHA),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "fir_tune_array.sbatch" in line and "--array=0-6" in line
+
+
+def test_the_world_model_sweep_itself_is_exempt(tmp_path):
+    """PHASE1=1 *is* the sweep that trains the models, so there is nothing for it to reuse and no
+    commit for it to match. Checking it would make the sweep unsubmittable from any commit once a
+    previous selection existed -- including the re-run that a changed phase 1 requires."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, PHASE1="1", WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=OTHER_SHA),
+              "tune", "main1_tune", "grn500", "world_model")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "PHASE1=1" in line
+
+
+def test_a_planner_sweep_with_no_selection_yet_is_submitted(tmp_path):
+    """Before the world-model sweep has been selected there is no sha to match, and that is the
+    normal state rather than an error. An empty answer must not be compared against HEAD."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER="", HEAD_SHA_ANSWER=OTHER_SHA),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert any(ln.startswith("STUB-SBATCH") for ln in res.stdout.splitlines())
+
+
+@pytest.mark.parametrize("template", ["slurm/lumi_gpu.sbatch", "slurm/lumi_gpu_pack.sbatch"])
+def test_every_lumi_template_that_runs_a_seed_requires_a_prepared_graph(template):
+    """LUMI consumes graphs and never builds them, and the templates are where that is enforced.
+
+    Instruction 017 §2's parity check fails: SERGIO on LUMI reproduces every structural array of a
+    seed's graph bit for bit and its simulated output only to about 5 ULP. The size is not the
+    argument -- the protocol's comparison is paired across seeds, so a seed whose start-state pool
+    was built here is not the instance the Fir seeds are paired against. Before
+    `--require-graph-cache` existed, a miss built the graph silently, and because the cache key
+    carries the commit, a miss is what any ordinary commit produces.
+    """
+    text = (REPO / template).read_text()
+    assert "--require-graph-cache" in text, (
+        f"{template} can start a run that builds its own graph on the cluster whose graphs differ")
+    run = (REPO / "scripts/run.py").read_text()
+    assert '"--require-graph-cache", action="store_true"' in run, "the flag it passes does not exist"
+
+
+def test_the_fir_templates_do_not_require_a_prepared_graph():
+    """Fir is where graphs are prepared, so requiring one there would refuse the first run.
+
+    The flag is about one cluster's SERGIO disagreeing with the other's, and Fir is the reference.
+    Pinning this so the LUMI rule does not get copied across as a tidy symmetry.
+    """
+    for template in ("slurm/fir_gpu_chain.sbatch", "slurm/fir_gpu_pack.sbatch"):
+        assert "--require-graph-cache" not in (REPO / template).read_text(), template

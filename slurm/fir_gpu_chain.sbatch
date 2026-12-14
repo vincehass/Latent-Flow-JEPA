@@ -55,5 +55,11 @@ STATE="$SCRATCH_DIR/state/${EXP}/${TASK}/${METHOD}/seed${SEED}"
 mkdir -p "$STATE"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 echo "[chain] link $SLURM_JOB_ID, limit $(squeue -h -j "$SLURM_JOB_ID" -o %l), state $STATE"
-python scripts/run.py --experiment "$EXP" --task "$TASK" --method "$METHOD" --seed "$SEED" \
+# `exec`, not a plain call: VERIFY report 031 note 1. Slurm's --signal=B: reaches the batch
+# *shell*, and a shell defers a signal until its foreground child exits, so run.py's SIGUSR1
+# handler never fired and the 60-second warning was thrown away -- the link only stopped cleanly
+# because SIGTERM at the kill does the same thing, with no warning at all. exec replaces the
+# shell with Python, which makes Python the process Slurm signals. BUILD's CLI test passed
+# because it sent SIGUSR1 to Python directly. Nothing after this line runs, by design.
+exec python scripts/run.py --experiment "$EXP" --task "$TASK" --method "$METHOD" --seed "$SEED" \
   --checkpoint-dir "$STATE" --checkpoint-every "${CKPT_EVERY:-200}" --skip-if-done ${OVR:-}

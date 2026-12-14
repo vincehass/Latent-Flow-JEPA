@@ -2,12 +2,96 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [OPEN]
+## ESC-012 — SERGIO gives a different start-state pool on LUMI than on Fir, by 5e-13, and a tolerance is not BUILD's to pick  [OPEN]
+- Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_028_instruction-017.md`
+- Trigger: E-2 (a pre-registered quantity cannot be produced as specified on the platform the work
+  has moved to), raised the way instruction 017 §2 directs: "check that the pinned SERGIO commit
+  gives identical outputs to Fir on one seed before any LUMI-generated data is used." It does not.
+- What is blocked: **nothing today.** The remedy is in place (see "Work continuing meanwhile"). What
+  is blocked is the *option* of generating GRN-500 graphs or data on LUMI, which M2.2's tuning
+  sweep and any later top-up would otherwise want, since Fir keeps only the CPU allocation.
+- What is needed, exactly: a ruling on whether a difference of this size is acceptable, and if so
+  at what tolerance and recorded where. BUILD is not proposing a number: instruction 017 §2 says
+  "Raise it, do not pick a tolerance here," so the measurement is below and the choice is not here.
+
+  Measured, seed 0, GRN-500, Fir job 10608224 against LUMI job 24493548, both at `7e42746`, by
+  dumping all twelve arrays on each cluster and subtracting (`--dump-arrays`; two digests can say
+  only *that* arrays differ):
+
+  | array | elements differing | max abs | max relative | max ULP |
+  |---|---|---|---|---|
+  | `steady_state` | 37 of 500 | 4.441e-15 | 6.096e-16 | 5 |
+  | `edge_half` | 87 of 1,920 | 4.441e-15 | 6.096e-16 | 5 |
+  | `pool` | 169,750 of 512,000 | 2.487e-14 | 4.877e-13 | 3,584 |
+
+  The other **nine arrays are bit-identical**: `edge_target`, `edge_reg`, `edge_k_abs`, `edge_hill`,
+  `edge_repressive`, `is_mr`, `basal`, `decay`, `noise_q`. That is the whole network -- every edge,
+  every rate, every Hill coefficient. The three that differ are exactly the three that come out of
+  `sim.simulate()`, and `pool` is integrated from `steady_state`, which is why its ULP count is
+  three orders larger while its relative error is still 5e-13. numpy is 2.4.2 on Fir and 2.3.5 in
+  the container. Fir reproduces its own committed reference on all twelve, so this is between
+  clusters, not between runs; and ROCm phase 1 is separately bit-exact run to run on one GCD
+  (24 of 24 tensors, `max_abs_diff` 0.0), so the GPU side is not in question.
+
+  Two things make this smaller and one makes it bigger, and the ruling should weigh all three.
+  Smaller: 5e-13 is far below any threshold in the protocol, and the *network* is identical.
+  Bigger: **the protocol's comparison is paired across seeds.** A seed evaluated against a pool
+  built on LUMI is not the instance the Fir seeds are paired against, and the difference would never
+  announce itself in a result -- it would arrive as a slightly different number in a cell, with
+  nothing to attribute it to.
+- Recommended answer: keep the remedy as the standing rule rather than set a tolerance -- graphs are
+  prepared on Fir and LUMI only consumes -- because it makes the question moot at a cost of ~7 CPU
+  minutes per ten seeds, and a tolerance would have to be defended in the paper. If a ruling is
+  wanted for the case where Fir is unavailable, 1e-9 relative on every array is ~3 orders above what
+  was measured and ~3 below anything the protocol reads.
+- Work continuing meanwhile: the remedy is built, tested and in use, so nothing waits.
+  * All ten GRN-500 graphs are prepared on Fir (job 10609659, 10/10 COMPLETED, ~41 s each) and the
+    cache is copied to LUMI.
+  * `scripts/run.py --require-graph-cache` makes a cache **miss fatal**, and every LUMI template
+    passes it. This is the part that matters: before the flag, a miss built the graph locally and
+    said so in one line of a log, and because the cache key carries the commit, a miss is what any
+    ordinary commit produces. "LUMI only consumes" was a convention; it is now enforced.
+  * The Fir templates deliberately do **not** pass it -- Fir is where graphs are prepared.
+- Answer (Vincent, date):
+
+## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
+- **Answer: Vincent, 2026-12-14 (instruction 017) — a GPU allocation with real priority was
+  available, and the work moves to it.** The open question in this entry was exactly that: "is a
+  GPU allocation with real priority available?" It is. **LUMI-G becomes the main GPU platform and
+  Fir keeps the CPU work.** Instruction 017 directs this entry closed, which is the only reason
+  BUILD is closing it.
+
+  Measured on 2026-12-14, the same afternoon, which is what makes this a close and not a hope:
+
+  | | Fir | LUMI `small-g` |
+  |---|---|---|
+  | GPU FairShare | 0.1068 on essentially no usage | allocation **0 / 100,000 GPU-h used** |
+  | queue | 2,353 pending vs 161 running; 1,459 pending jobs outrank ours | **104 of 199 nodes idle** |
+  | a short interactive GPU step | the one that ever ran waited 15 min, and 2 h 38 m before that | **allocated in seconds** |
+  | a 2-hour GPU request | 13.9 h pending, never ran | the default time limit in `slurm/lumi_gpu.sbatch` |
+
+  So the blockage this entry describes is gone, rather than worked around: phase 1's 68 minutes now
+  fit in one job. The chain machinery built under the §3 ruling below **stays and stays tested** --
+  it is what a job near a partition limit uses, and `small-g`'s limit is three days rather than ten
+  minutes, so it is now insurance instead of the whole plan.
+
+  Two consequences recorded elsewhere, not here:
+  - **D-1's timing GPU moves to the LUMI GCD** (instruction 017 §3). Every timing number in the
+    paper comes from one GPU type; the H100's 0.2044056 s/phase-1 step stays in `docs/BUDGET.md` as
+    the cross-check, and the paper will say "AMD MI250X (one GCD)".
+  - **The CUDA tolerance this entry says is unmeasured is now a ROCm tolerance**, and it is the
+    first thing the new platform is asked for: `probe_gpu_cost.py --repeat-for-determinism` on one
+    GCD. The statement below -- exact on CPU, unmeasured on the accelerator -- stands until that
+    job returns, and still no final record depends on the claim, because no chained run has
+    produced one.
+  - **Fir's pending GPU jobs are cancelled.** 10189796, 10367140 and 10380929 were already
+    cancelled on 2026-12-13T20:43:27 under the §3 ruling; **10468873** (`lf-probe20`, the
+    20-minute probe) was still pending and was cancelled on 2026-12-14. Fir now holds no GPU work
+    of ours.
 - **Ruling: ORCHESTRATOR, 2026-12-14 (instruction 016 §3), under E-6 — "design for the queue that
-  exists".** The question to Vincent (is a GPU allocation with real priority available?) is still
-  with him, so this entry stays **OPEN**; what is settled is what BUILD does meanwhile, and it is
-  built. Nothing here changes a pre-registered element: it changes how a run is spread over slots.
+  exists".** This was the interim answer, written before the one above and superseded by it as to
+  *where* the work runs; what it directed BUILD to build is built, and is kept. Nothing here changes a pre-registered element: it changes how a run is spread over slots.
 
   | what §3 directed | what exists now |
   |---|---|
@@ -16,6 +100,8 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   | 3 resumed chunks == one uninterrupted run, bit-exact on CPU | `tests/test_checkpoint_resume.py` (15 tests) and, through the real CLI with a real signal, `tests/test_run_end_to_end.py::test_a_run_killed_mid_phase_1_resumes_and_lands_on_the_same_numbers` |
   | move the 75 s of CPU setup out of the GPU job, cached to disk | `latentflow/envs/grn_cache.py` + `scripts/prepare_graph.py` (a CPU job); `run.py` reads it and records `extra.graph_cache` |
   | pack small planner runs | `scripts/pack_runs.py` + `slurm/fir_gpu_pack.sbatch`, which never *starts* an item it cannot finish |
+  | (added after VERIFY 031 note 1, per instruction 016 §7) the signal actually reaches Python | the templates `exec python`, so Slurm signals Python and not a shell that defers it until its child exits; a test parses the templates for it |
+  | (added after VERIFY 031 note 2, per instruction 016 §7) a chain with the cache off does not retrain phase 1 in every link | phase 1 keeps its final state until the run's **record** is written, and `scripts/run.py` clears it then |
   | (not asked for, but needed by the above) a link that cannot finish the episodes stops once phase 1 is cached | `--phase2-reserve`, read against Slurm's own `SLURM_JOB_END_TIME`: without it, every link after phase 1 ends retrains phase 2 and dies in the episodes |
   | (likewise) the world-model sweep as 20 chains | each `tune.config_index` gets its own checkpoint subdirectory and its own line in the spec, so two configurations of one method cannot resume each other |
   | cancel the pending jobs that cannot start | `scancel 10189796 10367140 10380929`, done 2026-12-14 |
@@ -464,8 +550,25 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   cell selected on it would not be comparable with one selected on SR. **No LF planner sweep can be
   selected until τ is calibrated or ORCHESTRATOR rules otherwise** — see `ESC-009`.
 
-## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [OPEN]
+## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [CLOSED]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_021_M2.2-fix.md`
+- **Closed again by BUILD, 2026-12-14** (second cycle), under the standing direction in
+  ORCHESTRATOR instruction 014 §1 that this entry may be closed once the connection is back --
+  which is the only reason BUILD is setting a status here. Vincent reopened the master
+  (`ssh fir 'squeue -u $USER'` returned, and `slurm/fir_check.sh` reports `master connection
+  alive`), and everything the reopened entry listed as blocked has now been read or run:
+
+  | blocked on the connection | outcome, 2026-12-14 |
+  |---|---|
+  | the 998-task τ array **10492983** | **993 COMPLETED, 5 TIMEOUT**. 995 of the 1,000 chunk records are on disk; the missing five are exactly tasks 470–474 (seed 4, chunks 70–74), resubmitted as **10586097** with a 3-hour limit and all five RUNNING |
+  | the two baseline GPU probes **10491802** (`hwm`), **10491803** (`pldm`) | both COMPLETED, 3:36 and 3:33 |
+  | the oracle probe **10468873** | still PENDING after 1.9 h; **cancelled** under instruction 017, which takes Fir's GPU work away |
+  | the first chained GPU run in both shapes | **superseded**: instruction 017 moves GPU work to LUMI, and the shapes existed to work around Fir's queue |
+  | the CPU array that prepares the ten graphs | still to do, and still a Fir CPU job |
+
+  Nothing was lost. The entry stays in this file, closed, because `PROTOCOL.md` §7 provides for it
+  being reopened the next time the 12-hour master expires rather than raised afresh -- which is now
+  twice.
 - **Reopened by BUILD, 2026-12-14, report `reports/build/2026-12-14_027_instruction-016.md`.** The
   12-hour master expired again: `slurm/fir_check.sh` reported `master connection alive` through the
   τ array's submission this morning and `no master connection` at the next check. **Please run

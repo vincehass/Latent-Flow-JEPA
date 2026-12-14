@@ -100,11 +100,19 @@ def anonymise_path(path: str | Path | None) -> str | None:
     `/project/<id>/$USER/...` -- the user name masked and the **allocation id** still in it. An
     allocation id names the group as surely as a login names the person. So any `/project/<digits>`
     segment is replaced unconditionally afterwards, whatever the environment held.
+
+    LUMI spells an allocation the other way round (instruction 017 section 0). Its project id is a
+    path *segment*, `project_<digits>`, and it appears under four different roots -- `/project`,
+    `/projappl`, `/scratch` and `/flash` -- so a rule written per root would have to be written
+    four times and would still miss the fifth. The segment itself is the identifier, so that is
+    what is matched, wherever it sits. Fir's `/project/<digits>` and LUMI's `project_<digits>` are
+    two shapes of the same secret and both rules always run: a record can be written on either
+    cluster, and neither rule can tell which one it is on.
     """
     if path is None:
         return None
     text = str(path)
-    for var in ("SCRATCH_DIR", "SCRATCH", "PROJECT_DIR", "HOME"):
+    for var in ("SCRATCH_DIR", "SCRATCH", "FLASH_DIR", "PROJECT_DIR", "HOME"):
         prefix = os.environ.get(var)
         if prefix and len(prefix) > 1 and text.startswith(prefix):
             text = f"${var}" + text[len(prefix):]
@@ -118,6 +126,26 @@ def anonymise_path(path: str | Path | None) -> str | None:
     # as `.../scratch/$USER` -- masking the part that carries the information instead of the part
     # that names someone. The real scratch root is handled by the `$SCRATCH_DIR` prefix above.
     text = re.sub(r"/project/\d+", "/project/$PROJECT_ID", text)
+    # LUMI: the segment, under whatever root. `/scratch/project_<digits>` and
+    # `/flash/project_<digits>` are the two the instruction names; `/project` and `/projappl` are
+    # the other two LUMI mounts of the same allocation, and this one rule covers all four, plus a
+    # root nobody has thought of yet. Digits only, so a directory someone named `project_notes`
+    # survives: it carries information and names no one.
+    text = re.sub(r"project_\d+", "project_$PROJECT_ID", text)
+    # Fir spells the same allocation twice: `/project/<digits>` is the real directory and
+    # `<name>` -- the Alliance's RAPI shape, `def-`, `rrg-`, `ctb-` or `rpp-` followed by the
+    # sponsoring PI's name -- is how a human writes it. Instruction 017 section 0 puts the
+    # allocation *name* on the forbidden list next to the id, and the digits rule above cannot see
+    # it: a path that arrived resolved is already numeric, but one taken from argv or from `$PWD`
+    # is not, and the oracle runs out of a worktree that is not `$PROJECT_DIR`, so no prefix fires
+    # either.
+    #
+    # Matched as a path *segment* under any parent, not under `/project/`, because Fir's own
+    # `PROJECT_DIR` is `$HOME/projects/<name>/<user>/...` -- `projects`, plural, a third spelling
+    # again. Narrowing to one parent means re-learning that lesson at the next spelling, and the
+    # four-letter-tag-plus-hyphen shape is specific enough on its own: no file or directory in this
+    # project is named `def-<something>`.
+    text = re.sub(r"(?<=/)(?:def|rrg|ctb|rpp)-[A-Za-z0-9_.-]+(?=/|$)", "$ALLOCATION", text)
     return text
 
 

@@ -268,3 +268,4 @@ data/maze2d/
 # shared world-model checkpoints (M2.2, latentflow/utils/wm_cache.py). A checkpoint is not
 # evidence of anything -- the record is -- and one is tens of MB.
 data/wm_cache/
+slurm/lumi.env.local

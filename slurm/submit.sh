@@ -1,7 +1,16 @@
 #!/bin/bash
-# Helper run on a Fir login node from $PROJECT_DIR. This is the ONLY supported submission path:
-# the templates carry no `#SBATCH --account`, so --account is passed from here (see slurm/README.md).
+# Helper run on a LUMI or Fir login node from $PROJECT_DIR. This is the ONLY supported submission
+# path: the templates carry no `#SBATCH --account`, so --account is passed from here (see
+# slurm/README.md).
 #
+# --cluster lumi|fir selects the cluster and must come FIRST, before the kind. It defaults to fir,
+# so every command written before instruction 017 still means what it said. LUMI is the main GPU
+# platform from 2026-12-14 and Fir keeps the CPU work, so in practice GPU kinds take
+# `--cluster lumi` and the tau calibration and GRN-500 generation stay on the default.
+#
+#   slurm/submit.sh --cluster lumi one main1 grn500 lf_gfn "" 0
+#   slurm/submit.sh --cluster lumi seeds main1 grn500 lf_gfn
+#   slurm/submit.sh --cluster lumi pack main1 grn500 "lf_gfn:0 lf_cem:0"
 #   slurm/submit.sh seeds main1 grn500 lf_gfn "world_model.info_lambda=0.1"
 #   slurm/submit.sh tune  main1 grn500 lf_gfn
 #   PHASE1=1 slurm/submit.sh tune main1 grn500 world_model   # the shared world-model sweep
@@ -16,7 +25,20 @@
 #   SBATCH_EXTRA="--time=02:00:00 --array=0-3" slurm/submit.sh cpu "python ..." 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-source slurm/fir.env
+
+# --cluster must be the first argument, because every other argument is positional and argparse
+# habits do not apply to a shell script: a flag accepted anywhere would have to be filtered out of
+# "$@" before the positional reads, and a mis-parse here submits to the wrong machine.
+CLUSTER=fir
+if [ "${1:-}" = "--cluster" ]; then
+  CLUSTER=${2:?usage: --cluster lumi|fir}
+  shift 2
+fi
+case "$CLUSTER" in
+  fir|lumi) ;;
+  *) echo "unknown cluster '$CLUSTER' (lumi|fir)" >&2; exit 1 ;;
+esac
+source "slurm/$CLUSTER.env"
 # The same pin the templates carry, needed here too and for the same reason. This script does not
 # only submit: `tune` runs scripts/tuning_plan.py --count on the LOGIN NODE to size the array. With
 # `latentflow` installed editable into the shared venv behind a finder pinned to one checkout, that
@@ -28,16 +50,46 @@ export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 # Guard on the VALUE, not on the file: slurm/fir.env itself contains the literal
 # "<FIR_ACCOUNT>" as a fallback, so grepping the file always matched and every submission
 # was refused (VERIFY report 003, blocking issue 2).
-for var in FIR_ACCOUNT PROJECT_DIR SCRATCH_DIR; do
+case $CLUSTER in
+  fir)  GUARD="FIR_ACCOUNT PROJECT_DIR SCRATCH_DIR"; FILL="FIR_ACCOUNT, PROJECT_DIR, SCRATCH_DIR" ;;
+  lumi) GUARD="LUMI_PROJECT LUMI_ACCOUNT PROJECT_DIR SCRATCH_DIR FLASH_DIR"; FILL="LUMI_PROJECT" ;;
+esac
+for var in $GUARD; do
   value="${!var}"
   case "$value" in
     "<$var>"|"")
-      echo "slurm/fir.env.local is missing or unfilled: $var is still '$value'." >&2
-      echo "Create slurm/fir.env.local (git-ignored) with FIR_ACCOUNT, PROJECT_DIR, SCRATCH_DIR." >&2
+      echo "slurm/$CLUSTER.env.local is missing or unfilled: $var is still '$value'." >&2
+      echo "Create slurm/$CLUSTER.env.local (git-ignored) with $FILL." >&2
       exit 2
       ;;
   esac
 done
+# The account is the one value every sbatch below needs and the one value that must not be in this
+# repository. On Fir it is an allocation name, on LUMI the project id; both come from the
+# git-ignored .env.local and neither is ever echoed.
+case $CLUSTER in
+  fir)  ACCOUNT="$FIR_ACCOUNT" ;;
+  lumi) ACCOUNT="$LUMI_ACCOUNT" ;;
+esac
+
+# The template for a logical role on this cluster. LUMI needs three templates where Fir has eight:
+# one LUMI GPU template serves the single run, the seed array and a chain link, because that
+# partition grants hours where Fir granted ten minutes and the shapes that existed only to work
+# around Fir's queue collapse into one. A role with no template on this cluster fails loudly and
+# names the file it looked for, rather than silently submitting the other cluster's.
+#
+# Always called as TEMPLATE=$(tpl <role>): `exit` inside a command substitution leaves only the
+# subshell, so used inline it would pass sbatch an empty filename. As an assignment the non-zero
+# status fails the assignment, and `set -e` then stops the script.
+tpl() {
+  local role=$1 file
+  case "$CLUSTER:$role" in
+    lumi:gpu_chain|lumi:seeds_array) file="slurm/lumi_gpu.sbatch" ;;
+    *) file="slurm/${CLUSTER}_${role}.sbatch" ;;
+  esac
+  [ -f "$file" ] || { echo "no '$role' template on $CLUSTER (looked for $file)" >&2; return 5; }
+  printf '%s\n' "$file"
+}
 
 KIND=${1:?kind = seeds|tune|one|chain|pack|probe|cpu|cpu1}
 mkdir -p slurm/logs
@@ -49,25 +101,28 @@ case $KIND in
     CMD=${2:?usage: submit.sh cpu "<command>" [array]}
     ARRAY=${3:-}
     [ -n "$ARRAY" ] && EXTRA+=("--array=$ARRAY")
+    TEMPLATE=$(tpl cpu_array)
     git pull --ff-only
-    sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
-      --export=ALL,CMD="$CMD" slurm/fir_cpu_array.sbatch
+    sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      --export=ALL,CMD="$CMD" "$TEMPLATE"
     ;;
   cpu1)
     CMD=${2:?usage: submit.sh cpu1 "<command>"}
+    TEMPLATE=$(tpl cpu_one)
     git pull --ff-only
-    sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
-      --export=ALL,CMD="$CMD" slurm/fir_cpu_one.sbatch
+    sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      --export=ALL,CMD="$CMD" "$TEMPLATE"
     ;;
   probe)
     # slurm/submit.sh probe grn500 lf_gfn [det]
     # The short GPU cost probe behind Gate G1's projection: scripts/probe_gpu_cost.py says why.
     TASK=${2:?task}; METHOD=${3:?method}; DET=0
     [ "${4:-}" = "det" ] && DET=1
+    TEMPLATE=$(tpl gpu_probe)
     git pull --ff-only
-    sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+    sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
       --export=ALL,TASK="$TASK",METHOD="$METHOD",DET="$DET",OVR="${5:-}" \
-      slurm/fir_gpu_probe.sbatch
+      "$TEMPLATE"
     ;;
   chain)
     # slurm/submit.sh chain <exp> <task> <method> <seed> [links] [overrides]
@@ -86,16 +141,17 @@ case $KIND in
     LINKS=${6:-9}; OVR=${7:-}
     LINK_TIME=${LINK_TIME:-00:10:00}; TAIL=${TAIL:-00:20:00}
     case "$LINKS" in ''|*[!0-9]*) echo "links must be a number: '$LINKS'" >&2; exit 3 ;; esac
+    TEMPLATE=$(tpl gpu_chain)
     [ "$LINKS" -ge 1 ] || { echo "links must be at least 1" >&2; exit 3; }
     git pull --ff-only
     DEP=""
     for ((i = 1; i <= LINKS; i++)); do
       THIS_TIME=$LINK_TIME
       [ "$i" -eq "$LINKS" ] && THIS_TIME=$TAIL
-      OUT=$(sbatch --account="$FIR_ACCOUNT" --time="$THIS_TIME" \
+      OUT=$(sbatch --account="$ACCOUNT" --time="$THIS_TIME" \
         ${DEP:+--dependency=afterany:$DEP} ${EXTRA[@]+"${EXTRA[@]}"} \
         --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",SEED="$SEED",OVR="$OVR" \
-        slurm/fir_gpu_chain.sbatch)
+        "$TEMPLATE")
       echo "$OUT"
       DEP=$(echo "$OUT" | awk '/Submitted batch job/ {print $NF}' | tail -1)
       [ -n "$DEP" ] || { echo "could not read a job id from: $OUT" >&2; exit 4; }
@@ -110,19 +166,30 @@ case $KIND in
     # promise. SBATCH_EXTRA sets --time (default 01:00:00 in the template).
     EXP=${2:?experiment}; TASK=${3:?task}; ITEMS=${4:?items, e.g. "lf_gfn:0 lf_cem:0"}
     OVR=${5:-}
+    TEMPLATE=$(tpl gpu_pack)
     git pull --ff-only
-    sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+    sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
       --export=ALL,EXP="$EXP",TASK="$TASK",ITEMS="$ITEMS",RESERVE="${RESERVE:-900}",OVR="$OVR" \
-      slurm/fir_gpu_pack.sbatch
+      "$TEMPLATE"
     ;;
   seeds|tune|one)
     EXP=${2:?experiment}; TASK=${3:?task}; METHOD=${4:?method}; OVR=${5:-}
     git pull --ff-only
     case $KIND in
-      seeds) sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      seeds)
+             TEMPLATE=$(tpl seeds_array)
+             # Fir's seeds template carries `#SBATCH --array=0-9`; LUMI's one GPU template cannot,
+             # because the same file is also the single run. The array is added here instead, and
+             # SBATCH_EXTRA still wins if it names one.
+             case " ${EXTRA[*]-} " in
+               *" --array="*) ;;
+               *) [ "$CLUSTER" = lumi ] && EXTRA+=("--array=0-9") ;;
+             esac
+             sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
                --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",OVR="$OVR" \
-               slurm/fir_seeds_array.sbatch ;;
+               "$TEMPLATE" ;;
       tune)
+             TEMPLATE=$(tpl tune_array)
              # The array is sized from the method's own configuration count, not hard-coded at
              # 20: `app:common` asks for 20 per (method, task), and a method whose search grid
              # holds fewer points has fewer. SBATCH_EXTRA still wins if it sets --array itself.
@@ -133,6 +200,30 @@ case $KIND in
              if [ -n "${VENV:-}" ] && [ -x "$VENV/bin/python" ]; then PY="$VENV/bin/python"
              else PY=$(command -v python3 || command -v python || true); fi
              [ -n "$PY" ] || { echo "no python interpreter to size the tuning array" >&2; exit 3; }
+             # Instruction 016 §6 (VERIFY 031 note 1): a PLANNER sweep reuses the world models
+             # the --phase1-only sweep trained, and the world-model cache key carries the git sha.
+             # Submitted from another commit, all 20 of its array tasks miss the cache and run.py
+             # refuses each one -- 20 failures, 20 log files, and an hour before anyone looks. The
+             # same fact checked here is one message before anything is queued. PHASE1=1 is the
+             # sweep itself and has nothing to reuse, so it is exempt.
+             if [ "${PHASE1:-0}" != "1" ]; then
+               WM_SHA=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" \
+                          --world-model-sha --experiment "$EXP" || true)
+               if [ -n "$WM_SHA" ]; then
+                 HEAD_SHA=$(git rev-parse HEAD)
+                 if [ "$WM_SHA" != "$HEAD_SHA" ]; then
+                   echo "a planner sweep must run at the commit the world-model sweep ran at." >&2
+                   echo "  world models trained at: $WM_SHA" >&2
+                   echo "  this checkout is at:     $HEAD_SHA" >&2
+                   echo "The world-model cache key carries the git sha, so every one of this" >&2
+                   echo "sweep's 20 lookups would miss and be refused. Submit from a worktree" >&2
+                   echo "pinned to that commit:" >&2
+                   echo "  git worktree add ../Latent-Flow-JEPA-wt-planner $WM_SHA" >&2
+                   echo "  cd ../Latent-Flow-JEPA-wt-planner && slurm/submit.sh $* " >&2
+                   exit 6
+                 fi
+               fi
+             fi
              N_CONFIGS=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" --count)
              case "$N_CONFIGS" in
                ''|*[!0-9]*) echo "tuning_plan.py did not return a count: '$N_CONFIGS'" >&2; exit 3 ;;
@@ -143,12 +234,13 @@ case $KIND in
                *) EXTRA+=("--array=0-$((N_CONFIGS - 1))") ;;
              esac
              echo "tuning $METHOD on $TASK: $N_CONFIGS configuration(s)" >&2
-             sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+             sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
                --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",PHASE1="${PHASE1:-0}" \
-               slurm/fir_tune_array.sbatch ;;
-      one)   sbatch --account="$FIR_ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+               "$TEMPLATE" ;;
+      one)   TEMPLATE=$(tpl gpu)
+             sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
                --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",SEED="${6:-0}",OVR="$OVR" \
-               slurm/fir_gpu.sbatch ;;
+               "$TEMPLATE" ;;
     esac
     ;;
   *) echo "kind = seeds|tune|one|chain|pack|probe|cpu|cpu1" >&2; exit 1 ;;

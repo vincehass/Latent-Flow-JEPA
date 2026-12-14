@@ -1,0 +1,184 @@
+{
+  "config": {
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "execution": [
+        "S",
+        "B"
+      ],
+      "name": "lf_gfn",
+      "rule_b_k": 32,
+      "variant": "centralised"
+    },
+    "planner": {
+      "beta": {
+        "end": 16,
+        "schedule": "linear",
+        "start": 1
+      },
+      "explore_eps": 0.05,
+      "heads": {
+        "layers": 2,
+        "width": 256
+      },
+      "log_reward_per_gene": true,
+      "logz_lr": 0.001,
+      "prior_beta0": 0.0,
+      "steps": 2000
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20,
+      "validation_episodes": 50,
+      "validation_seed": 54321
+    },
+    "results_root": "results",
+    "search_space": {
+      "planner.explore_eps": [
+        0.05,
+        0.1
+      ],
+      "planner.logz_lr": [
+        0.01,
+        0.001
+      ]
+    },
+    "seed": 0,
+    "task": {
+      "compositional_holdout_pairs": 1650,
+      "expert_fraction": 0.5,
+      "hill_range": [
+        2,
+        4
+      ],
+      "horizon": 5,
+      "mean_in_degree": 4,
+      "micro_steps": 1000,
+      "n_cells": 32,
+      "n_genes": 500,
+      "n_train_plans": 30000,
+      "n_val_plans": 5000,
+      "name": "grn500",
+      "split_file": "data/splits/grn500_compositional.npz"
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": null,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "info_k": 64,
+      "info_lambda": 0.1,
+      "info_sigma": 0.1,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "variance_head": false,
+      "vc_gamma": 1.0
+    }
+  },
+  "config_hash": "3f9ea40aa98f",
+  "created": "2026-12-14T19:22:08+0200",
+  "device": "cuda:AMD Instinct MI250X",
+  "experiment": "lumi-gpu-cost-probe-r5",
+  "extra": {
+    "budget": {
+      "eval_episodes": 100,
+      "planner_steps": 2000,
+      "seeds": 10,
+      "world_model_steps": 20000
+    },
+    "determinism": null,
+    "probe_git_dirty": false,
+    "probe_git_sha": "9480c43dacaea56c9cd580facbc630581fc3fc96",
+    "probe_record_device": "cuda:AMD Instinct MI250X",
+    "projection": {
+      "fixed_overhead_seconds": 76.9784848690033,
+      "is_projection": true,
+      "measured": {
+        "episodes": 5,
+        "eval_seconds": 46.19535231590271,
+        "phase2_seconds": 3.694017171859741,
+        "plan_seconds_median": 0.0038705839979229495,
+        "wm_seconds": 15.794578313827515,
+        "wm_steps": 500
+      },
+      "phase2_scales_with_the_budget": true,
+      "projected_eval_seconds": 923.9070463180543,
+      "projected_gpu_h_all_seeds": 4.740413908825981,
+      "projected_gpu_h_all_seeds_without_phase1": 2.9854607628451455,
+      "projected_gpu_h_per_seed": 0.4740413908825981,
+      "projected_gpu_h_per_seed_without_phase1": 0.2985460762845145,
+      "projected_phase1_seconds": 631.7831325531007,
+      "projected_phase2_seconds": 73.88034343719482,
+      "projected_seconds_per_seed": 1706.5490071773531,
+      "projection_basis": "per-step cost measured over 500 phase-1 and 100 phase-2 steps and 5 episodes, scaled to the configured 20000/2000 steps and 100 episodes. Assumes the per-step cost does not drift with the step count. Excludes queue time. Job 10189796 is the end-to-end check.",
+      "seconds_per_eval_episode": 9.239070463180543,
+      "seconds_per_planner_step": 0.03694017171859741,
+      "seconds_per_world_model_step": 0.03158915662765503,
+      "shared_world_model_assumed": true,
+      "tb_steps_run": 100
+    }
+  },
+  "git_dirty": false,
+  "git_sha": "9480c43dacaea56c9cd580facbc630581fc3fc96",
+  "host": "nid005073",
+  "index_kind": "seed",
+  "method": "lf_gfn",
+  "metrics": {
+    "fixed_overhead_seconds": 76.9784848690033,
+    "is_projection": true,
+    "phase2_scales_with_the_budget": true,
+    "projected_eval_seconds": 923.9070463180543,
+    "projected_gpu_h_all_seeds": 4.740413908825981,
+    "projected_gpu_h_all_seeds_without_phase1": 2.9854607628451455,
+    "projected_gpu_h_per_seed": 0.4740413908825981,
+    "projected_gpu_h_per_seed_without_phase1": 0.2985460762845145,
+    "projected_phase1_seconds": 631.7831325531007,
+    "projected_phase2_seconds": 73.88034343719482,
+    "projected_seconds_per_seed": 1706.5490071773531,
+    "seconds_per_eval_episode": 9.239070463180543,
+    "seconds_per_planner_step": 0.03694017171859741,
+    "seconds_per_world_model_step": 0.03158915662765503,
+    "shared_world_model_assumed": true,
+    "tb_steps_run": 100
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": "24493289",
+  "task": "grn500",
+  "wall_time_s": 148.42196130752563
+}

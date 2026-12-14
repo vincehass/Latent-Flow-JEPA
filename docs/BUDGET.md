@@ -41,22 +41,146 @@ A run is now spread over short jobs, because short jobs are the only ones the qu
 
 None of this changes a projection in the table above: 1.373 GPU-h a seed is the work, and the chain is how the work is bought.
 
-| Exp | Stated upper bound | Derived (not in paper) | Planned after pilot | Used | Status |
+## The GRN-500 GPU rate on LUMI, measured (instruction 017 §3)
+
+**D-1 moved the timing GPU** from Fir's H100 to **one AMD MI250X GCD on LUMI**, so this is the rate
+the budget is planned against and the H100 section above is the cross-check D-1 keeps. Allocation:
+`project_<id>` (git-ignored `slurm/lumi.env.local`), **100,000 GPU-h, 0 used** as of 2026-12-14.
+
+Four clean LF-GFN records at `9480c43`: `results/_smoke/lumi-gpu-cost-probe/grn500/lf_gfn/seed_0.json`
+and `…-probe-r3/-r4/-r5/…`. Four and not one because the first two disagreed by half on the phase-1
+step, and a budget for the whole project rests on that number.
+
+| what | × the pre-registered budget | min | median | max | spread |
 |---|---|---|---|---|---|
-| Main-1 | 900 | — | | 0 | |
-| Main-2 | 200 | — | | 0 | |
-| Main-3 | 900 + tuning | tuning by Main-1 rule: 10 methods × 3 tasks × 20 × 1.5 h = 900 | | 0 | |
-| Main-4 | TODO (paper) | measure in pilot | | 0 | |
-| Main-5 | TODO (paper) | measure in pilot | | 0 | |
-| E1, E2, E11 | not stated | CPU / < 10 | | 0 | |
-| E3 | not stated | blocked on D-3 | | 0 | |
-| E4 | shares Main-3 | 0 extra | | 0 | |
-| E5 | not stated | | | 0 | |
-| E6 | 540 | — | | 0 | |
-| E7, E8, E9 | not stated | | | 0 | |
-| E10 | not stated | ≈ world-model share of Main-1 + Main-3 | | 0 | |
-| Ablations | 500 | — | | 0 | |
-| **Stated subtotal** | **≥ 3,240** (+ unstated items) | | | **0** | |
+| phase-1 (world-model) step | 20,000 steps | 0.01777 | 0.02997 | **0.03203** | 1.803× |
+| phase-2 (planner) step | 2,000 steps | 0.02180 | 0.03558 | **0.03694** | 1.694× |
+| evaluation episode | 100 episodes | 9.1972 | 9.2492 | **9.3055** | 1.012× |
+| fixed overhead (data, graph, start pool) | once per run | 76.9785 | 77.0575 | **77.1389** | 1.002× |
+| **one seed, world model trained** |  | 0.39073 | 0.46506 | **0.47445** | 1.214× |
+| **one seed, world model from the cache** |  | 0.29202 | 0.29752 | **0.29855** | 1.022× |
+
+**Planning uses the maximum**, and the spread column is why there is a spread column. The two
+quantities that barely move are the two that dominate: evaluation is 919 of a 1,642-second seed and
+is bound by the true simulator on the CPU, and the overhead is torch's import plus loading 35,000
+plans. The variance is all in phase 1, which the probe measures over 500 steps — ten seconds of GPU
+work, so a second of ROCm autotuning is a fifth of the measurement — and one of eight GCDs on a node
+shares its package with whatever else is on it. Either reading makes the maximum the honest figure
+and makes it an **upper bound rather than a rate**. It also explains why the cached-world-model row
+is stable to 2 %: D-42 means most runs never pay for phase 1, and phase 1 is where the variance is.
+
+**The H100 figure is not comparable and must not be quoted as a speed-up.** Per seed it reads 1.373
+GPU-h against the GCD's 0.474, but 1.136 of the H100's 1.373 is a phase-1 cost measured over **60**
+steps against the GCD's 500, so the H100 number is warm-up and the GCD number is not. The two
+measurements that *are* comparable say the opposite thing: the GCD's evaluation episode is **9.31 s
+against the H100's 4.77**, roughly 2× dearer, and that is the part of a run no cache removes. What
+would settle phase 1 is a 500-step H100 probe, which is a GPU job on the queue ESC-011 moved this
+project off; until there is one, "the MI250X GCD costs 0.474 GPU-h a seed" is a measurement and
+"LUMI is 2.9× cheaper" is not.
+
+**ROCm phase 1 is bit-exact run to run on one GCD**, which is instruction 017 §3's tolerance
+question answered rather than assumed: the same record's `determinism` block reports 24 of 24
+tensors bit-identical, `max_abs_diff` 0.0, and the training end-point loss reproduced to every
+digit (`0.00423187627646087` both times). So a world-model cache hit on LUMI can be verified at the
+same 1e-5 relative tolerance the CUDA path uses, with room to spare.
+
+### Every method's rate, and what Main-1 therefore costs (instruction 017 §3, last bullet)
+
+`tab:grn` has nine method rows and for a day this project had one measured rate. All nine are now
+measured on the GCD, clean at `5a8bc9e` (LF-GFN at `9480c43`), in
+`results/_smoke/lumi-gpu-cost-probe/grn500/<method>/seed_0.json`. **The per-method spread is larger
+than most of what the budget is being planned around**, and not in one direction: the baselines
+train cheaper per phase-1 step and LF-Shoot evaluates dearest per episode (10.27 s against
+LF-Joint's 9.12), so projecting nine rows from LF-GFN's rate would have been wrong both ways.
+
+| method | GPU-h, own world model | GPU-h, cached | GPU-h, one tuning config | tuning configs |
+|---|---|---|---|---|
+| `lf_gfn` | 0.4561 | 0.2985 | 0.1600 | 4 |
+| `lf_gfn_product` | 0.4324 | 0.2920 | 0.1564 | 4 |
+| `lf_joint` | 0.3921 | 0.2933 | 0.1567 | 4 |
+| `lf_cem` | 0.3925 | 0.2774 | 0.1489 | 4 |
+| `lf_shoot` | 0.4376 | 0.3063 | 0.1636 | 1 |
+| `hwm` | 0.4100 | 0.2887 | 0.2157 | 20 |
+| `sigreg_wm` | 0.3861 | 0.2823 | 0.2038 | 8 |
+| `pldm` | 0.3978 | 0.2961 | 0.2100 | 20 |
+| `latdiff` | 0.3509 | 0.2797 | 0.1857 | 20 |
+
+Projected by `scripts/budget_plan.py`, which reads those records, takes the run counts from the
+same code `slurm/submit.sh` sizes its arrays with, and the budget shape (20,000 / 2,000 / 100, and
+half of each with 50 validation episodes) from `configs/base.yaml`. It refuses a method or a task it
+has no probe for, and refuses a `git_dirty` record, rather than substituting a neighbour's rate:
+
+```
+$ python scripts/budget_plan.py --task grn500
+[budget] final runs: 90 runs, 50 world models -> 31.6995 GPU-h (LF 16.2504, baselines 15.449)
+[budget] tuning: 105 runs (20 world-model + 85 per-method) -> 18.5127 GPU-h
+[budget] TOTAL 50.2122 GPU-h
+```
+
+| Main-1 on one MI250X GCD | runs | world models trained | GPU-h |
+|---|---|---|---|
+| final runs, 5 LF methods (one shared world model a seed, D-42) | 50 | 10 | 16.25 |
+| final runs, 4 external baselines (each trains its own) | 40 | 40 | 15.45 |
+| the world-model sweep, `--phase1-only` (DEV-008) | 20 | 20 | 2.00 |
+| the five LF planner sweeps, world model frozen | 17 | 0 | 2.65 |
+| the four baselines' sweeps, half budget | 68 | 68 | 13.86 |
+| **Main-1 total** | **195** | **138** | **50.21** |
+
+**Against the appendix's 900 GPU-h for Main-1, the measured projection is 50.2 — 17.9× under.** The
+90 final runs and 50 world models are `scripts/wm_cache_plan.py`'s numbers, and they reconcile with
+the appendix from the other direction: 450 GPU-h ÷ the appendix's 5 h per GRN-500 run = 90 runs, and
+450 ÷ 2.5 h at half budget = 180 tuning runs. The run counts agree; the per-run cost is what moved.
+
+Two honest asymmetries in that table, both already approved and both pointing the same way:
+
+* **The tuning sweeps are not equal in size.** HWM, PLDM and LatDiff get 20 configurations; the LF
+  methods get 4 and LF-Shoot gets 1, because a grid with fewer than 20 points is enumerated whole
+  (DEV-008 §1, PAPER_TODO 29). That is a departure from `app:common`'s "20 uniformly sampled
+  configurations per (method, task)" and it **favours the baselines**, so it is conservative for
+  this paper's claims — but it is unequal and the paper has to say so, which DEV-008 does.
+* **The baselines' tuning is 13.86 of the 18.51 tuning hours**, three quarters of it, for four of
+  the nine rows. That is what equal treatment costs here and it is the right bill to pay.
+
+### What is NOT projected, and why not
+
+A rate is per (method, task, platform). These nine are GRN-500's, and the eval term is 919 of a
+1,642-second seed, so they say nothing about a task whose episodes are a different simulator. The
+remaining experiments therefore divide cleanly, and the table below is marked accordingly:
+
+* **Projectable now** — Main-2, E10's GRN-500 half, E11 and the ablations are GRN-500 and reuse the
+  rates above. Main-2 and the ablations still need their own **run counts**, which come from the
+  appendix and not from a probe.
+* **Needs a probe first** — Main-3 (Maze2D-2, PushT-2, GRN-500-2A), Main-4 (pixel Push-T), Main-5
+  (Perturb-seq), E5, E6, E7, E9. Each needs one `slurm/lumi_gpu_probe.sbatch` run per method on its
+  own task, which is ~2.5 minutes and ~0.04 GPU-h apiece. A Maze2D episode is a 2-D point mass and
+  costs 0.42–1.97 **milliseconds** of CPU; writing GRN-500's 9.3 seconds into a Maze2D row would
+  overstate E6 by four orders of magnitude. Those cells stay `\TBD` until their tasks exist
+  (M3.5 and M2.4 are the blockers, not the probe).
+
+**The allocation is not the constraint.** 100,000 GPU-h, 0 used. Main-1 at 50.2 GPU-h is 0.05 % of
+it, and even the appendix's 3,240-GPU-h stated subtotal would be 3.2 %. The constraint on this
+project was never the size of the allocation — it was Fir's queue, which is what ESC-011 moved.
+
+The `Planned on the GCD` column is the measured projection. A cell is a number only where a probe
+for that task exists; everywhere else it names what is missing, because GRN-500's rate is not a
+stand-in for a task with a different simulator.
+
+| Exp | Stated upper bound | Derived (not in paper) | Planned on the GCD (measured) | Used | Status |
+|---|---|---|---|---|---|
+| Main-1 | 900 | 450 ÷ 5 h = 90 final runs; 450 ÷ 2.5 h = 180 tuning (the sampler gives 105) | **50.21** (`scripts/budget_plan.py`; 31.70 final + 18.51 tuning) | 0 | **projected, 17.9× under the bound** |
+| Main-2 | 200 | world models only; run count from `app:design`, not yet counted here | GRN-500 rates apply; `\TBD` pending the run count | 0 | rates ready, count needed |
+| Main-3 | 900 + tuning | tuning by Main-1 rule: 10 methods × 3 tasks × 20 × 1.5 h = 900 | `\TBD` — needs Maze2D-2 / PushT-2 / GRN-500-2A probes (M2.4) | 0 | blocked on the tasks, not the probe |
+| Main-4 | TODO (paper) | measure in pilot | `\TBD` — needs a pixel Push-T probe (M3.5) | 0 | blocked on M3.5 |
+| Main-5 | TODO (paper) | measure in pilot | `\TBD` — needs a Perturb-seq probe (M3.5) | 0 | blocked on M3.5 |
+| E1, E2, E11 | not stated | CPU / < 10 | E11 reuses the GRN-500 rates; E1 and E2 are M1 work | 0 | |
+| E3 | not stated | blocked on D-3 | `\TBD` | 0 | blocked on D-3 |
+| E4 | shares Main-3 | 0 extra | 0 extra | 0 | |
+| E5 | not stated | | `\TBD` — needs Maze2D-2 / GRN-500-2A probes | 0 | |
+| E6 | 540 | — | `\TBD` — needs Maze2D-N probes. A Maze2D episode is 0.42–1.97 **ms** of CPU, so GRN-500's 9.3 s would overstate this row by ~4 orders | 0 | the clearest case for not reusing a rate |
+| E7, E8, E9 | not stated | | `\TBD` — pixel Push-T / Maze2D-2 / PushT-2 | 0 | |
+| E10 | not stated | ≈ world-model share of Main-1 + Main-3 | its GRN-500 half reuses the rates above | 0 | |
+| Ablations | 500 | — | GRN-500 rates apply; `\TBD` pending the run count | 0 | rates ready, count needed |
+| **Stated subtotal** | **≥ 3,240** (+ unstated items) | | **50.21 measured so far**, of a 100,000 GPU-h allocation | **0** | |
 
 ## CPU-hours (separate account; the appendix budgets no CPU time at all)
 

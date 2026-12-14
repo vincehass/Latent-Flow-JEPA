@@ -1,0 +1,356 @@
+{
+  "config": {
+    "seed": 0,
+    "task": "grn500"
+  },
+  "config_hash": "8ea82277b61a",
+  "created": "2026-12-14T10:00:54-0700",
+  "device": "cpu",
+  "experiment": "sergio-parity",
+  "extra": {
+    "comparison": null,
+    "digests": {
+      "basal": {
+        "dtype": "float64",
+        "head": [
+          0.6548,
+          3.3897,
+          0.7099,
+          2.5171,
+          1.6653,
+          0.835,
+          2.8697,
+          3.7239
+        ],
+        "max": 3.9926,
+        "mean": 0.09238759999999999,
+        "min": 0.0,
+        "n": 500,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 480,
+        "sha256": "dddf5367600c487e69125ddc095502fde2df14d8d31d8a6dfa64beb85f4e54d6",
+        "sha256_zero_normalised": "dddf5367600c487e69125ddc095502fde2df14d8d31d8a6dfa64beb85f4e54d6",
+        "shape": [
+          500
+        ],
+        "sum": 46.193799999999996
+      },
+      "decay": {
+        "dtype": "float64",
+        "head": [
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8,
+          0.8
+        ],
+        "max": 0.8,
+        "mean": 0.8,
+        "min": 0.8,
+        "n": 500,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 0,
+        "sha256": "484a65cb7bca3cd230ebeff3b5c0abce9bbfa88daead2bf21baf61b5f8f02c5a",
+        "sha256_zero_normalised": "484a65cb7bca3cd230ebeff3b5c0abce9bbfa88daead2bf21baf61b5f8f02c5a",
+        "shape": [
+          500
+        ],
+        "sum": 400.0
+      },
+      "edge_half": {
+        "dtype": "float64",
+        "head": [
+          1.6670398465412606,
+          1.3248158048047596,
+          0.4559105252704276,
+          2.6456074014676267,
+          2.6327482727557814,
+          2.494115717871679,
+          1.3248158048047596,
+          4.300669971166206
+        ],
+        "max": 13.25967650228993,
+        "mean": 6.77770885603727,
+        "min": 0.4559105252704276,
+        "n": 1920,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 0,
+        "sha256": "28ca5c3be2e16c688b23daf9684e156919e8ddef98d08fafd25bbf81e4885b91",
+        "sha256_zero_normalised": "28ca5c3be2e16c688b23daf9684e156919e8ddef98d08fafd25bbf81e4885b91",
+        "shape": [
+          1920
+        ],
+        "sum": 13013.20100359156
+      },
+      "edge_hill": {
+        "dtype": "float64",
+        "head": [
+          3.9665,
+          3.9153,
+          2.0164,
+          2.6259,
+          3.1463,
+          3.0212,
+          2.5911,
+          3.4524
+        ],
+        "max": 3.9997,
+        "mean": 3.0265580729166666,
+        "min": 2.0043,
+        "n": 1920,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 0,
+        "sha256": "914ea44ad41912b347dd877f4562973315ba51d28e27e968d4737ee2bf9aab01",
+        "sha256_zero_normalised": "914ea44ad41912b347dd877f4562973315ba51d28e27e968d4737ee2bf9aab01",
+        "shape": [
+          1920
+        ],
+        "sum": 5810.9915
+      },
+      "edge_k_abs": {
+        "dtype": "float64",
+        "head": [
+          4.5357,
+          1.5065,
+          2.7551,
+          3.2468,
+          1.6986,
+          3.8989,
+          4.3414,
+          1.5078
+        ],
+        "max": 4.9992,
+        "mean": 2.964064635416667,
+        "min": 1.0093,
+        "n": 1920,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 0,
+        "sha256": "bf44d0b7071090fc98176ac8613a21c01144f788a6dc6c0f93592a981941419e",
+        "sha256_zero_normalised": "bf44d0b7071090fc98176ac8613a21c01144f788a6dc6c0f93592a981941419e",
+        "shape": [
+          1920
+        ],
+        "sum": 5691.0041
+      },
+      "edge_reg": {
+        "dtype": "int64",
+        "head": [
+          14.0,
+          2.0,
+          0.0,
+          9.0,
+          19.0,
+          13.0,
+          2.0,
+          7.0
+        ],
+        "max": 491.0,
+        "mean": 127.28854166666666,
+        "min": 0.0,
+        "n": 1920,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 15,
+        "sha256": "bbb0ef49d3cfaf89af6fa19a6c6f46f6f70b02e6aa8883d656aa831221f20eac",
+        "sha256_zero_normalised": "b356a05bd6c77ac22abc8263365e292cdee9bd126079a406b3400170894af3fa",
+        "shape": [
+          1920
+        ],
+        "sum": 244394.0
+      },
+      "edge_repressive": {
+        "dtype": "bool",
+        "head": [
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "max": 1.0,
+        "mean": 0.48125,
+        "min": 0.0,
+        "n": 1920,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 996,
+        "sha256": "3370eb8a7ef611c0324721cc3d7335015dbf8e4a88746bb10632743b2a7867a1",
+        "sha256_zero_normalised": "7555ee6ec6971d5fabf6d4c1839b7edcf1a8f9fa62ddf4b8798058156abc8b2c",
+        "shape": [
+          1920
+        ],
+        "sum": 924.0
+      },
+      "edge_target": {
+        "dtype": "int64",
+        "head": [
+          20.0,
+          20.0,
+          20.0,
+          20.0,
+          21.0,
+          21.0,
+          21.0,
+          21.0
+        ],
+        "max": 499.0,
+        "mean": 259.5,
+        "min": 20.0,
+        "n": 1920,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 0,
+        "sha256": "21157715b641bbe77de44c5291cdedd5a2f17061c13aacea8fae8b4d6764fe8d",
+        "sha256_zero_normalised": "218171a822f973bc1fdbef40ef17abae98c623a2b63a525d7ab79f7e85881efc",
+        "shape": [
+          1920
+        ],
+        "sum": 498240.0
+      },
+      "is_mr": {
+        "dtype": "bool",
+        "head": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "max": 1.0,
+        "mean": 0.04,
+        "min": 0.0,
+        "n": 500,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 480,
+        "sha256": "eb25d654d216c69b3ede3c80cf3a69a13cc39c82f4d064a782ec529667dd001d",
+        "sha256_zero_normalised": "326ed755e072d87c30556890c276aba065d07eaf28439c53c9bd900c3d16585f",
+        "shape": [
+          500
+        ],
+        "sum": 20.0
+      },
+      "noise_q": {
+        "dtype": "float64",
+        "head": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "max": 1.0,
+        "mean": 1.0,
+        "min": 1.0,
+        "n": 500,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 0,
+        "sha256": "d1ddda0aa655c9a3ba69e12852de5a2ff86c3f40b57a7006741476c1bbf911e2",
+        "sha256_zero_normalised": "d1ddda0aa655c9a3ba69e12852de5a2ff86c3f40b57a7006741476c1bbf911e2",
+        "shape": [
+          500
+        ],
+        "sum": 500.0
+      },
+      "pool": {
+        "dtype": "float64",
+        "head": [
+          0.3118024818506107,
+          5.8210659630491355,
+          0.8626951305535123,
+          6.518621387951844,
+          2.504869948186794,
+          0.043511273956962415,
+          1.3985548091872428,
+          5.922309016802368
+        ],
+        "max": 33.30431349499914,
+        "mean": 7.319014764853333,
+        "min": 0.0,
+        "n": 512000,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 399,
+        "sha256": "39189639ea0b3c5382518daf28ac109e3913f432656b7ebf0b00d53df0ec69f1",
+        "sha256_zero_normalised": "39189639ea0b3c5382518daf28ac109e3913f432656b7ebf0b00d53df0ec69f1",
+        "shape": [
+          1024,
+          500
+        ],
+        "sum": 3747335.5596049065
+      },
+      "steady_state": {
+        "dtype": "float64",
+        "head": [
+          0.4559105252704276,
+          3.0901327005844466,
+          1.3248158048047596,
+          2.690081313707966,
+          3.9753488990470096,
+          0.6625918078173326,
+          1.935708122812089,
+          4.300669971166206
+        ],
+        "max": 13.25967650228993,
+        "mean": 7.3093368020357845,
+        "min": 0.4559105252704276,
+        "n": 500,
+        "n_nan": 0,
+        "n_neg_zero": 0,
+        "n_zero": 0,
+        "sha256": "95bf1dfab5fb1de5d87aad192687fb23fa35d06b0578141623db35c744859116",
+        "sha256_zero_normalised": "95bf1dfab5fb1de5d87aad192687fb23fa35d06b0578141623db35c744859116",
+        "shape": [
+          500
+        ],
+        "sum": 3654.6684010178924
+      }
+    },
+    "env": {
+      "numpy": "2.4.2",
+      "platform": "Linux-5.14.0-741.22.1.el9_9.x86_64-x86_64-AMD_EPYC_9655_96-Core_Processor-with-glibc2.37",
+      "python": "3.11.5",
+      "scipy": "1.17.1",
+      "sergio_dir": "/project/$PROJECT_ID/$USER/Latent-Flow-JEPA-wt-oracle/third_party/SERGIO",
+      "torch": "2.14.1"
+    },
+    "is_platform_check": true,
+    "is_smoke": false,
+    "spec": null,
+    "verdict": "no_reference"
+  },
+  "git_dirty": false,
+  "git_sha": "72accc41866805ffd1ea697bcc0da2e894ef8eb3",
+  "host": "fc30560",
+  "index_kind": "seed",
+  "method": "fir",
+  "metrics": {
+    "identical_to_reference": NaN,
+    "n_arrays": 12.0,
+    "n_genes": 500.0,
+    "n_pool_cells": 1024.0
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": "10602252",
+  "task": "grn500",
+  "wall_time_s": 86.20829510688782
+}

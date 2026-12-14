@@ -27,10 +27,35 @@ def main() -> None:
     ap.add_argument("--method", required=True)
     ap.add_argument("--count", action="store_true", help="print only the number of configurations")
     ap.add_argument("--json", action="store_true", help="print the configurations as JSON")
+    ap.add_argument("--world-model-sha", action="store_true",
+                    help="print the commit recorded in the --phase1-only sweep's selected.json "
+                         "for this task, or nothing if there is no such file. `slurm/submit.sh "
+                         "tune` uses it to refuse a planner sweep submitted from another commit "
+                         "(instruction 016 §6). It lives here rather than in the shell because "
+                         "the path needs the task *label* (GRN-500, not grn500), and duplicating "
+                         "that mapping in bash is how the two would drift apart.")
+    ap.add_argument("--experiment", default="main1_tune",
+                    help="only with --world-model-sha: which sweep's selection to read")
+    ap.add_argument("--results-root", default="results",
+                    help="only with --world-model-sha")
     args = ap.parse_args()
 
     cfg = load_config(ROOT / "configs/base.yaml", ROOT / f"configs/tasks/{args.task}.yaml",
                       ROOT / f"configs/methods/{args.method}.yaml")
+
+    if args.world_model_sha:
+        # Prints the sha and nothing else, or nothing at all when there is no selection yet --
+        # which is the normal state before the world-model sweep has been selected, and must not
+        # be an error, because that is also when `submit.sh tune` is used for the sweep itself.
+        import json as _json
+
+        from latentflow.utils.results import task_label
+        from latentflow.utils.selected_wm import selected_path
+
+        path = selected_path(args.results_root, args.experiment, task_label(cfg))
+        if path.is_file():
+            print(_json.loads(path.read_text()).get("world_model_git_sha") or "")
+        return
     space = cfg.get("search_space", {}) or {}
     n = int(cfg["protocol"]["tuning_configs"])
     configs = sample_configs(space, n, sampler_seed(args.method, args.task))

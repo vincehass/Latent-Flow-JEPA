@@ -161,6 +161,64 @@ def test_anonymising_a_path_does_not_eat_a_directory_called_scratch(monkeypatch)
     assert "1234567" not in out and "someuser" not in out
 
 
+@pytest.mark.parametrize("root", ["/project", "/projappl", "/scratch", "/flash"])
+def test_a_record_never_carries_a_lumi_allocation_id_under_any_of_its_roots(monkeypatch, root):
+    """LUMI writes the allocation as a path *segment*, `project_<digits>` (instruction 017 s0).
+
+    Fir's rule is `/project/<digits>` -- the id is the segment *after* `/project`. LUMI mounts the
+    same allocation under four roots and spells the id *as* the segment, so Fir's rule matches none
+    of them: `/scratch/project_1234567/x` would have gone into a public record intact. The GPU work
+    moves to LUMI, so from now on most records are written there.
+
+    Parametrised over the four roots rather than written for the two the instruction names, because
+    the rule is about the segment and not the root, and a fifth mount would otherwise be a silent
+    leak. Dummy id throughout, per instruction 010.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "someuser")
+    for var in ("SCRATCH_DIR", "SCRATCH", "FLASH_DIR", "PROJECT_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    out = anonymise_path(f"{root}/project_1234567/someuser/Latent-Flow-JEPA/data/grn500")
+    assert "1234567" not in out and "someuser" not in out
+    assert out == f"{root}/project_$PROJECT_ID/$USER/Latent-Flow-JEPA/data/grn500"
+    assert out.endswith("/data/grn500")        # still says which dataset
+
+
+def test_the_lumi_flash_root_is_substituted_like_scratch(monkeypatch):
+    """`/flash` is LUMI's NVMe tier and is where a run's scratch goes, so it reaches records.
+
+    `FLASH_DIR` sits in the prefix list between `SCRATCH` and `PROJECT_DIR`. The loop stops at the
+    first prefix that matches, so this also pins that a flash path is reported as `$FLASH_DIR` and
+    not left to the segment rule, which would keep the root and the depth of someone's directory.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "someuser")
+    monkeypatch.delenv("SCRATCH_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH", raising=False)
+    monkeypatch.setenv("FLASH_DIR", "/flash/project_1234567/someuser")
+    out = anonymise_path("/flash/project_1234567/someuser/wm_cache/abc123.pt")
+    assert out == "$FLASH_DIR/wm_cache/abc123.pt"
+    assert "1234567" not in out and "someuser" not in out
+
+
+def test_a_directory_a_person_named_project_something_is_not_masked(monkeypatch):
+    """The segment rule is digits-only, so it masks ids and not words.
+
+    `project_notes` or `project_grn500` carries information about what a path holds and names
+    nobody, and the point of this function is to keep that part. Pinned so that widening the rule
+    to `project_\\w+` -- which would look like a safer rule -- fails here.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.delenv("SCRATCH_DIR", raising=False)
+    monkeypatch.delenv("PROJECT_DIR", raising=False)
+    monkeypatch.delenv("USER", raising=False)
+    monkeypatch.delenv("LOGNAME", raising=False)
+    assert anonymise_path("/data/project_grn500/shard_0.npz") == "/data/project_grn500/shard_0.npz"
+
+
 def test_a_records_git_sha_is_the_tree_the_code_was_read_from(monkeypatch, tmp_path):
     """Job 10475095: a sha read at the END of a run describes the tree at the end of the run.
 
@@ -198,3 +256,49 @@ def test_the_world_model_cache_key_uses_the_same_captured_state(monkeypatch):
                                            "grad_clip": 1.0, "cosine_to_zero": False},
                             {}, 0, "cpu")
     assert spec["git"] == ["aaaaaaa", False]
+
+
+@pytest.mark.parametrize("allocation", ["def-someone", "rrg-someone-ad", "ctb-someone",
+                                        "rpp-someteam"])
+def test_a_record_never_carries_firs_allocation_by_name(allocation, monkeypatch):
+    """Fir names one allocation two ways, and only one of them was being masked.
+
+    `/project/<digits>` is the real directory; `/project/<name>` is a symlink beside it, and
+    instruction 017 section 0 forbids committing either. Whichever one a record carries is decided
+    by whether the path reached `anonymise_path` resolved: `scripts/check_sergio_parity.py` stores
+    a resolved SERGIO directory and so recorded the numeric form, which the digits rule caught --
+    but `scripts/greedy_oracle.py` prints the path it was handed, and the oracle runs out of a
+    worktree that is not `$PROJECT_DIR`, so neither the prefix substitution nor the digits rule
+    fires and the sponsoring PI's name went to the terminal ready to be pasted into a report.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "someuser")
+    monkeypatch.delenv("PROJECT_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH_DIR", raising=False)
+    masked = anonymise_path(f"/project/{allocation}/someuser/Latent-Flow-JEPA-wt-tau/results/x.json")
+    assert allocation not in masked
+    assert masked == "/project/$ALLOCATION/$USER/Latent-Flow-JEPA-wt-tau/results/x.json"
+    # and under the *other* parent, which is the one Fir's own `PROJECT_DIR` uses: `projects`,
+    # plural, below `$HOME`. A rule anchored on `/project/` passed the test above and still let
+    # the name through on every path the cluster actually hands out.
+    monkeypatch.setenv("HOME", "/home/someuser")
+    home = anonymise_path(f"/home/someuser/projects/{allocation}/someuser/Latent-Flow-JEPA/.venv")
+    assert allocation not in home
+    assert home == "$HOME/projects/$ALLOCATION/$USER/Latent-Flow-JEPA/.venv"
+
+
+def test_masking_the_allocation_name_does_not_eat_a_directory_that_merely_starts_with_def():
+    """The rule has to be narrow enough to leave real directory names alone.
+
+    `def` is a prefix of ordinary English words. The allocation shape always has a hyphen after
+    the four-letter tag, so requiring it keeps `project/definitions` -- a directory that carries
+    information and names nobody -- intact. Same argument as the `project_notes` case above.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    assert anonymise_path("/project/definitions/cell_types.json") == \
+        "/project/definitions/cell_types.json"
+    assert anonymise_path("/data/project/defaults") == "/data/project/defaults"
+    # nor a name that merely *contains* the shape: the tag has to begin the segment
+    assert anonymise_path("/results/grn500/edge-def-x.npy") == "/results/grn500/edge-def-x.npy"
