@@ -27,6 +27,14 @@ from dataclasses import dataclass
 
 import torch
 
+from ..utils.checkpoint import (
+    TrainingState,
+    clear_training_state,
+    load_training_state,
+    restore_rng,
+    rng_snapshot,
+    save_training_state,
+)
 from .gfn import GFlowNetPlanner, tempered_log_reward
 
 POLICY_LR = 3e-4            # tab:hparams, Optimiser row
@@ -71,7 +79,9 @@ class TBTrainConfig:
 
 def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
              cfg: TBTrainConfig | None = None, log_prior_fn=None,
-             generator: torch.Generator | None = None) -> list[dict]:
+             generator: torch.Generator | None = None,
+             checkpoint_dir=None, checkpoint_every: int = 0,
+             checkpoint_spec: dict | None = None, stop=None) -> list[dict]:
     """Train `planner` in place. Returns the per-step diagnostics, including the per-agent losses
     `lem:localglobal` asks to be reported.
 
@@ -81,6 +91,14 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
     `log_r_hat_fn` is the *untempered* model log-reward. It is called as
     `log_r_hat_fn(z0_batch, plans) -> (B,)` with `z0_batch` (B, latent_dim); a callable that
     takes only `plans` is also accepted, for a fixed conditioning. Likewise `log_prior_fn`.
+
+    **Resumable** on the same terms as phase 1 (instruction 016 §3): give `checkpoint_dir` and the
+    run continues where a killed job left it. Phase 2 has no epoch structure -- every draw comes
+    from `generator` or the global stream -- so the state is the planner, the optimiser, the
+    schedule, the step, the RNG and `on_ema`, the one piece of loop state that is neither. At 2,000
+    steps and 0.152 s a step phase 2 is about five minutes and does fit a ten-minute slot; it is
+    resumable anyway, because `beta` is annealed over the step count and a phase 2 restarted from
+    zero would re-anneal from beta=1 and quietly train a different schedule.
     """
     cfg = cfg or TBTrainConfig()
     z0 = z0.reshape(1, -1) if z0.dim() == 1 else z0
@@ -140,7 +158,29 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
 
     history = []
     on_ema: float | None = None
-    for step in range(cfg.steps):
+    start_step = 0
+    spec = dict(checkpoint_spec or {}, steps=int(cfg.steps), phase="planner")
+    saved = (load_training_state(checkpoint_dir, spec) if checkpoint_dir else None)
+    if saved is not None:
+        planner.load_state_dict(saved["model"])
+        opt.load_state_dict(saved["optimizer"])
+        if sched is not None and saved.get("scheduler") is not None:
+            sched.load_state_dict(saved["scheduler"])
+        restore_rng(saved, generator)
+        start_step, history = int(saved["step"]), list(saved["history"])
+        on_ema = saved["spec"].get("on_ema")
+        print(f"[tb] resumed from step {start_step}/{cfg.steps}", flush=True)
+
+    for step in range(start_step, cfg.steps):
+        if stop is not None and bool(stop):
+            save_training_state(checkpoint_dir, TrainingState(
+                step=step, model=planner.state_dict(), optimizer=opt.state_dict(),
+                scheduler=None if sched is None else sched.state_dict(),
+                epoch_order=None, batch_in_epoch=0, history=history,
+                spec=dict(spec, on_ema=on_ema), **rng_snapshot(generator)))
+            print(f"[tb] stopping at step {step}/{cfg.steps} on "
+                  f"{getattr(stop, 'reason', 'request')}; state saved", flush=True)
+            return history
         beta = planner.beta_at(step, cfg.steps)
         uniform_logz = logz_estimate(beta) if cfg.init_logz else 0.0
         if cfg.init_logz:
@@ -188,6 +228,14 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
         if cfg.log_every and step % cfg.log_every == 0:
             print(f"step {step:6d} beta {beta:6.2f} tb {diag['tb_loss']:.5f} "
                   f"logZ {diag['log_z']:.4f}")
+        if checkpoint_dir and checkpoint_every and (step + 1) % checkpoint_every == 0:
+            save_training_state(checkpoint_dir, TrainingState(
+                step=step + 1, model=planner.state_dict(), optimizer=opt.state_dict(),
+                scheduler=None if sched is None else sched.state_dict(),
+                epoch_order=None, batch_in_epoch=0, history=history,
+                spec=dict(spec, on_ema=on_ema), **rng_snapshot(generator)))
+    if checkpoint_dir:                      # finished: the next job must not resume it
+        clear_training_state(checkpoint_dir)
     return history
 
 

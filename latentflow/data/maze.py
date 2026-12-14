@@ -65,11 +65,17 @@ class MazeEndPointDataset:
                              xT=self.oT[idx])
 
     def iter_batches(self, batch_size: int, generator: torch.Generator | None = None,
-                     shuffle: bool = True, drop_last: bool = True):
+                     shuffle: bool = True, drop_last: bool = True,
+                     order: torch.Tensor | None = None, start_at: int = 0):
         n = len(self)
-        order = (torch.randperm(n, generator=generator) if shuffle else torch.arange(n))
+        # `order` and `start_at` are for a RESUMED epoch (instruction 016 §3): a checkpoint stores
+        # the epoch's permutation and how far into it the run got, so a job that is killed mid-epoch
+        # picks up the same batches in the same sequence. Drawn here when not supplied, which is the
+        # same draw from the same generator as before, so an uninterrupted run is unchanged.
+        if order is None:
+            order = (torch.randperm(n, generator=generator) if shuffle else torch.arange(n))
         stop = n - (n % batch_size) if drop_last else n
-        for start in range(0, stop, batch_size):
+        for start in range(start_at * batch_size, stop, batch_size):
             yield self.batch(order[start:start + batch_size])
 
     def rho_samples(self, idx: torch.Tensor, n_actions: int, info_k: int,

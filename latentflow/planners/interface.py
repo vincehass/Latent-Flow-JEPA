@@ -138,7 +138,8 @@ def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
                       planner_cfg: PlannerConfig | dict | None = None,
                       tb_cfg: TBTrainConfig | None = None, use_variance: bool = False,
                       generator: torch.Generator | None = None,
-                      per_gene: bool = False) -> tuple[GFlowNetPlanner, list]:
+                      per_gene: bool = False,
+                      chaining=None) -> tuple[GFlowNetPlanner, list]:
     """Phase 2 on a pool of start latents: train the planner once, for reuse (`app:cost`).
 
     The planner's `step_fn` is the frozen predictor, which is what makes a centralised head see
@@ -152,7 +153,8 @@ def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
     planner = GFlowNetPlanner(cfg, step_fn=_frozen_step(model)).to(pool.device)
     history = train_tb(planner, pool, model_log_reward(model, x_star, use_variance,
                                                        pool.device, per_gene=per_gene),
-                       tb_cfg, generator=generator)
+                       tb_cfg, generator=generator,
+                       **({} if chaining is None else chaining.kwargs("phase2")))
     return planner, history
 
 

@@ -441,3 +441,113 @@ def test_every_planner_configuration_hits_the_selected_world_models_cache_key(da
         assert record["extra"]["world_model_cache"]["spec"]["seed"] == 100
         selection = record["extra"]["tune"]["world_model_selection"]
         assert (selection["config_index"], selection["seed"]) == (0, 100)
+
+
+# --------------------------------------------------------------- the chained run (instruction 016 3)
+# `tests/test_checkpoint_resume.py` proves the training loops resume bit-exactly when they are
+# called directly. This proves the same thing through the CLI, with a real signal and a real
+# process boundary -- which is the only way the Fir chain will ever use it. The GPU queue starts a
+# 10-minute job in about 15 minutes and a 2-hour job in 14 hours (ESC-011), so a 10-seed phase 1 at
+# 1.373 GPU-h/seed has to be cut into short jobs; a job that is killed at its time limit must leave
+# the next one able to carry on from the step it reached.
+CHAIN_STEPS = 400          # long enough that the signal lands mid-training, short enough for CI
+CHAIN_EVERY = 50
+
+
+def _chain_cmd(data_root: Path, results_root: Path, state: Path) -> list:
+    return [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+            "--method", "lf_gfn", "--seed", "0", "--smoke", "--wm-steps", str(CHAIN_STEPS),
+            "--tb-steps", "10", "--episodes", "2", "--data-root", str(data_root),
+            "--results-root", str(results_root), "--no-wm-cache", "--skip-if-done",
+            "--checkpoint-dir", str(state), "--checkpoint-every", str(CHAIN_EVERY),
+            *TASK, "timing.timed_calls=5", "timing.warmup_calls=2", "device=cpu"]
+
+
+@requires_sergio
+def test_a_run_killed_mid_phase_1_resumes_and_lands_on_the_same_numbers(data_root, tmp_path):
+    """Kill phase 1 with SIGUSR1, let the next job finish it, and compare against one process.
+
+    The record the chain writes has to be the record the uninterrupted run would have written --
+    not merely a valid one. `distance_mean` and `log_reward_mean` come from the planner, which is
+    initialised from the stream phase 1 leaves behind, so they move if the resumed run's RNG state
+    is off by a single draw; `val_end_point_relative` moves if the weights are off at all. Equality
+    of all three is the claim, and `device=cpu` is what makes equality exact (BUILD report 020
+    3.3: MPS phase 1 is reproducible only to about 1e-7).
+
+    The first job writes no record on purpose: it produced no result, and a `results/` tree where
+    an interrupted job leaves a half-trained row would be worse than one where it leaves nothing.
+    """
+    import os
+    import signal
+    import time
+
+    state = tmp_path / "state"
+    chained_root = tmp_path / "chained"
+    proc = subprocess.Popen(_chain_cmd(data_root, chained_root, state),
+                            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    saved = state / "phase1" / "training_state.pt"
+    deadline = time.time() + 300
+    while not saved.is_file() and proc.poll() is None and time.time() < deadline:
+        time.sleep(0.01)
+    assert saved.is_file(), "no checkpoint appeared; phase 1 finished before the signal"
+    os.kill(proc.pid, signal.SIGUSR1)           # what Slurm's --signal=B:USR1@60 sends
+    first_out, first_err = proc.communicate(timeout=300)
+    assert proc.returncode == 0, first_out[-3000:] + first_err[-3000:]
+    assert "stopped at step" in first_out, first_out[-2000:]
+    assert not list(chained_root.rglob("seed_*.json")), "an interrupted job wrote a record"
+    assert saved.is_file(), "the stopped job did not leave its state behind"
+
+    second = subprocess.run(_chain_cmd(data_root, chained_root, state),
+                            cwd=ROOT, capture_output=True, text=True, check=False)
+    assert second.returncode == 0, second.stdout[-3000:] + second.stderr[-3000:]
+    assert not saved.exists(), "a finished run left a checkpoint behind for the next one to find"
+    chained = json.loads((chained_root / "_smoke/e2e/GRN-60/lf_gfn/seed_0.json").read_text())
+
+    whole = subprocess.run(_chain_cmd(data_root, tmp_path / "whole", tmp_path / "unused"),
+                           cwd=ROOT, capture_output=True, text=True, check=False)
+    assert whole.returncode == 0, whole.stdout[-3000:] + whole.stderr[-3000:]
+    plain = json.loads((tmp_path / "whole/_smoke/e2e/GRN-60/lf_gfn/seed_0.json").read_text())
+
+    for key in ("val_end_point_relative", "distance_mean", "log_reward_mean"):
+        assert chained["metrics"][key] == plain["metrics"][key], key
+
+    # The trailing links. A chain is submitted with a link count that is an upper bound, so the
+    # links after the one that finished must cost seconds and leave the record alone -- not
+    # retrain the seed and overwrite it with a record carrying a later timestamp.
+    trailing = subprocess.run(_chain_cmd(data_root, chained_root, state),
+                              cwd=ROOT, capture_output=True, text=True, check=False)
+    assert trailing.returncode == 0, trailing.stdout[-3000:] + trailing.stderr[-3000:]
+    assert "already done" in trailing.stdout, trailing.stdout[-2000:]
+    again = json.loads((chained_root / "_smoke/e2e/GRN-60/lf_gfn/seed_0.json").read_text())
+    assert again == chained, "a trailing link rewrote a finished record"
+
+
+@requires_sergio
+def test_a_prepared_graph_is_used_and_changes_no_number(data_root, tmp_path):
+    """Moving the 75 s of CPU work out of the GPU job must not move a single result.
+
+    `scripts/prepare_graph.py` and `run.py` have to agree on the cache key, which they only do if
+    both build the specification from the resolved task -- hence the same overrides are passed to
+    both here. The comparison is against a run that built its own graph: a prepared graph that
+    gave even slightly different numbers would be a silent fork in the results, visible only as a
+    `graph_cache.hit` flag nobody reads.
+    """
+    cache = tmp_path / "graphs"
+    prep = subprocess.run(
+        [sys.executable, "scripts/prepare_graph.py", "--task", "grn500", "--seed", "0",
+         "--graph-cache", str(cache), *TASK],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert prep.returncode == 0, prep.stdout[-2000:] + prep.stderr[-3000:]
+    assert len(list(cache.rglob("*.npz"))) == 1, prep.stdout
+
+    miss = run_one("lf_gfn", data_root, tmp_path / "miss",
+                   "--no-wm-cache", "--no-graph-cache", "device=cpu")
+    hit = run_one("lf_gfn", data_root, tmp_path / "hit",
+                  "--no-wm-cache", "--graph-cache", str(cache), "device=cpu")
+    assert miss["extra"]["graph_cache"]["hit"] is False
+    assert hit["extra"]["graph_cache"]["hit"] is True
+    assert hit["extra"]["graph_cache"]["key"] == miss["extra"]["graph_cache"]["key"], \
+        "the prepared graph and the run's own graph are not the same specification"
+    for key in ("val_end_point_relative", "distance_mean", "log_reward_mean",
+                "distance_ratio_to_start"):
+        assert hit["metrics"][key] == miss["metrics"][key], key

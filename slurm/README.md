@@ -66,6 +66,58 @@ planner arrays are submitted from.** `scripts/run.py --dry-run` on one configura
 pre-flight — it performs the selection load and the cache-key check before returning, so a mismatch
 costs one login-node second instead of an array. Raised as VERIFY 030 note 1.
 
+## A GPU run is a chain of short jobs (instruction 016 §3, ESC-011)
+
+The GPU queue admits short jobs and nothing else. Measured on 2026-12-14, four submissions from
+the same account in one 36-hour window, same FairShare (GPU 0.107, EffectvUsage 0.000017):
+
+| time limit asked | what happened |
+|---|---|
+| **10 min** | waited ~15 min, **RAN** |
+| 20 min | 2.6 h pending |
+| 2 h | 13.9 h pending |
+| 3 h | 11.3 h pending |
+| 8 h | 33.7 h pending |
+
+A GRN-500 seed needs 1.373 GPU-h (0.2044 s a phase-1 step × 20,000; 0.1519 s a planner step ×
+2,000; 4.770 s an episode × 100; job 10489063). So it is bought as a chain, not as a job:
+
+```bash
+# 1. once per seed, on a CPU, so no GPU link pays the 75 s of SERGIO setup
+slurm/submit.sh cpu "python scripts/prepare_graph.py --task grn500 --seed" 0-9
+
+# 2. the seed, as nine ten-minute links plus a twenty-minute tail
+slurm/submit.sh chain main1 grn500 lf_gfn 0          # links defaults to 9
+
+# 3. runs whose phase 1 is already cached: several per allocation
+slurm/submit.sh pack main1 grn500 "lf_gfn:0 lf_cem:0 lf_shoot:0"
+```
+
+Four things make that safe, and each is a line someone could leave out:
+
+* **`--signal=B:USR1@60`** in the template. Slurm sends SIGUSR1 to the batch step 60 s before the
+  kill; `run.py` sets a flag, the training loop stops at the next step boundary and writes a
+  consistent checkpoint. `--checkpoint-every 200` is the belt to that brace — at most ~41 s of
+  work is ever at risk.
+* **`afterany`, never `afterok`.** A link killed at its time limit has done its job. `afterok`
+  would cancel the rest of the chain in exactly the case the chain exists for.
+* **`--skip-if-done`.** The link count is an upper bound: the run usually finishes at link 3 of 9.
+  Without this flag, links 4–9 would each find no checkpoint, retrain the whole seed and overwrite
+  the finished record.
+* **The tail link is 20 minutes** (D-48). Phase 1 and phase 2 resume; the 100-episode evaluation
+  does not, and a cached-phase-1 link needs 14.3 minutes. A chain of ten-minute links alone would
+  finish phase 1 and then thrash forever in the episodes.
+
+`scripts/pack_runs.py` applies the same arithmetic the other way: it asks how long the allocation
+has left and **does not start** an item it cannot finish, rather than starting it and losing it.
+
+### After a commit that touches `latentflow/envs/grn.py`, re-run `prepare_graph.py`
+
+The prepared graph's key carries the git sha, like the world-model cache's, so such a commit turns
+every prepared graph into a miss — the GPU link then rebuilds it correctly and 75 s more slowly,
+and says `(built here: no prepared graph)` in its log. That is the safe direction of the trade; the
+fix is one CPU array that takes about a minute.
+
 ## Recorded Fir facts (B0.2, 2026-12-11)
 
 Discovered on the login node and written into the templates. The **account name and username are

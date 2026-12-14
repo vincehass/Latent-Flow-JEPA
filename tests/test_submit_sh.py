@@ -33,6 +33,17 @@ def sandbox(tmp_path: Path, account: str | None) -> tuple[Path, dict]:
         p = stub / name
         p.write_text(f'#!/bin/bash\necho "STUB-{name.upper()} $*"\n')
         p.chmod(0o755)
+    # `submit.sh chain` reads each link's job id back out of sbatch's output to make the next
+    # link depend on it, so the stub has to answer the way sbatch does -- and with a DIFFERENT id
+    # each time, or a chain of nine links would all claim to depend on the same job and the test
+    # could not tell a real chain from nine independent submissions. The STUB-SBATCH line stays
+    # first, so every other test's `startswith` still finds it.
+    (stub / "sbatch").write_text(
+        '#!/bin/bash\necho "STUB-SBATCH $*"\n'
+        'c="$(dirname "$0")/.jobid"\n'
+        'n=$(( $(cat "$c" 2>/dev/null || echo 1000) + 1 ))\n'
+        'echo "$n" > "$c"\necho "Submitted batch job $n"\n')
+    (stub / "sbatch").chmod(0o755)
     # `submit.sh tune` sizes the array by asking scripts/tuning_plan.py how many configurations
     # the method has. The sandbox holds only slurm/, so the interpreter is stubbed to answer 7:
     # what is tested here is that submit.sh passes the answer through to sbatch. That the answer
@@ -265,3 +276,106 @@ def test_the_sizing_interpreter_sees_the_checkout_on_pythonpath(tmp_path):
     assert res.returncode == 0, res.stderr
     line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
     assert "--array=0-6" in line, res.stderr
+
+
+# ------------------------------------------------------------- the chained GPU run (instruction 016 3)
+def _sbatch_lines(res) -> list:
+    return [ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH")]
+
+
+def test_the_chain_submits_one_link_per_slot_and_hangs_each_on_the_last(tmp_path):
+    """A chain is links joined by afterany, and `afterany` is the load-bearing word.
+
+    A link killed at its time limit has done its job -- it leaves a checkpoint for the next one --
+    so `afterok` would cancel the remainder of the chain in exactly the case the chain exists for.
+    The dependency has to name the previous link's own id, which `submit.sh` reads back out of
+    sbatch's output; if that parse broke, every link would be submitted with no dependency and
+    nine jobs would train the same seed at once.
+    """
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "chain", "main1", "grn500", "lf_gfn", "0", "4")
+    assert res.returncode == 0, res.stderr
+    lines = _sbatch_lines(res)
+    assert len(lines) == 4
+    assert all("fir_gpu_chain.sbatch" in ln and "--account=test-account" in ln for ln in lines)
+    assert "--dependency" not in lines[0]
+    for i, line in enumerate(lines[1:], start=1):
+        assert f"--dependency=afterany:{1000 + i}" in line, line
+    assert "afterok" not in res.stdout
+
+
+def test_the_last_link_of_a_chain_gets_the_longer_limit(tmp_path):
+    """Phase 1 and phase 2 resume; the 100-episode evaluation does not.
+
+    A cached-phase-1 link needs 14.3 measured minutes (phase 2 5.1, episodes 8.0), so a chain of
+    ten-minute links alone would finish phase 1 and then thrash -- each later link retraining
+    phase 2 from its own start and dying in the episodes again. The tail link is what stops that.
+    """
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "chain", "main1", "grn500", "lf_gfn", "0", "3")
+    lines = _sbatch_lines(res)
+    assert [ln.count("--time=00:10:00") for ln in lines] == [1, 1, 0]
+    assert "--time=00:20:00" in lines[-1]
+
+
+def test_a_one_link_chain_is_all_tail(tmp_path):
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "chain", "main1", "grn500", "lf_gfn", "0", "1")
+    assert res.returncode == 0, res.stderr
+    assert _sbatch_lines(res) == [ln for ln in _sbatch_lines(res) if "--time=00:20:00" in ln]
+    assert len(_sbatch_lines(res)) == 1
+
+
+def test_the_chain_shapes_are_settable_so_both_can_be_measured(tmp_path):
+    """Instruction 016 3 asks for the 10-minute and the 20-minute shape to be tested."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, LINK_TIME="00:20:00", TAIL="00:40:00"),
+              "chain", "main1", "grn500", "lf_gfn", "0", "2")
+    lines = _sbatch_lines(res)
+    assert "--time=00:20:00" in lines[0] and "--time=00:40:00" in lines[1]
+
+
+@pytest.mark.parametrize("links", ["nine", "0", "-1"])
+def test_a_chain_with_a_nonsense_link_count_submits_nothing(tmp_path, links):
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "chain", "main1", "grn500", "lf_gfn", "0", links)
+    assert res.returncode != 0
+    assert "STUB-SBATCH" not in res.stdout
+
+
+def test_the_chain_template_asks_for_the_signal_and_passes_the_chaining_flags(tmp_path):
+    """The three things that make a link resumable rather than merely short.
+
+    Without `--signal=B:USR1@60` the job is killed with no warning and loses everything since the
+    last periodic save; without `--checkpoint-dir` nothing is saved at all; without
+    `--skip-if-done` the links after the one that finishes retrain the seed and overwrite its
+    record. Each is one line, and each has been left out of a template before.
+    """
+    text = (REPO / "slurm/fir_gpu_chain.sbatch").read_text()
+    assert "#SBATCH --signal=B:USR1@60" in text
+    assert "--checkpoint-dir" in text and "--skip-if-done" in text
+    assert "--dependency" not in text, "the dependency is submit.sh's job, not the template's"
+    # one state directory per run, under scratch, keyed by the run's identity
+    assert '$SCRATCH_DIR/state/${EXP}/${TASK}/${METHOD}/seed${SEED}' in text
+
+
+def test_the_pack_kind_passes_its_item_list_through(tmp_path):
+    """One allocation, several cached runs. The item list is one env var, so it must survive
+    quoting: `lf_gfn:0 lf_cem:0` reaching the job as two items and not as one nonsense item."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "pack", "main1", "grn500", "lf_gfn:0 lf_cem:0")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "fir_gpu_pack.sbatch" in line
+    assert "ITEMS=lf_gfn:0 lf_cem:0" in line
+    assert "--account=test-account" in line
+
+
+def test_the_pack_template_never_trains_phase_1_by_accident(tmp_path):
+    """Packing is for runs whose world model is already cached; a phase-1 run needs 1.373 GPU-h
+    and belongs in a chain of short links. The template says so, and routes through pack_runs.py,
+    which is where the stop-before-starting rule lives."""
+    text = (REPO / "slurm/fir_gpu_pack.sbatch").read_text()
+    assert "scripts/pack_runs.py" in text
+    assert "--reserve" in text and "--checkpoint-root" in text
+    assert "fir_gpu_chain.sbatch" in text, "the template should point phase-1 runs at the chain"

@@ -31,6 +31,16 @@ Against the appendix's 5 h per GRN-500 run on a V100, an H100 run that trains it
 
 The 75 s of fixed overhead is CPU work — loading plans, building the SERGIO graph, integrating the start pool — done while holding an H100 idle. At 1.37 GPU-h a run it is 1.5 %, but on a cache hit it is 9 % of the run, and for the planner sweeps it is the one piece of a run that could be moved off the GPU.
 
+### What the chain costs on top (instruction 016 §3)
+
+A run is now spread over short jobs, because short jobs are the only ones the queue starts (`slurm/README.md` has the measured waits). Three lines of cost, all small, all deliberate:
+
+* **The graph and the start pool move to a CPU job** (`scripts/prepare_graph.py`, `latentflow/envs/grn_cache.py`): most of the 75 s above leaves the GPU and is paid once per seed on a queue that starts in minutes. It is per *seed*, not per link, so a nine-link chain that used to pay it nine times now pays it zero times on the GPU.
+* **Every link re-imports torch and re-loads the plans.** That is the part of the 75 s not yet moved: it is not a function of the seed alone and is not cached. Its size is not separately measured — the probe reports the 75 s as one number — so the chain's real per-link overhead is the honest open figure here, to be read off the first chained run's logs rather than guessed.
+* **Checkpoint writes.** One `training_state.pt` every 200 steps: the world model, the optimiser state and the RNG states, written to scratch and renamed over the previous one. At 0.2044 s a step that is one write per ~41 s of training.
+
+None of this changes a projection in the table above: 1.373 GPU-h a seed is the work, and the chain is how the work is bought.
+
 | Exp | Stated upper bound | Derived (not in paper) | Planned after pilot | Used | Status |
 |---|---|---|---|---|---|
 | Main-1 | 900 | — | | 0 | |

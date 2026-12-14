@@ -4,16 +4,33 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 
 ## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [OPEN]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
-- **Answer: Vincent, 2026-12-14 (instruction 016 §5) — "keep the dynamics, fix the paper's claims".**
-  Recorded as **D-47**. GRN-500 stays at 1,000 micro-steps and horizon 5; every shard, the τ
-  calibration, the Main-2 evaluation set and the two cost probes remain valid, and nothing is
-  regenerated. What changes is what the paper claims GRN-500 tests: **which knockout set a planner
-  finds — combinatorial credit assignment — and not ordering or start-state dependence.** The
-  sequential and ordering claims rest on Maze2D-2 and PushT-2, which this does not touch.
-  **PAPER_TODO 39** carries the wording and cites the measurements; **PAPER_TODO 40** lists the
-  individual sentences in the paper that imply GRN plans are order-sensitive, which §5 asked BUILD
-  to find. The final 10-seed GRN-500 world-model training is no longer blocked by this escalation;
-  it is gated only by instruction 016 §3's GPU plan.
+- **Ruling: ORCHESTRATOR, 2026-12-14 (instruction 016 §3), under E-6 — "design for the queue that
+  exists".** The question to Vincent (is a GPU allocation with real priority available?) is still
+  with him, so this entry stays **OPEN**; what is settled is what BUILD does meanwhile, and it is
+  built. Nothing here changes a pre-registered element: it changes how a run is spread over slots.
+
+  | what §3 directed | what exists now |
+  |---|---|
+  | checkpoint/resume in phase 1 and phase 2 | `latentflow/utils/checkpoint.py`; `--checkpoint-dir` / `--checkpoint-every` in `scripts/run.py`; SIGUSR1 and SIGTERM stop at a step boundary and save |
+  | a chain of short jobs with `--dependency=afterany` | `slurm/fir_gpu_chain.sbatch`, `slurm/submit.sh chain <exp> <task> <method> <seed> [links]` |
+  | 3 resumed chunks == one uninterrupted run, bit-exact on CPU | `tests/test_checkpoint_resume.py` (15 tests) and, through the real CLI with a real signal, `tests/test_run_end_to_end.py::test_a_run_killed_mid_phase_1_resumes_and_lands_on_the_same_numbers` |
+  | move the 75 s of CPU setup out of the GPU job, cached to disk | `latentflow/envs/grn_cache.py` + `scripts/prepare_graph.py` (a CPU job); `run.py` reads it and records `extra.graph_cache` |
+  | pack small planner runs | `scripts/pack_runs.py` + `slurm/fir_gpu_pack.sbatch`, which never *starts* an item it cannot finish |
+  | cancel the pending jobs that cannot start | `scancel 10189796 10367140 10380929`, done 2026-12-14 |
+
+  Two things the ruling did not specify and BUILD decided, both recorded as **D-48**: the tail link
+  of a chain gets **20 minutes, not 10**, because phase 1 and phase 2 resume and the 100-episode
+  evaluation does not (a cached-phase-1 link needs 14.3 measured minutes and would thrash forever
+  in a 10-minute slot); and the prepared-graph key carries the **git sha**, like the world-model
+  cache's, so a commit that changes `latentflow/envs/grn.py` misses rather than serving the old
+  network.
+- **The CUDA tolerance §3 asks about is not measured yet.** Resumption is bit-exact on CPU, proven
+  two ways. On CUDA it cannot be asserted at that strength without a GPU job to measure it:
+  `scripts/probe_gpu_cost.py --repeat-for-determinism` measures the baseline (whether two
+  *uninterrupted* CUDA runs of the same seed agree bit for bit), and a resumed chain can be no
+  better than that baseline. Until a GPU slot runs it, the honest statement is that the chain is
+  exact on CPU and unmeasured on CUDA; no final record depends on the claim yet, because no
+  chained run has produced one.
 - Trigger: **E-2** (jobs pending > 24 h), measured below. Not E-1: SSH is up, submission works, CPU
   work runs within minutes. The queue is the whole of it.
 - **What is sitting there** (Fir clock 2026-12-13T19:40, UTC−7; `squeue -O SubmitTime,PendingTime`):
@@ -101,6 +118,16 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 
 ## ESC-010 — GRN-500 relaxes to a steady state between actions, so `x_T` carries no trace of the start state and almost none of the plan's order  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
+- **Answer: Vincent, 2026-12-14 (instruction 016 §5) — "keep the dynamics, fix the paper's claims".**
+  Recorded as **D-47**. GRN-500 stays at 1,000 micro-steps and horizon 5; every shard, the τ
+  calibration, the Main-2 evaluation set and the two cost probes remain valid, and nothing is
+  regenerated. What changes is what the paper claims GRN-500 tests: **which knockout set a planner
+  finds — combinatorial credit assignment — and not ordering or start-state dependence.** The
+  sequential and ordering claims rest on Maze2D-2 and PushT-2, which this does not touch.
+  **PAPER_TODO 39** carries the wording and cites the measurements; **PAPER_TODO 40** lists the
+  individual sentences in the paper that imply GRN plans are order-sensitive, which §5 asked BUILD
+  to find. The final 10-seed GRN-500 world-model training is no longer blocked by this escalation;
+  it is gated only by instruction 016 §3's GPU plan.
 - Trigger: **E-5**. Nothing here is a bug and nothing is proposed: the dynamics are the
   pre-registered ones. But every way of giving GRN-500 the structure its sequential framing assumes
   changes a pre-registered element (`micro_steps`, the horizon, or the dynamics), and that is
@@ -435,8 +462,22 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   cell selected on it would not be comparable with one selected on SR. **No LF planner sweep can be
   selected until τ is calibrated or ORCHESTRATOR rules otherwise** — see `ESC-009`.
 
-## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [CLOSED]
+## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [OPEN]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_021_M2.2-fix.md`
+- **Reopened by BUILD, 2026-12-14, report `reports/build/2026-12-14_027_instruction-016.md`.** The
+  12-hour master expired again: `slurm/fir_check.sh` reported `master connection alive` through the
+  τ array's submission this morning and `no master connection` at the next check. **Please run
+  `ssh -fN fir` on the Mac.** BUILD has not retried `ssh fir` and will not.
+  - What is unreadable, not lost: the 998-task τ array **10492983** (submitted 2026-12-14, 80 tasks
+    running at the last reading), the two baseline GPU probes **10491802** (`hwm`) and **10491803**
+    (`pldm`), and the oracle probe 10468873. Submitted jobs keep running; their records are on
+    `$SCRATCH_DIR` and will be there when the connection returns.
+  - What it blocks right now: collecting the τ chunks and running `scripts/greedy_oracle.py --pool`;
+    submitting the first chained GPU run, which is what instruction 016 §3 asks to be *tested* in
+    both the 10-minute and the 20-minute shape; and the CPU array that prepares the ten graphs.
+  - What it does not block, and is what BUILD did instead: all of instruction 016 §3's code and its
+    tests, which are local — the chain is built and proven on CPU, and only its measurement on Fir
+    waits.
 - Trigger: E-1 (access). The standing entry `PROTOCOL.md` §7 provides for.
 - **What is needed: please run `ssh -fN fir` on the Mac.** One Duo push, one multiplexed master
   connection, and everything below unblocks. BUILD has **not** retried `ssh fir` and will not:
