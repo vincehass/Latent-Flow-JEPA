@@ -4,7 +4,7 @@
 #   sbatch --account="$FIR_ACCOUNT" <template>
 #SBATCH --job-name=lf-main2
 #SBATCH --array=0-69
-#SBATCH --cpus-per-task=2
+#SBATCH --cpus-per-task=1
 #SBATCH --mem=8G
 #SBATCH --time=00:40:00
 #SBATCH --output=slurm/logs/%x-%A_%a.out
@@ -23,6 +23,9 @@
 #   k = id % 7;  k < 5 -> held_out_pairs shard k;  otherwise singles shard k-5
 # `--save-cells` because `tab:cipe`'s DE-gene F1 column is a Wilcoxon test over CELLS and a mean
 # profile cannot supply one (`app:metrics`).
+#
+# One CPU, because `gen_grn_data.py` rolls plans out in a Python loop and threads nothing: the
+# first run of this array asked for 2 and was charged 48.2 core-hours for 24.11 CPU-h of work.
 #
 # The two sources go to SEPARATE data roots, and neither is the training root. `load_grn_dataset`
 # reads every shard under a seed, so an evaluation condition sitting beside the training stream
