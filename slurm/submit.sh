@@ -200,6 +200,30 @@ case $KIND in
              if [ -n "${VENV:-}" ] && [ -x "$VENV/bin/python" ]; then PY="$VENV/bin/python"
              else PY=$(command -v python3 || command -v python || true); fi
              [ -n "$PY" ] || { echo "no python interpreter to size the tuning array" >&2; exit 3; }
+             # Instruction 016 §6 (VERIFY 031 note 1): a PLANNER sweep reuses the world models
+             # the --phase1-only sweep trained, and the world-model cache key carries the git sha.
+             # Submitted from another commit, all 20 of its array tasks miss the cache and run.py
+             # refuses each one -- 20 failures, 20 log files, and an hour before anyone looks. The
+             # same fact checked here is one message before anything is queued. PHASE1=1 is the
+             # sweep itself and has nothing to reuse, so it is exempt.
+             if [ "${PHASE1:-0}" != "1" ]; then
+               WM_SHA=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" \
+                          --world-model-sha --experiment "$EXP" || true)
+               if [ -n "$WM_SHA" ]; then
+                 HEAD_SHA=$(git rev-parse HEAD)
+                 if [ "$WM_SHA" != "$HEAD_SHA" ]; then
+                   echo "a planner sweep must run at the commit the world-model sweep ran at." >&2
+                   echo "  world models trained at: $WM_SHA" >&2
+                   echo "  this checkout is at:     $HEAD_SHA" >&2
+                   echo "The world-model cache key carries the git sha, so every one of this" >&2
+                   echo "sweep's 20 lookups would miss and be refused. Submit from a worktree" >&2
+                   echo "pinned to that commit:" >&2
+                   echo "  git worktree add ../Latent-Flow-JEPA-wt-planner $WM_SHA" >&2
+                   echo "  cd ../Latent-Flow-JEPA-wt-planner && slurm/submit.sh $* " >&2
+                   exit 6
+                 fi
+               fi
+             fi
              N_CONFIGS=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" --count)
              case "$N_CONFIGS" in
                ''|*[!0-9]*) echo "tuning_plan.py did not return a count: '$N_CONFIGS'" >&2; exit 3 ;;

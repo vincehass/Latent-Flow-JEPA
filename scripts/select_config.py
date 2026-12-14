@@ -172,7 +172,24 @@ def main() -> None:
            "selected_value": best["metrics"][metric],
            "n_records": len(records), "expected_records": expected,
            "config_hash_of_winner": best.get("config_hash"), "chosen": chosen,
+           # The commit the sweep's runs were made at (instruction 016 §6, VERIFY 031 note 1).
+           # The world-model cache key carries the git sha, so a planner sweep that reuses these
+           # models has to run at this commit or every one of its 20 lookups misses -- and a miss
+           # on a planner sweep is refused, because the budget has 0 world-model trainings for it.
+           # `slurm/submit.sh tune` reads this field and refuses to submit from another commit,
+           # which turns twenty failed array tasks into one message before anything is queued.
+           # All of them, not just the winner's: a sweep whose tasks straddle a commit has already
+           # trained models under two keys, and the planner sweep can match at most one.
+           "world_model_git_sha": best.get("git_sha"),
+           "git_shas_in_sweep": sorted({str(r.get("git_sha")) for r in records}),
            "overrides": config_overrides(chosen)}
+    if len(out["git_shas_in_sweep"]) > 1:
+        print(f"\nWARNING: this sweep's {len(records)} runs span "
+              f"{len(out['git_shas_in_sweep'])} commits: {out['git_shas_in_sweep']}. The "
+              f"world-model cache key carries the git sha, so the models are filed under more "
+              f"than one key and a planner sweep can match at most one of them. The winner's "
+              f"commit is recorded as world_model_git_sha; check that the sweep is what you "
+              f"think it is before using it.")
     path = root / args.experiment / cell / args.method / "selected.json"
     path.write_text(json.dumps(out, indent=2, sort_keys=True) + "\n")
     print(f"written: {path}")

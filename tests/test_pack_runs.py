@@ -23,8 +23,14 @@ def pack(tmp_path: Path, *args: str, env: dict | None = None, body: str | None =
     cmd = [sys.executable, "scripts/pack_runs.py", "--experiment", "e2e", "--task", "grn500",
            "--run-script", str(stub(tmp_path) if body is None else stub(tmp_path, body)), *args]
     import os
+    # `SLURM_JOB_END_TIME` is dropped unless a test sets it. `deadline_from` prefers it over
+    # `--max-seconds`, so inside a real Slurm job -- which is where the suite runs on a cluster --
+    # the scheduler's own end time would override every deadline these tests construct, and the
+    # tests about not starting an item that cannot finish would pass or fail by accident. Found by
+    # running the suite on a LUMI compute node, where it fails; it cannot fail on the M1.
+    base = {k: v for k, v in os.environ.items() if k != "SLURM_JOB_END_TIME"}
     return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False,
-                          env={**os.environ, **(env or {})})
+                          env={**base, **(env or {})})
 
 
 def summary(res) -> dict:

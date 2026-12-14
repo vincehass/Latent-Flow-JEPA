@@ -44,6 +44,16 @@ def sandbox(tmp_path: Path, account: str | None,
         p = stub / name
         p.write_text(f'#!/bin/bash\necho "STUB-{name.upper()} $*"\n')
         p.chmod(0o755)
+    # `git rev-parse HEAD` has to answer with something sha-shaped, because submit.sh compares it
+    # to the sha a planner sweep's selected.json recorded. `HEAD_SHA_ANSWER` lets a test make the
+    # two agree or disagree on purpose.
+    (stub / "git").write_text(
+        '#!/bin/bash\n'
+        'case "$*" in\n'
+        '  "rev-parse HEAD") printf "%s\\n" "${HEAD_SHA_ANSWER:-0000000000000000000000000000000000000000}" ;;\n'
+        '  *) echo "STUB-GIT $*" ;;\n'
+        'esac\n')
+    (stub / "git").chmod(0o755)
     # `submit.sh chain` reads each link's job id back out of sbatch's output to make the next
     # link depend on it, so the stub has to answer the way sbatch does -- and with a DIFFERENT id
     # each time, or a chain of nine links would all claim to depend on the same job and the test
@@ -59,11 +69,29 @@ def sandbox(tmp_path: Path, account: str | None,
     # the method has. The sandbox holds only slurm/, so the interpreter is stubbed to answer 7:
     # what is tested here is that submit.sh passes the answer through to sbatch. That the answer
     # is right for each real method is tests/test_tuning.py's job.
+    # It answers `--count` with 7 and `--world-model-sha` with whatever `WM_SHA_ANSWER` holds
+    # (empty by default, which is "no selection yet" -- the normal state before a world-model
+    # sweep has been selected, and the state in which `tune` must submit as usual).
     for name in ("python3", "python"):
         p = stub / name
-        p.write_text('#!/bin/bash\necho 7\n')
+        p.write_text('#!/bin/bash\n'
+                     'case "$*" in\n'
+                     '  *--world-model-sha*) printf "%s\\n" "${WM_SHA_ANSWER:-}" ;;\n'
+                     '  *) echo 7 ;;\n'
+                     'esac\n')
         p.chmod(0o755)
+    # Every variable `slurm/fir.env` and `slurm/lumi.env` would set is REMOVED from the child's
+    # environment. Both files use `${VAR:-<placeholder>}`, so a variable already exported in the
+    # shell wins over the sandbox's .env.local -- and on a cluster login node that is exactly the
+    # state, because the env file has been sourced there. The tests that would then pass for the
+    # wrong reason are the ones that matter most: a submission with an unfilled account must be
+    # refused, and a `--cluster lumi` submission must carry the DUMMY project id and not the real
+    # one. Found by running this suite on a LUMI compute node, where seven of these tests fail and
+    # cannot fail on the M1.
     env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}")
+    for var in ("FIR_ACCOUNT", "LUMI_PROJECT", "LUMI_ACCOUNT", "LUMI_SIF", "LUMI_SIF_SHA256",
+                "PROJECT_DIR", "SCRATCH_DIR", "FLASH_DIR", "VENV"):
+        env.pop(var, None)
     return tmp_path, env
 
 
@@ -283,7 +311,11 @@ def test_the_sizing_interpreter_sees_the_checkout_on_pythonpath(tmp_path):
     # a stub that reports whether the repo copy is on PYTHONPATH, in place of the real count
     for name in ("python3", "python"):
         p = root / "bin" / name
-        p.write_text('#!/bin/bash\ncase ":$PYTHONPATH:" in *":$PWD:"*) echo 7 ;; *) echo nope ;; esac\n')
+        # `--world-model-sha` answers empty, as the real script does when there is no selection;
+        # only the sizing call reports whether the checkout is on PYTHONPATH, which is the point.
+        p.write_text('#!/bin/bash\n'
+                     'case "$*" in *--world-model-sha*) exit 0 ;; esac\n'
+                     'case ":$PYTHONPATH:" in *":$PWD:"*) echo 7 ;; *) echo nope ;; esac\n')
         p.chmod(0o755)
     res = run(root, env, "tune", "main1", "grn500", "lf_gfn")
     assert res.returncode == 0, res.stderr
@@ -588,3 +620,59 @@ def test_the_lumi_probe_files_its_record_away_from_the_h100s():
     # and the flag it relies on exists, with the H100's name still the default
     probe = (REPO / "scripts/probe_gpu_cost.py").read_text()
     assert 'ap.add_argument("--experiment", default="g1-gpu-cost-probe"' in probe
+
+
+# ------------------------------------------- the sha pin on a planner sweep (instruction 016 §6)
+# The world-model cache key carries the git sha (VERIFY 031 note 1, kept deliberately: dropping it
+# would let a commit that changes phase 1 serve the old weights). A planner sweep reuses the
+# models the --phase1-only sweep trained, so it has to run at that sweep's commit. Submitted from
+# another, all 20 array tasks miss the cache and run.py refuses each one -- which is 20 failures
+# discovered an hour later instead of one message before anything is queued.
+
+WM_SHA = "a" * 40
+OTHER_SHA = "b" * 40
+
+
+def test_a_planner_sweep_from_the_wrong_commit_is_refused_before_anything_is_queued(tmp_path):
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=OTHER_SHA),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 6, (res.returncode, res.stdout, res.stderr)
+    assert "STUB-SBATCH" not in res.stdout, "it queued the sweep anyway"
+    # both shas named, so the reader can tell which way round it is
+    assert WM_SHA in res.stderr and OTHER_SHA in res.stderr
+    # and the command it expects, which instruction 016 §6 asks for by name
+    assert f"git worktree add ../Latent-Flow-JEPA-wt-planner {WM_SHA}" in res.stderr
+
+
+def test_a_planner_sweep_from_the_right_commit_is_submitted(tmp_path):
+    """The other half. A check that refused both ways would pass the test above and block all
+    work, so the agreeing case has to be pinned too."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=WM_SHA),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "fir_tune_array.sbatch" in line and "--array=0-6" in line
+
+
+def test_the_world_model_sweep_itself_is_exempt(tmp_path):
+    """PHASE1=1 *is* the sweep that trains the models, so there is nothing for it to reuse and no
+    commit for it to match. Checking it would make the sweep unsubmittable from any commit once a
+    previous selection existed -- including the re-run that a changed phase 1 requires."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, PHASE1="1", WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=OTHER_SHA),
+              "tune", "main1_tune", "grn500", "world_model")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "PHASE1=1" in line
+
+
+def test_a_planner_sweep_with_no_selection_yet_is_submitted(tmp_path):
+    """Before the world-model sweep has been selected there is no sha to match, and that is the
+    normal state rather than an error. An empty answer must not be compared against HEAD."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER="", HEAD_SHA_ANSWER=OTHER_SHA),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert any(ln.startswith("STUB-SBATCH") for ln in res.stdout.splitlines())
