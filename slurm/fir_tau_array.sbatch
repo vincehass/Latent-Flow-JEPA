@@ -51,6 +51,12 @@ CHUNK=$(( ID % 100 ))
 START=$(( CHUNK * 2 ))
 echo "[tau] task $ID -> seed $SEED, episodes $START..$(( START + 1 ))"
 
+# A workdir PER TASK, not per seed. `sample_graph` truncates and rewrites `targets.txt` and
+# `regs.txt` there before SERGIO reads them, so a hundred chunks of one seed sharing a directory
+# can read a half-written file. The bytes are identical -- the same seed writes the same graph --
+# so the only failure is a torn read, which is exactly the kind that shows up once in a thousand
+# tasks and not in a two-task canary. `scripts/gen_grn_data.py` already uses one directory per
+# shard for this reason; nothing is cached there, so per-task directories cost nothing.
 python scripts/greedy_oracle.py \
   --seed "$SEED" --episode-start "$START" --episode-count 2 --workers 1 \
-  --workdir "$SCRATCH_DIR/grn_graph_oracle_$SEED"
+  --workdir "$SCRATCH_DIR/grn_graph_oracle_${SEED}_${CHUNK}"

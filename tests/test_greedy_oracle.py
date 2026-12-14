@@ -397,6 +397,10 @@ def test_the_tau_array_tiles_every_seeds_episode_list_exactly():
     assert "#SBATCH --array=0-999" in text
     assert "--episode-count 2" in text
     assert "#SBATCH --cpus-per-task=1" in text, "worker-parallel tasks are charged 30 % more"
+    # One SERGIO workdir per task. `sample_graph` truncates `targets.txt` before SERGIO reads it,
+    # so chunks of one seed sharing a directory can read a half-written file.
+    assert '--workdir "$SCRATCH_DIR/grn_graph_oracle_${SEED}_${CHUNK}"' in text, (
+        "the tau array's chunks share a SERGIO workdir")
     covered: dict[int, set[int]] = {}
     ids = set()
     for task in range(1000):
