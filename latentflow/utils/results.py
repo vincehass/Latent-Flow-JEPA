@@ -133,14 +133,19 @@ def anonymise_path(path: str | Path | None) -> str | None:
     # survives: it carries information and names no one.
     text = re.sub(r"project_\d+", "project_$PROJECT_ID", text)
     # Fir spells the same allocation twice: `/project/<digits>` is the real directory and
-    # `/project/<name>` a symlink beside it, where `<name>` is the Alliance's RAPI shape --
-    # `def-`, `rrg-`, `ctb-` or `rpp-` and the sponsoring PI's name. Instruction 017 section 0
-    # puts the allocation *name* on the forbidden list next to the id, and the digits rule above
-    # cannot see it: a path that came in resolved is already numeric, but one taken from argv or
-    # from `$PWD` is not, and the oracle runs out of a worktree that is not `$PROJECT_DIR`, so no
-    # prefix fires either. The PI's name is the thing being kept out, so matching the four
-    # prefixes is enough to be specific -- no directory of ours is named `def-<something>`.
-    text = re.sub(r"/project/(?:def|rrg|ctb|rpp)-[A-Za-z0-9_.-]+", "/project/$ALLOCATION", text)
+    # `<name>` -- the Alliance's RAPI shape, `def-`, `rrg-`, `ctb-` or `rpp-` followed by the
+    # sponsoring PI's name -- is how a human writes it. Instruction 017 section 0 puts the
+    # allocation *name* on the forbidden list next to the id, and the digits rule above cannot see
+    # it: a path that arrived resolved is already numeric, but one taken from argv or from `$PWD`
+    # is not, and the oracle runs out of a worktree that is not `$PROJECT_DIR`, so no prefix fires
+    # either.
+    #
+    # Matched as a path *segment* under any parent, not under `/project/`, because Fir's own
+    # `PROJECT_DIR` is `$HOME/projects/<name>/<user>/...` -- `projects`, plural, a third spelling
+    # again. Narrowing to one parent means re-learning that lesson at the next spelling, and the
+    # four-letter-tag-plus-hyphen shape is specific enough on its own: no file or directory in this
+    # project is named `def-<something>`.
+    text = re.sub(r"(?<=/)(?:def|rrg|ctb|rpp)-[A-Za-z0-9_.-]+(?=/|$)", "$ALLOCATION", text)
     return text
 
 

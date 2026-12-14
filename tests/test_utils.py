@@ -279,6 +279,13 @@ def test_a_record_never_carries_firs_allocation_by_name(allocation, monkeypatch)
     masked = anonymise_path(f"/project/{allocation}/someuser/Latent-Flow-JEPA-wt-tau/results/x.json")
     assert allocation not in masked
     assert masked == "/project/$ALLOCATION/$USER/Latent-Flow-JEPA-wt-tau/results/x.json"
+    # and under the *other* parent, which is the one Fir's own `PROJECT_DIR` uses: `projects`,
+    # plural, below `$HOME`. A rule anchored on `/project/` passed the test above and still let
+    # the name through on every path the cluster actually hands out.
+    monkeypatch.setenv("HOME", "/home/someuser")
+    home = anonymise_path(f"/home/someuser/projects/{allocation}/someuser/Latent-Flow-JEPA/.venv")
+    assert allocation not in home
+    assert home == "$HOME/projects/$ALLOCATION/$USER/Latent-Flow-JEPA/.venv"
 
 
 def test_masking_the_allocation_name_does_not_eat_a_directory_that_merely_starts_with_def():
@@ -293,3 +300,5 @@ def test_masking_the_allocation_name_does_not_eat_a_directory_that_merely_starts
     assert anonymise_path("/project/definitions/cell_types.json") == \
         "/project/definitions/cell_types.json"
     assert anonymise_path("/data/project/defaults") == "/data/project/defaults"
+    # nor a name that merely *contains* the shape: the tag has to begin the segment
+    assert anonymise_path("/results/grn500/edge-def-x.npy") == "/results/grn500/edge-def-x.npy"
