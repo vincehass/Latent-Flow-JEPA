@@ -171,11 +171,47 @@ def cost_probe(graph, pool, target, episodes, horizon, micro_steps, n_cells, n_g
     }
 
 
+def chunk_id(seed: int, start: int, count: int) -> int:
+    """A global index for one chunk, so two seeds' chunks never share a file name."""
+    if start % count:
+        raise SystemExit(
+            f"--episode-start {start} is not a multiple of --episode-count {count}; chunks must "
+            f"tile the episode list exactly or the pool would double-count or miss episodes")
+    return int(seed) * 1000 + start // count
+
+
+def episode_slice(args) -> tuple[int, int] | None:
+    """`(start, count)` for a chunked task, or None for a whole seed.
+
+    Chunks exist because one greedy episode costs ~0.49 CPU-h, so a seed's 200 episodes are ~8 h
+    of wall time even at 16 workers, and on this cluster a multi-hour request waits where a
+    40-minute one runs. A chunk is `--episode-start` plus `--episode-count` episodes of the same
+    seed; the records are filed under `stem="shard"`, which `latentflow/stats/aggregate.py`
+    deliberately does not glob, and `--pool` reassembles them by the graph seed each one records.
+    """
+    if args.episode_start is None:
+        return None
+    count = args.episode_count or args.episodes
+    return int(args.episode_start), int(count)
+
+
 def run_one_seed(args, cfg) -> Path:
     workdir = Path(args.workdir or (ROOT / "scratch")) / f"grn_graph_oracle_{args.seed}"
     (graph, pool, target, episode_seed, horizon, micro_steps, n_cells,
      n_genes) = build_task(cfg, args.seed, workdir)
+    # The whole seed's episode list is built first and then sliced, so a chunk's episodes are the
+    # SAME episodes with the same indices as in an unchunked run -- `make_grn_episodes` keys each
+    # start state on its index, so slicing cannot shift them. A chunk that rebuilt a shorter list
+    # would silently re-run episodes 0..C-1 under different names.
     episodes = make_grn_episodes(pool, episode_seed, n_episodes=args.episodes, n_cells=n_cells)
+    chunk = episode_slice(args)
+    if chunk is not None:
+        start, count = chunk
+        episodes = episodes[start:start + count]
+        if not episodes:
+            raise SystemExit(
+                f"--episode-start {start} is past the end of this seed's {args.episodes} "
+                f"episodes, so this task would write an empty record")
 
     t0 = time.time()
     cpu0 = cpu_seconds()
@@ -219,27 +255,101 @@ def run_one_seed(args, cfg) -> Path:
         extra["per_episode"] = {k: np.asarray(v).tolist() for k, v in outcome.items()
                                 if k not in ("x_T",)}
     wall = time.time() - t0
+    # A chunk is filed as a shard, indexed by the chunk id, with the graph seed in the config --
+    # the convention `scripts/gen_grn_data.py` already uses for a shard of one graph seed. A whole
+    # seed keeps `stem="seed"` and its own index, so an unchunked run is unchanged.
+    stem = "seed" if chunk is None else "shard"
+    index = args.seed if chunk is None else chunk_id(args.seed, chunk[0], chunk[1])
     return save_result(
-        args.results_root, args.experiment, task_label(cfg), ORACLE_METHOD, args.seed, metrics,
+        args.results_root, args.experiment, task_label(cfg), ORACLE_METHOD, index, metrics,
         {"task": args.task, "episodes": args.episodes, "episode_seed": episode_seed,
          "episode_set": "validation", "horizon": horizon, "micro_steps": micro_steps,
          "n_cells": n_cells, "n_genes": n_genes, "expert": "greedy_one_step_lookahead",
          "decision": "D-29", "escalation": "ESC-009",
+         # `graph_seed` is the seed whose graph and episodes these are, and is the field `--pool`
+         # groups by. On a chunk the record's own `seed` field is the CHUNK id, so a reader must
+         # not take it for the graph seed -- hence a separate, unambiguous name.
+         "graph_seed": int(args.seed),
+         "episode_start": None if chunk is None else chunk[0],
+         "episode_count": None if chunk is None else chunk[1],
          "cost_probe": int(args.cost_probe), "shoot_k": int(args.shoot_k),
          "workdir": anonymise_path(workdir)},
-        "cpu", wall, extra or None)
+        "cpu", wall, extra or None, stem=stem)
+
+
+def merge_chunks(records: list[dict], episodes_per_seed: int) -> list[dict]:
+    """One record per graph seed, with the chunks of a seed concatenated in episode order.
+
+    The tiling is checked rather than assumed: the chunks of a seed must start at 0, be
+    contiguous, not overlap, and -- unless the seed is short, which the caller reports -- cover
+    the whole episode list. A missing chunk in the middle would otherwise pool a seed whose
+    `n_episodes` looked plausible and whose hardest episode was simply not there, and tau is a
+    maximum, so a quietly absent episode lowers the threshold for every method in the paper.
+    """
+    by_seed: dict[int, list[dict]] = {}
+    for record in records:
+        seed = int((record.get("config") or {}).get("graph_seed", record["seed"]))
+        by_seed.setdefault(seed, []).append(record)
+    merged = []
+    for seed, group in sorted(by_seed.items()):
+        whole = [r for r in group if (r.get("config") or {}).get("episode_start") is None]
+        chunks = [r for r in group if (r.get("config") or {}).get("episode_start") is not None]
+        if whole and chunks:
+            raise SystemExit(
+                f"seed {seed} has both a whole-seed record and {len(chunks)} chunk record(s). One "
+                f"of the two is from an earlier run; delete it rather than pooling both, which "
+                f"would count its episodes twice.")
+        if whole:
+            if len(whole) > 1:
+                raise SystemExit(f"seed {seed} has {len(whole)} whole-seed records")
+            merged.append(whole[0])
+            continue
+        chunks.sort(key=lambda r: int(r["config"]["episode_start"]))
+        at = 0
+        for r in chunks:
+            start = int(r["config"]["episode_start"])
+            if start != at:
+                raise SystemExit(
+                    f"seed {seed}'s chunks do not tile: expected one starting at {at}, found "
+                    f"{start}. tau is a maximum over episodes, so a gap is a threshold calibrated "
+                    f"on the episodes that happened to run.")
+            at += int(r["metrics"]["n_episodes"])
+        per_episode: dict[str, list] = {}
+        for r in chunks:
+            for key, values in r["extra"]["per_episode"].items():
+                per_episode.setdefault(key, []).extend(values)
+        distances = np.asarray(per_episode["distance"], dtype=float)
+        log_rewards = np.asarray(per_episode["log_reward"], dtype=float)
+        first = chunks[0]
+        merged.append({
+            **first,
+            "seed": seed,
+            "config": {**first["config"], "episode_start": 0, "episode_count": at,
+                       "merged_from_chunks": [int(r["seed"]) for r in chunks]},
+            "metrics": {**first["metrics"], "n_episodes": at,
+                        "distance_mean": float(distances.mean()),
+                        "distance_max": float(distances.max()),
+                        "tau_seed": tau_from_distances(distances),
+                        "R_star_seed": float(log_rewards.mean())},
+            "extra": {**first.get("extra", {}), "per_episode": per_episode},
+        })
+    return merged
 
 
 def pool_seeds(args, cfg) -> Path:
     label = task_label(cfg)
     folder = Path(args.results_root) / args.experiment / label / ORACLE_METHOD
-    paths = sorted(folder.glob("seed_*.json"))
+    # Both shapes: a whole seed is `seed_<k>.json`, a chunk is `shard_<id>.json`. They are
+    # reassembled by `config.graph_seed`, never by the record's own `seed` field, which on a chunk
+    # is the chunk id.
+    paths = sorted(folder.glob("seed_*.json")) + sorted(folder.glob("shard_*.json"))
     records = [json.loads(p.read_text()) for p in paths]
     records = [r for r in records if int(r["metrics"].get("n_episodes", 0)) > 0]
     if not records:
         raise SystemExit(
             f"no greedy-oracle records with episodes in {folder}; run the per-seed mode first "
             "(a --cost-probe record stores no episodes and cannot calibrate a threshold)")
+    records = merge_chunks(records, args.episodes)
     short = sorted((int(r["seed"]), int(r["metrics"]["n_episodes"])) for r in records
                    if int(r["metrics"]["n_episodes"]) < args.episodes)
     if short and not args.allow_partial:
@@ -282,6 +392,11 @@ def main() -> None:
                     help="measure seconds per plan over N plans instead of calibrating")
     ap.add_argument("--shoot-k", type=int, default=10,
                     help="k for the best-of-k shooting expert in --cost-probe")
+    ap.add_argument("--episode-start", type=int, default=None,
+                    help="run a CHUNK of this seed's episodes, starting here. The record is a "
+                         "shard, not a seed, and `--pool` reassembles the chunks.")
+    ap.add_argument("--episode-count", type=int, default=None,
+                    help="how many episodes the chunk holds; defaults to --episodes")
     ap.add_argument("--workers", type=int, default=1,
                     help="plan this many episodes at once. One episode is about 500 rollouts of "
                          "the true simulator, so a seed's 200 episodes are ~140 CPU-h in series "

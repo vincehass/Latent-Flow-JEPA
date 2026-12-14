@@ -292,3 +292,94 @@ def test_cpu_seconds_counts_the_workers_not_just_this_process():
     assert child_cpu > own_cpu, (
         f"cpu_seconds() {child_cpu:.3f}s is not above process_time() {own_cpu:.3f}s, so it is "
         "not counting the workers")
+
+
+# ------------------------------------------------------------------ episode chunks
+def _chunk_record(root, graph_seed: int, start: int, count: int, distances) -> None:
+    """A chunk record exactly as `--episode-start` writes one: stem `shard`, chunk id as `seed`."""
+    from scripts.greedy_oracle import ORACLE_METHOD, chunk_id
+    d = np.asarray(distances, dtype=float)
+    save_result(root, "grn500-oracle", "GRN-500", ORACLE_METHOD,
+                chunk_id(graph_seed, start, count),
+                {"n_episodes": len(d), "tau_seed": tau_from_distances(d)},
+                {"task": "grn500", "graph_seed": graph_seed, "episode_start": start,
+                 "episode_count": count},
+                "cpu", 1.0,
+                {"per_episode": {"distance": d.tolist(), "log_reward": (-d**2).tolist()}},
+                stem="shard")
+
+
+def test_a_chunk_id_is_unique_across_seeds():
+    from scripts.greedy_oracle import chunk_id
+    ids = {chunk_id(seed, start, 20) for seed in range(10) for start in range(0, 200, 20)}
+    assert len(ids) == 100, "two chunks share a file name"
+
+
+def test_a_chunk_that_does_not_tile_is_refused():
+    from scripts.greedy_oracle import chunk_id
+    with pytest.raises(SystemExit, match="not a multiple of"):
+        chunk_id(0, 15, 20)
+
+
+def test_chunks_of_one_seed_are_concatenated_in_episode_order(tmp_path):
+    from scripts.greedy_oracle import merge_chunks
+
+    _chunk_record(tmp_path, 3, 0, 2, [1.0, 2.0])
+    _chunk_record(tmp_path, 3, 2, 2, [9.0, 3.0])
+    records = [json.loads(p.read_text())
+               for p in sorted((tmp_path / "grn500-oracle/GRN-500/greedy_oracle").glob("*.json"))]
+    merged = merge_chunks(records, 4)
+    assert len(merged) == 1
+    one = merged[0]
+    assert one["seed"] == 3, "the merged record is keyed on the GRAPH seed, not a chunk id"
+    assert one["metrics"]["n_episodes"] == 4
+    assert one["extra"]["per_episode"]["distance"] == [1.0, 2.0, 9.0, 3.0]
+    # the per-seed threshold is recomputed over the whole seed, not taken from the first chunk
+    assert one["metrics"]["tau_seed"] == np.nextafter(9.0, np.inf)
+
+
+def test_a_missing_middle_chunk_is_refused_not_quietly_pooled(tmp_path):
+    """The failure this guards: `n_episodes` still looks plausible and the hardest episode is gone.
+
+    tau is a maximum, so an absent episode lowers the threshold for every method in the paper.
+    """
+    from scripts.greedy_oracle import merge_chunks
+
+    _chunk_record(tmp_path, 0, 0, 2, [1.0, 2.0])
+    _chunk_record(tmp_path, 0, 4, 2, [3.0, 4.0])          # chunk at 2 never ran
+    records = [json.loads(p.read_text())
+               for p in sorted((tmp_path / "grn500-oracle/GRN-500/greedy_oracle").glob("*.json"))]
+    with pytest.raises(SystemExit, match="do not tile"):
+        merge_chunks(records, 6)
+
+
+def test_a_seed_with_both_a_whole_record_and_chunks_is_refused(tmp_path):
+    """Pooling both would count the same episodes twice."""
+    from scripts.greedy_oracle import ORACLE_METHOD, merge_chunks
+
+    _chunk_record(tmp_path, 0, 0, 2, [1.0, 2.0])
+    save_result(tmp_path, "grn500-oracle", "GRN-500", ORACLE_METHOD, 0,
+                {"n_episodes": 2}, {"task": "grn500", "graph_seed": 0, "episode_start": None},
+                "cpu", 1.0, {"per_episode": {"distance": [1.0, 2.0], "log_reward": [-1.0, -4.0]}})
+    records = [json.loads(p.read_text())
+               for p in sorted((tmp_path / "grn500-oracle/GRN-500/greedy_oracle").glob("*.json"))]
+    with pytest.raises(SystemExit, match="both a whole-seed record and"):
+        merge_chunks(records, 2)
+
+
+def test_pooling_chunked_seeds_gives_the_same_tau_as_whole_seeds(tmp_path):
+    """Chunking must change the wall time and nothing else -- the same property as `--workers`."""
+    from scripts.greedy_oracle import merge_chunks
+
+    rng = np.random.default_rng(0)
+    truth = {seed: rng.uniform(1.0, 20.0, size=4) for seed in range(10)}
+    for seed, d in truth.items():
+        _chunk_record(tmp_path, seed, 0, 2, d[:2])
+        _chunk_record(tmp_path, seed, 2, 2, d[2:])
+    records = [json.loads(p.read_text())
+               for p in sorted((tmp_path / "grn500-oracle/GRN-500/greedy_oracle").glob("*.json"))]
+    from latentflow.eval.calibration import calibrate
+    cal = calibrate(merge_chunks(records, 4))
+    assert cal.n_episodes == 40
+    assert cal.seeds == tuple(range(10))
+    assert cal.tau == tau_from_distances(np.concatenate(list(truth.values())))
