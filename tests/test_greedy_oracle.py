@@ -420,3 +420,22 @@ def test_the_tau_array_asks_for_enough_wall_time():
     limit = next(line for line in text.splitlines() if "--time=" in line).split("=")[-1]
     hours, minutes, _ = (int(v) for v in limit.split(":"))
     assert hours + minutes / 60 > 2 * (1755.30 / 3600), "two episodes do not fit the time limit"
+
+
+def test_the_oracle_writes_the_calibration_where_run_py_reads_it():
+    """Two constants in two files, and nothing but this test ties them together.
+
+    `scripts/greedy_oracle.py --experiment` defaults to one name and `scripts/run.py` looks under
+    another; the array template passes no `--experiment`, so if either moved, 975 CPU-h of
+    calibration would land in a directory nothing reads, and `grn_metrics` would go on quietly
+    leaving `success_rate` out of every record (D-33's rule) as though τ had never been computed.
+    """
+    import scripts.run as run_py
+    from scripts.greedy_oracle import main as _  # noqa: F401  (import for the module's side effects)
+
+    source = (ROOT / "scripts" / "greedy_oracle.py").read_text()
+    assert f'ap.add_argument("--experiment", default="{run_py.ORACLE_EXPERIMENT}")' in source, (
+        f"the oracle's default experiment is not run.py's ORACLE_EXPERIMENT "
+        f"({run_py.ORACLE_EXPERIMENT!r})")
+    assert "--experiment" not in (ROOT / "slurm" / "fir_tau_array.sbatch").read_text(), (
+        "the array overrides the experiment name; this test no longer checks what it claims")
