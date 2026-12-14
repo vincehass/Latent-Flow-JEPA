@@ -4,6 +4,16 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 
 ## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [OPEN]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
+- **Answer: Vincent, 2026-12-14 (instruction 016 §5) — "keep the dynamics, fix the paper's claims".**
+  Recorded as **D-47**. GRN-500 stays at 1,000 micro-steps and horizon 5; every shard, the τ
+  calibration, the Main-2 evaluation set and the two cost probes remain valid, and nothing is
+  regenerated. What changes is what the paper claims GRN-500 tests: **which knockout set a planner
+  finds — combinatorial credit assignment — and not ordering or start-state dependence.** The
+  sequential and ordering claims rest on Maze2D-2 and PushT-2, which this does not touch.
+  **PAPER_TODO 39** carries the wording and cites the measurements; **PAPER_TODO 40** lists the
+  individual sentences in the paper that imply GRN plans are order-sensitive, which §5 asked BUILD
+  to find. The final 10-seed GRN-500 world-model training is no longer blocked by this escalation;
+  it is gated only by instruction 016 §3's GPU plan.
 - Trigger: **E-2** (jobs pending > 24 h), measured below. Not E-1: SSH is up, submission works, CPU
   work runs within minutes. The queue is the whole of it.
 - **What is sitting there** (Fir clock 2026-12-13T19:40, UTC−7; `squeue -O SubmitTime,PendingTime`):
@@ -89,7 +99,7 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 - Blocks: G1's GPU items. Does not block the τ calibration, Main-2, `diagnose_de_f1`, or any local
   work.
 
-## ESC-010 — GRN-500 relaxes to a steady state between actions, so `x_T` carries no trace of the start state and almost none of the plan's order  [OPEN]
+## ESC-010 — GRN-500 relaxes to a steady state between actions, so `x_T` carries no trace of the start state and almost none of the plan's order  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
 - Trigger: **E-5**. Nothing here is a bug and nothing is proposed: the dynamics are the
   pre-registered ones. But every way of giving GRN-500 the structure its sequential framing assumes
@@ -149,14 +159,17 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
      how well they order interventions, because ordering moves the outcome by 0.3 % of the noise.
      `tab:grn`'s and `tab:twoagent`'s GRN columns still measure something — which *set* a method
      finds, which is a real difficulty — but not sequential credit assignment.
-- **The experiment to look at first, because it is the one that reads this latent directly.** E1
-  probes a frozen encoder for `z_i` against `z_s` on five GRN-500 graphs, and P3 rests on it. If the
-  end point does not depend on the start, nothing in the JEPA loss pushes `z_s` to carry the start:
-  the predictor can reach `z_T` from the plan alone, so a near-zero probe R² on `z_s` would be a
-  property of GRN-500's dynamics and not evidence about the partition, which is what P3 reads it as.
-  BUILD has not run E1 and is not predicting its outcome — the point is that whichever way it comes
-  out, the GRN-500 version of it cannot by itself support or refuse P3 while this holds. E1 is cheap
-  and runs on the M1; the five Maze2D and PushT encoders are where the same probe keeps its meaning.
+- **The experiment to look at first, because it is the one that reads this latent directly — and a
+  correction to how BUILD first put it.** E1 probes a frozen encoder for `z_i` against `z_s` on five
+  GRN-500 graphs, and P3 rests on it. BUILD first wrote that a near-zero probe score on `z_s` would
+  be a property of the dynamics rather than evidence about the partition. That overstates it: P3's
+  probe target is **graph properties**, not the start state, and `o_0` does differ between graphs, so
+  `z_s` can still carry graph identity and P3 is not made vacuous. What does hold is narrower and
+  still worth saying: because the end point does not depend on the start, **nothing in the JEPA loss
+  pushes `z_s` to carry anything** — the predictor can reach `z_T` from the plan alone — so whatever
+  `z_s` ends up holding on GRN-500 is shaped by the encoder's own regularisation and not by the
+  prediction task. That belongs in the interpretation of E1's gap, and the Maze2D and PushT encoders
+  are where the same probe is driven by the prediction task as intended.
 - **One consequence BUILD is reporting and deliberately not acting on: τ's calibration may be
   buying the same plan 200 times.** If the end point depends only on the knockout set, the oracle's
   choice cannot depend on the episode except through the noise it scores candidates under. Measured
@@ -221,7 +234,7 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   bit-identical to serial.
 - **The three measurements instruction 015 §2 asked for, now made** (job 10475801, COMPLETED 30:40,
   `git_dirty: false` at `1730504`, record
-  `results/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`). GRN-500, 500 genes, 32 cells,
+  `results/_smoke/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`). GRN-500, 500 genes, 32 cells,
   5 × 1,000 micro-steps, on a Fir compute node:
 
   | plan source | CPU-s per plan | × uniform | 17,500 expert plans × 11 seeds |

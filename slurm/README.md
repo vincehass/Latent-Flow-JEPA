@@ -51,6 +51,21 @@ Two things followed:
   `squeue -u $USER` before moving any checkout. A worktree costs a directory; a wrong `git_sha`
   costs the provenance of every number in the run.
 
+## Submit the planner arrays from the world-model sweep's commit, not from `main`
+
+The world-model cache key includes the **git sha and the dirty flag** (`latentflow/utils/wm_cache.py`,
+`world_model_spec`), because a world model trained from different code is a different world model. A
+planner sweep therefore hits the `--phase1-only` sweep's cached models **only if it is submitted from
+the same commit**, and any commit in between turns all 20 configurations into misses. A miss on a
+planner sweep is refused rather than silently retrained (D-45), so nothing is corrupted — but the
+array dies on task 1 and the budget's "0 new world-model trainings and 20 cache hits" becomes 20
+refusals.
+
+So: **tag the commit the `--phase1-only` sweep ran from, and check out that tag in the worktree the
+planner arrays are submitted from.** `scripts/run.py --dry-run` on one configuration is the
+pre-flight — it performs the selection load and the cache-key check before returning, so a mismatch
+costs one login-node second instead of an array. Raised as VERIFY 030 note 1.
+
 ## Recorded Fir facts (B0.2, 2026-12-11)
 
 Discovered on the login node and written into the templates. The **account name and username are

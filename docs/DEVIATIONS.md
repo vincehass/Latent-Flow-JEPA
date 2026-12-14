@@ -348,7 +348,7 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   expert". `configs/tasks/grn500.yaml` has carried `expert_fraction: 0.5` since M1.1.
 - We do instead, and why: **all 35,000 plans per seed are uniform; there is no expert half.** The
   cost was measured on Fir rather than estimated — first as a cost probe (job 10475801, record
-  `results/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`) and then end to end with the real
+  `results/_smoke/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`) and then end to end with the real
   generator at k = 10 (canary job 10485767, record
   `results/_smoke/pilot-grn-cost/GRN-500/expert_graph0/shard_0.json`): **37.9554 CPU-s a plan**,
   3.4505 per rollout across **eleven** of them. An expert plan is k + 1 rollouts, not k — the k
