@@ -168,27 +168,31 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   (instruction 015 §5) — "cheap expert if under 300 CPU-h".** Recorded as **D-46**. The measurement
   decides it, and it decides against: **no admissible k fits the cap.**
 
-  A best-of-k plan is k rollouts of the true simulator, and the cost probe confirms the
-  proportionality rather than assuming it — 34.448 CPU-s at k = 10 is **3.445 CPU-s per candidate**
-  against **3.432** for a uniform plan, within 0.4 %. So 17,500 expert plans × 11 seeds (192,500
-  plans) cost **k × 183.5 CPU-h**:
+  An expert plan is **k + 1** rollouts of the true simulator, not k: the k candidates it scores, and
+  then the chosen plan rolled out again under a fresh noise draw, because storing the best of k
+  draws as if it were one draw would bias every end point the world model trains on towards luck.
+  BUILD's first projection missed that rollout and was a tenth low. **The canary (job 10485767,
+  record `results/_smoke/pilot-grn-cost/GRN-500/expert_graph0/shard_0.json`, `git_dirty: false`)
+  ran the real generator at k = 10 and measured 37.9554 CPU-s a plan — 3.4505 per rollout across
+  eleven of them**, within 0.6 % of the cost probe's 3.432 for a uniform plan. So 17,500 expert
+  plans × 11 seeds (192,500 plans) cost **(k + 1) × 184.5 CPU-h**:
 
   | k | projected CPU-h | against the 300-CPU-h cap |
   |---|---|---|
-  | 1 | 184 | fits — **but k = 1 *is* a uniform plan, drawn and kept; there is no expert in it** |
-  | 2 | **367** | 1.22× the cap — the cheapest expert that is one |
-  | 3 | 551 | 1.8× |
-  | 10 (instruction 015 §2's own choice, measured at 10.04× a uniform plan) | **1,835** | 6.1× |
+  | 1 | **369** | 1.23× — and **k = 1 is a uniform plan rolled twice; there is no search in it** |
+  | 2 | **554** | 1.85× the cap — the cheapest expert that is one |
+  | 3 | 738 | 2.5× |
+  | 10 (instruction 015 §2's own choice) | **2,030**, measured end to end | 6.8× |
 
-  The cap admits k ≤ 1.63. Every k that searches at all exceeds it, so **§5's own "> 300 CPU-h"
-  branch applies**: nothing is generated, the all-uniform data stands, and the gap is reported
+  The cap admits k + 1 ≤ 1.63, i.e. **no k at all**, not even the degenerate k = 1. So **§5's own
+  "> 300 CPU-h" branch applies**: nothing is generated, the all-uniform data stands, and the gap is reported
   rather than closed. **DEV-010** records the deviation ("GRN-500 trained on uniform plans only;
   pre-registered 50/50") and **PAPER_TODO row 38** carries it into the paper. The existing uniform
   shards are not deleted, as §5 directs either way, and the final 10-seed world-model training is
   no longer blocked on this.
 
   `--source expert` is built and tested anyway (commit `3384784`), because the cap is a number and
-  not a prohibition: if Vincent later wants the expert half at k = 2 for 367 CPU-h, the generator
+  not a prohibition: if Vincent later wants the expert half at k = 2 for 554 CPU-h, the generator
   is there and the only thing missing is the go-ahead. It reads `expert_fraction` from
   `configs/tasks/grn500.yaml` — which had carried `0.5` since M1.1 with **no code reading it**,
   which is the gap this part of the escalation really named.

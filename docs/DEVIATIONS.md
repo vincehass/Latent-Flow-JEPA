@@ -347,13 +347,17 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Appendix says: `app:tasks`, GRN-500's training data is "half uniformly at random and half from the
   expert". `configs/tasks/grn500.yaml` has carried `expert_fraction: 0.5` since M1.1.
 - We do instead, and why: **all 35,000 plans per seed are uniform; there is no expert half.** The
-  cost was measured on Fir rather than estimated (job 10475801, record
-  `results/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`): a best-of-k expert plan costs
-  3.445 CPU-s per candidate against 3.432 for a uniform plan, so the pre-registered half — 17,500
-  plans × 11 seeds — costs **k × 183.5 CPU-h**. ORCHESTRATOR instruction 015 §5 set the cap at
-  **300 CPU-h**, which admits only k ≤ 1.63; k = 1 is a uniform plan, and k = 2 costs **367 CPU-h**.
-  D-29's greedy oracle as a generator costs **93,860 CPU-h**, 47× the whole go-ahead. So the cheapest
-  expert that searches at all is 1.22× the cap and the instruction's own "> 300 CPU-h" branch applies.
+  cost was measured on Fir rather than estimated — first as a cost probe (job 10475801, record
+  `results/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`) and then end to end with the real
+  generator at k = 10 (canary job 10485767, record
+  `results/_smoke/pilot-grn-cost/GRN-500/expert_graph0/shard_0.json`): **37.9554 CPU-s a plan**,
+  3.4505 per rollout across **eleven** of them. An expert plan is k + 1 rollouts, not k — the k
+  candidates it scores, plus the chosen plan re-rolled under a fresh noise draw so the stored end
+  point is not the best of k draws. So the pre-registered half — 17,500 plans × 11 seeds — costs
+  **(k + 1) × 184.5 CPU-h**. ORCHESTRATOR instruction 015 §5 set the cap at **300 CPU-h**, which
+  admits k + 1 ≤ 1.63: **no k fits**. k = 1 is a uniform plan rolled twice and costs 369; k = 2, the
+  cheapest search that is one, costs **554**; the k ≈ 10 the instruction names costs **2,030**.
+  D-29's greedy oracle as a generator costs **93,860 CPU-h**, 47× the whole go-ahead.
   The generator exists (`scripts/gen_grn_data.py --source expert`, tested) and is not used.
 - Effect on any number or prediction: the training distribution covers the action space more
   uniformly and contains fewer high-reward end points than pre-registered, so **every GRN-500 world
