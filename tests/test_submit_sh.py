@@ -570,3 +570,21 @@ def test_no_lumi_template_hard_codes_an_account_or_a_project_id(name):
     assert "#SBATCH --account" not in text, name
     import re as _re
     assert not _re.search(r"project_\d+", text), f"{name} holds a literal project id"
+
+
+def test_the_lumi_probe_files_its_record_away_from_the_h100s():
+    """The first LUMI probe overwrote the H100's record, and D-1 keeps that one.
+
+    `result_path` is (experiment, task, method, seed) and carries no device, so two platforms
+    probing the same method and seed collide. D-1 says every timing number in the paper comes from
+    ONE GPU type and instruction 017 §3 keeps the H100 figure in `docs/BUDGET.md` as the
+    cross-check on the GCD's -- which only works if both records exist. Nothing in the record's own
+    fields prevents the collision, so the template has to.
+    """
+    text = (REPO / "slurm/lumi_gpu_probe.sbatch").read_text()
+    assert "--experiment" in text, "the LUMI probe does not name its own experiment"
+    assert "lumi-gpu-cost-probe" in text
+    assert "g1-gpu-cost-probe" not in text, "the LUMI probe must not write the H100's path"
+    # and the flag it relies on exists, with the H100's name still the default
+    probe = (REPO / "scripts/probe_gpu_cost.py").read_text()
+    assert 'ap.add_argument("--experiment", default="g1-gpu-cost-probe"' in probe

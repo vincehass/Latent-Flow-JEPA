@@ -191,6 +191,13 @@ def main() -> None:
     ap.add_argument("--episodes", type=int, default=5)
     ap.add_argument("--data-root", default=None)
     ap.add_argument("--results-root", default="results/_smoke")
+    ap.add_argument("--experiment", default="g1-gpu-cost-probe",
+                    help="the experiment name the record is filed under. It has to differ per GPU "
+                         "type: `result_path` is (experiment, task, method, seed) and carries no "
+                         "device, so a second platform's probe lands on the first's record and "
+                         "overwrites it. That is not hypothetical -- the first LUMI probe "
+                         "overwrote the H100's record, which D-1 keeps as the cross-check for the "
+                         "GCD numbers. The LUMI template passes `lumi-gpu-cost-probe`.")
     ap.add_argument("--workspace", default=None,
                     help="where the two inner runs write. Default: a temporary directory, "
                          "deliberately NOT under --results-root -- the inner runs write a "
@@ -228,7 +235,7 @@ def main() -> None:
     extra = {"budget": budget, "projection": projection,
              "determinism": determinism, "probe_record_device": rec["device"],
              "probe_git_sha": rec["git_sha"], "probe_git_dirty": rec["git_dirty"]}
-    path = save_result(args.results_root, "g1-gpu-cost-probe", args.task, args.method,
+    path = save_result(args.results_root, args.experiment, args.task, args.method,
                        args.seed, metrics, rec["config"], rec["device"],
                        wall_time_s=time.time() - t0, extra=extra)
     print(json.dumps({"record": anonymise_path(path), **metrics,

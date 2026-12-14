@@ -44,6 +44,11 @@ mkdir -p "$LF_WM_CACHE"
 rocm-smi --showproductname --showdriverversion 2>/dev/null | head -20 || true
 export TASK="${TASK:-grn500}" METHOD WM_STEPS="${WM_STEPS:-500}" TB_STEPS="${TB_STEPS:-100}"
 export EPISODES="${EPISODES:-5}" DET="${DET:-0}" OVR="${OVR:-}"
+# A record path of its own, because `result_path` is (experiment, task, method, seed) and carries
+# no device: with the default name this probe lands on the H100's record and overwrites it, which
+# is what happened on the first LUMI run. D-1 keeps the H100 figure as the cross-check for these
+# numbers, so the two have to coexist.
+export EXPERIMENT="${EXPERIMENT:-lumi-gpu-cost-probe}"
 # `exec`, and the venv inside the container: see slurm/lumi_gpu.sbatch. There is no signal to
 # forward here, but there is no reason to leave a shell behind either, and the PYTHONPATH pin has
 # to be inside because that is the shell python starts from.
@@ -58,6 +63,6 @@ exec singularity exec "$LUMI_SIF" bash -c '
   exec python scripts/probe_gpu_cost.py \
     --method "$METHOD" --task "$TASK" \
     --wm-steps "$WM_STEPS" --tb-steps "$TB_STEPS" --episodes "$EPISODES" \
-    --data-root "$SCRATCH_DIR/data/grn500" \
+    --data-root "$SCRATCH_DIR/data/grn500" --experiment "$EXPERIMENT" \
     $DET_FLAG $OVR
 '
