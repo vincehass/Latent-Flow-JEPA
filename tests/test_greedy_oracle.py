@@ -383,3 +383,36 @@ def test_pooling_chunked_seeds_gives_the_same_tau_as_whole_seeds(tmp_path):
     assert cal.n_episodes == 40
     assert cal.seeds == tuple(range(10))
     assert cal.tau == tau_from_distances(np.concatenate(list(truth.values())))
+
+
+# ------------------------------------------------- the array template's arithmetic (job 10475801)
+def test_the_tau_array_tiles_every_seeds_episode_list_exactly():
+    """1,000 tasks must cover 10 x 200 episodes once each -- checked against the real constants.
+
+    The Main-2 array taught this: an index decode that is one task short loses a shard silently,
+    and `--pool` would then refuse the whole calibration after 975 CPU-h had been spent.
+    """
+    from scripts.greedy_oracle import CALIBRATION_EPISODES, CALIBRATION_SEEDS, chunk_id
+    text = (ROOT / "slurm" / "fir_tau_array.sbatch").read_text()
+    assert "#SBATCH --array=0-999" in text
+    assert "--episode-count 2" in text
+    assert "#SBATCH --cpus-per-task=1" in text, "worker-parallel tasks are charged 30 % more"
+    covered: dict[int, set[int]] = {}
+    ids = set()
+    for task in range(1000):
+        seed, chunk = task // 100, task % 100
+        start = chunk * 2
+        covered.setdefault(seed, set()).update(range(start, start + 2))
+        ids.add(chunk_id(seed, start, 2))
+    assert sorted(covered) == list(CALIBRATION_SEEDS)
+    for seed, episodes in covered.items():
+        assert episodes == set(range(CALIBRATION_EPISODES)), f"seed {seed} is not tiled"
+    assert len(ids) == 1000, "two chunks would write the same shard file"
+
+
+def test_the_tau_array_asks_for_enough_wall_time():
+    """0.488 CPU-h an episode (job 10475801) x 2 episodes, against the template's own limit."""
+    text = (ROOT / "slurm" / "fir_tau_array.sbatch").read_text()
+    limit = next(line for line in text.splitlines() if "--time=" in line).split("=")[-1]
+    hours, minutes, _ = (int(v) for v in limit.split(":"))
+    assert hours + minutes / 60 > 2 * (1755.30 / 3600), "two episodes do not fit the time limit"
