@@ -72,7 +72,8 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 
   | what is varied | `‖Δ profile(x_T)‖` | of `‖x_T‖` |
   |---|---|---|
-  | **the start state** — half of `o_0`'s genes zeroed, `‖Δ profile(o_0)‖ = 116`; and `3 × o_0`, gap 337 | **2.6e-10** | **1.5e-12** |
+  | **the start state** — half of `o_0`'s genes zeroed, `‖Δ profile(o_0)‖ = 116` | **2.6e-10** | **1.5e-12** |
+  | the start state — `3 × o_0`, gap 337 | **< 1e-6** (printed to six decimals) | — |
   | **the order** of the plan's five knockouts, same set (3 permutations) | 0.043 | 0.03 % |
   | the noise draw, same plan (3 draws) | 16.64 | 9.9 % |
   | a different knockout set (3 plans) | 29.23 | 17 % |
