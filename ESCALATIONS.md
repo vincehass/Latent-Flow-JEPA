@@ -2,8 +2,293 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-009 — ESC-008's answer selects planners on success rate, and success rate needs a τ nobody has computed  [OPEN]
+## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [OPEN]
+- Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
+- Trigger: **E-2** (jobs pending > 24 h), measured below. Not E-1: SSH is up, submission works, CPU
+  work runs within minutes. The queue is the whole of it.
+- **What is sitting there** (Fir clock 2026-12-13T19:40, UTC−7; `squeue -O SubmitTime,PendingTime`):
+
+  | job | what it is | time limit | pending |
+  |---|---|---|---|
+  | 10189796 | `lf-single`, the first single-seed GPU run | 8:00:00 | **33.0 h** |
+  | 10367140 | `lf-probe`, G1's phase-1 GPU rate (instruction 015 §3) | 2:00:00 | 13.2 h |
+  | 10380929 | `lf-tune`, 1 of the world-model sweep's 20 tasks | 3:00:00 | 10.6 h |
+  | 10468873 | `lf-probe20`, the same probe cut to 20 minutes to test whether *size* was the problem | 0:20:00 | 1.9 h |
+
+  All four report `Reason=Priority`, `StartTime=Unknown`, and `LastSchedEval` hours stale.
+- **Why, and it is not transient.** `sshare -U`: the allocation's `<account>_gpu` FairShare **0.1068** on
+  `EffectvUsage 0.000017` — we have used essentially no GPU and the share is still a tenth, so this
+  is the allocation's standing position and not something our own usage caused or can mend by
+  waiting. `squeue -p gpubase_bygpu_b1`: **2,353 pending against 161 running**, and **1,459 of the
+  pending jobs outrank ours** (our priority 0.000124). The 20-minute probe was submitted precisely
+  to test the "ask for less and it will backfill" theory; it has now waited 1.9 h, and a separate
+  test showed a GPU job is billed 12,200 whatever its CPU and memory request, so **the only lever
+  on a GPU partition is the time limit.** Whether shortening it works is genuinely open: the one job
+  that ever got through was a 10-minute request that waited **2 h 38 m**, and the 20-minute probe has
+  so far waited 1.9 h — less than that. It is the one thread still worth pulling, and it is also the
+  reason this escalation is about the *share* and not about job shape. **Pulled, 2026-12-14:** job
+  **10489063** asks for exactly the shape that worked — a **10-minute** limit — with the probe's step
+  counts cut to 60 phase-1 and 20 phase-2 steps so it finishes well inside. `probe_gpu_cost.py`
+  measures `wm_train_seconds / wm_steps` with setup counted separately, so even 60 steps yield a
+  per-step rate, biased high by warm-up, which is the safe direction for a budget. If it lands, the
+  phase-1 GPU rate instruction 015 §3 asks for can be reported from 10-minute slices while this
+  escalation is open.
+
+  **It landed.** Job 10489063 waited about **15 minutes** and ran, on an H100 — the first GPU job of
+  this project to run since 2026-12-11. So the queue is not closed; it is closed to anything longer
+  than about ten minutes. The relationship is monotone and measured, all these jobs standing against
+  the same share within 36 hours of each other:
+
+  | time limit asked | wait |
+  |---|---|
+  | **10 min** | **~15 min → RAN** |
+  | 20 min | 2.6 h, still pending |
+  | 2 h | 13.9 h, still pending |
+  | 3 h | 11.3 h, still pending |
+  | 8 h | 33.7 h, still pending |
+
+  (The one job that ran before this, on 2026-12-11, also asked for 10 minutes — and waited 2 h 38 m,
+  which is exactly where the 20-minute request now sits.)
+- **What that changes, and what it does not.** §3's number now exists: 0.2044 s per phase-1 step on
+  an H100, so **1.373 GPU-h for a seed that trains its own world model and 0.238 GPU-h for one that
+  reads the cache** (`docs/BUDGET.md`, record
+  `results/_smoke/g1-gpu-cost-probe/grn500/lf_gfn/seed_0.json`). The same number prices the blockage
+  exactly: **phase 1 is 68 minutes of H100 time and the queue admits ten-minute jobs**, so no
+  world-model training fits a slot that starts, and neither does a cached planner run at 14 minutes.
+  The arithmetic of the plan was never the problem — 13.7 GPU-h for ten seeds of one method is
+  trivial against any allocation. It is entirely a scheduling problem.
+- **A second recommendation, now that the shape of the blockage is known.** If priority cannot be
+  had, the fallback is to make phase 1 **resumable**: checkpoint optimiser and RNG state so a
+  20,000-step training runs as nine or ten eight-minute jobs, each picking up where the last
+  stopped. BUILD can build this — it changes no pre-registered element, only how a run is spread
+  over slots — but it is not free: a resumed run must be shown bit-identical to an unresumed one, or
+  every clean record in the paper rests on an untested claim that resumption is exact. BUILD is not
+  starting it unasked, because an allocation with priority makes it unnecessary and the same days
+  would otherwise go into the experiments themselves.
+- **What it blocks.** Every GPU item in the plan: the world-model tuning sweep (20 tasks, 1 of
+  which is queued), the G1 pilot, Main-1's 900 runs, Main-3, and the phase-1 GPU rate instruction
+  015 §3 asks BUILD to report — which cannot be reported because no phase-1 training has ever
+  finished on Fir. **Exactly one GPU job of ours has ever run** (`sacct -S 2026-11-25`): `lf-b02-test`
+  (9996790), a 10-minute request submitted 2026-12-11T10:40, started 13:18 after **2 h 38 m** in the
+  queue, on **`gpubackfill`** — and it ran for **1 m 15 s**, because it was a smoke test. So the GPU
+  evidence base for this entire project is 75 seconds of H100 time. An interactive `salloc`
+  (8641336) was cancelled unstarted on 2026-12-05. G1 is **Sun 20 Dec**, six days out.
+- **What is not blocked, and is what BUILD is doing meanwhile.** CPU work schedules within minutes
+  on `cpubase_bycore_b1`: Main-2's 70 tasks completed the day they were submitted, and the 975-CPU-h
+  τ calibration is running now. The M1 carries the local tests and the measurements in ESC-010.
+- **Recommended answer (one).** Ask Vincent whether the allocation (`$FIR_ACCOUNT`) has — or can be moved to — a GPU
+  allocation with real priority (an RAC/RRG rather than the default opportunistic share), or whether
+  another account or cluster is available to this project. Everything else BUILD could try has been
+  tried and measured: smaller resource requests do not change the billing (a GPU job is billed 12,200
+  whatever its CPU and memory), and twelve days of waiting have produced 75 seconds of GPU time.
+- **If the answer is "no, live with it", the consequence to decide second:** the GPU program has to
+  be re-sized to whatever a backfill-only share delivers, which on the evidence is near zero, and
+  that is an E-6 schedule call for ORCHESTRATOR on G1 and on the 11 Jan results freeze. BUILD is not
+  proposing to drop or shrink any pre-registered element (that would be E-5); it is reporting that
+  the compute to run them as written has not been obtainable for twelve days.
+- Blocks: G1's GPU items. Does not block the τ calibration, Main-2, `diagnose_de_f1`, or any local
+  work.
+
+## ESC-010 — GRN-500 relaxes to a steady state between actions, so `x_T` carries no trace of the start state and almost none of the plan's order  [OPEN]
+- Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
+- Trigger: **E-5**. Nothing here is a bug and nothing is proposed: the dynamics are the
+  pre-registered ones. But every way of giving GRN-500 the structure its sequential framing assumes
+  changes a pre-registered element (`micro_steps`, the horizon, or the dynamics), and that is
+  Vincent's to decide. Found while testing instruction 015 §5's expert, when a test asserting that
+  a different `o_0` makes the expert choose a different plan failed — and turned out to be false of
+  the task rather than of the code.
+- **The measurement.** GRN-500 itself: graph seed 0, 500 genes, 32 cells, horizon 5, 1,000
+  micro-steps per action, `profile` = mean over cells. One plan (`[441, 171, 95, 72, 197]`), the
+  same noise draw on both sides of each comparison except where the noise is what varies.
+  `‖profile(x_T)‖ = 168.8`.
+
+  | what is varied | `‖Δ profile(x_T)‖` | of `‖x_T‖` |
+  |---|---|---|
+  | **the start state** — half of `o_0`'s genes zeroed, `‖Δ profile(o_0)‖ = 116` | **2.6e-10** | **1.5e-12** |
+  | the start state — `3 × o_0`, gap 337 | **< 1e-6** (printed to six decimals) | — |
+  | **the order** of the plan's five knockouts, same set (3 permutations) | 0.043 | 0.03 % |
+  | the noise draw, same plan (3 draws) | 16.64 | 9.9 % |
+  | a different knockout set (3 plans) | 29.23 | 17 % |
+
+  So the order effect is **0.3 % of the noise floor** and **0.15 % of the set effect**, and the
+  start effect is **numerically zero** — for start states differing by twice the norm of `o_0`
+  itself. Not literally zero: measured **per cell**, which is where CIPE and the DE-gene F1 column
+  look, the largest single element moves by **5.1e-10** against a within-condition cell spread of
+  **2.94**, and `‖Δ cells_T‖_F` is 2.8e-9 against `‖cells_T‖_F = 1030`. Ten orders of magnitude
+  below the noise the metrics are measured against, so it cannot be recovered by looking at cells
+  rather than at the mean.
+- **Checked on three graphs, not one**, before raising this. Same construction, graph seeds 0, 1 and
+  2, each with its own plan and target:
+
+  | graph | `‖x_T‖` | start gap at `o_0` → at `x_T` | order | noise | order / noise |
+  |---|---|---|---|---|---|
+  | 0 | 168.8 | 116.4 → **2.6e-10** | 0.043 | 16.64 | 0.003 |
+  | 1 | 170.1 | 118.7 → **< 1e-6** | 0.021 | 17.15 | 0.001 |
+  | 2 | 168.3 | 117.3 → **< 1e-6** | 0.205 | 17.20 | 0.012 |
+
+  (Graphs 1 and 2 were printed to six decimals and read 0.000000; graph 0 was then measured exactly
+  and came to 2.6e-10, so the other two are bounded rather than resolved.) The start state is
+  forgotten on every graph; the order effect ranges over 0.1–1.2 % of the noise floor. This is the
+  dynamics, not a draw.
+- **Why.** The relaxation is exponential with a half-life of about 100 micro-steps, and the horizon
+  spans 5,000. One action, same noise, measured on the same graph:
+
+  | micro-steps | 1 | 25 | 100 | 200 | 400 | 1,000 |
+  |---|---|---|---|---|---|---|
+  | share of the start gap surviving | 98 % | 81 % | 52 % | 35 % | 17 % | **1.4 %** |
+
+  Over five actions that 1.4 % goes to zero. `integrate` does use `x0` — at 100 micro-steps the
+  difference is plainly non-zero — so this is relaxation, not a dropped argument.
+- **What it means.** On GRN-500, `x_T = f(graph, the *set* of knocked-out genes, noise)`. Two
+  consequences, and the second is the one that touches the paper's claims:
+  1. The world model's start encoding has nothing to encode. `z = [z_s, z_int]` is trained on
+     start–end pairs whose end is independent of the start, so on this task `z_s` can only carry
+     the graph, which every episode shares.
+  2. **The horizon is decorative.** A planner searching 501^5 sequences is searching for the
+     information content of a set of at most five genes, and two methods cannot be separated by
+     how well they order interventions, because ordering moves the outcome by 0.3 % of the noise.
+     `tab:grn`'s and `tab:twoagent`'s GRN columns still measure something — which *set* a method
+     finds, which is a real difficulty — but not sequential credit assignment.
+- **The experiment to look at first, because it is the one that reads this latent directly.** E1
+  probes a frozen encoder for `z_i` against `z_s` on five GRN-500 graphs, and P3 rests on it. If the
+  end point does not depend on the start, nothing in the JEPA loss pushes `z_s` to carry the start:
+  the predictor can reach `z_T` from the plan alone, so a near-zero probe R² on `z_s` would be a
+  property of GRN-500's dynamics and not evidence about the partition, which is what P3 reads it as.
+  BUILD has not run E1 and is not predicting its outcome — the point is that whichever way it comes
+  out, the GRN-500 version of it cannot by itself support or refuse P3 while this holds. E1 is cheap
+  and runs on the M1; the five Maze2D and PushT encoders are where the same probe keeps its meaning.
+- **One consequence BUILD is reporting and deliberately not acting on: τ's calibration may be
+  buying the same plan 200 times.** If the end point depends only on the knockout set, the oracle's
+  choice cannot depend on the episode except through the noise it scores candidates under. Measured
+  on a 60-gene graph at the task's own 1,000 micro-steps and horizon 5 — the same set-dominated
+  regime, with a 61-candidate search instead of 501 — six episodes produced **three distinct ordered
+  plans and exactly one distinct knockout set**, `{4, 19, 21, 31, 40}`, chosen by every episode. The
+  orderings differ; ordering moves the outcome by 0.3 % of the noise. The per-episode distances do
+  vary (4.15 to 4.91, spread 0.27), and **that spread is precisely what τ is a maximum over** — it
+  is the simulator's noise, not a difference between episodes.
+
+  So in principle a seed needs **one** search (0.488 CPU-h) and 200 cheap evaluations (3.43 CPU-s
+  each, 0.19 CPU-h), about **0.7 CPU-h instead of 97.5** — the whole calibration for ~7 CPU-h rather
+  than 975, a 140× saving. BUILD is **not** doing that: it changes how a pre-registered metric is
+  calibrated, which is E-5 and Vincent's; instruction 015 §1 released the 975 CPU-h explicitly
+  (option (a), D-44); CPU is not the scarce resource here (FairShare 0.29, and CPU jobs start within
+  minutes while ESC-011's GPU jobs do not start at all); and the 60-gene result may not carry to 501
+  candidates, where more near-equal candidates give noise more chances to flip the arg-min. The
+  calibration is submitted as pre-registered. The canary's two full-scale episodes are the first
+  real check, and the 1,000 chunk records will contain all 2,000 plans, so the question can be
+  answered from the calibration's own output rather than by spending anything to ask it.
+- **What it does not touch.** τ, `R̄*` and the greedy oracle are unaffected (the oracle searches
+  actions step by step and its plan is still the best set it can reach greedily). SR, optimality
+  gap, CIPE and DE-gene F1 stay computable and comparable. Main-2's conditions are single and
+  double knockouts, i.e. sets by construction, so `tab:cipe` was never about order. Maze2D and
+  PushT are untouched: this is a property of SERGIO's dynamics at this step count, not of the
+  method.
+- **Recommended answer (one, as PROTOCOL §7 asks).** Keep the pre-registered 1,000 micro-steps and
+  horizon 5, and fix the *claims* instead: report the measurement as a property of the task, and do
+  not claim sequential credit assignment on GRN-500 — Maze2D-2 and PushT-2 carry that claim. The
+  1,000 steps are what make `x_T` a settled expression profile, which is what the Perturb-seq
+  comparison and SERGIO's own steady-state calibration assume; a transient readout would be a
+  different task, not a repaired one.
+- **The alternative, costed, because the obvious objection is that it must be expensive and it is
+  not.** Regenerating at ~100 micro-steps (one half-life, where `o_0` and the order both matter)
+  costs about **18 CPU-h** for the training stream and **2.4 CPU-h** for Main-2 — a tenth of what
+  the current data cost, because the data cost scales with the step count. The expense is
+  everything downstream: every world model, every planner, every pilot and the two cost probes
+  would be measuring a different simulator and would be re-run from zero. That, and not the data,
+  is the reason this is Vincent's call and not BUILD's.
+- Blocks: nothing. BUILD continues with the calibration, the sweeps and Main-2 on the dynamics as
+  pre-registered, and will add a PAPER_TODO line for whichever answer arrives.
+
+## ESC-009 — ESC-008's answer selects planners on success rate, and success rate needs a τ nobody has computed  [CLOSED]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_024_esc008.md`
+- **Answer to parts 1 and 2 (τ and `R̄*`): ORCHESTRATOR, 2026-12-13 (instruction 015 §1) — option
+  (a), with option 1 as a dated fallback.** Recorded as **D-44**. Build the greedy oracle now and
+  do not block the sweeps on it. Implemented on branch `build/greedy-oracle`:
+  `latentflow/eval/greedy_oracle.py` (the expert), `latentflow/eval/calibration.py` (τ, `R̄*` and
+  the loader `run.py` reads), `scripts/greedy_oracle.py` (per-seed runs, `--pool`, and the
+  `--cost-probe` mode section 2 asks for). τ is `nextafter(max distance, +inf)` over 200 validation
+  episodes × 10 seeds; `R̄*` is the oracle's mean log reward. `scripts/select_config.py` still
+  refuses planner selection while τ is absent and no fallback has been added.
+  **Fallback, not yet in force:** if τ is not on main by G2 (Sun 3 Jan), select planners on mean
+  final distance (option 1), with a DEVIATIONS entry and a PAPER_TODO line, and ORCHESTRATOR
+  confirming in writing first.
+  **Cost, re-measured independently rather than taken from the escalation:** 1.019 CPU-s per
+  candidate at 500 genes and 32 cells, so 0.71 CPU-h per episode and **1,421 CPU-h** for 200 × 10 —
+  within 1 % of ESC-003's 1.03 CPU-s and of instruction 015's ~1,440. The budget line holds. One
+  consequence the escalation did not state: at 0.71 CPU-h per episode a single seed's 200 episodes
+  are ~142 CPU-h **in series**, which no queue slot fits, so the oracle plans episodes in parallel
+  (`--workers`); episodes are independent and seeded per index, and a test pins parallel output
+  bit-identical to serial.
+- **The three measurements instruction 015 §2 asked for, now made** (job 10475801, COMPLETED 30:40,
+  `git_dirty: false` at `1730504`, record
+  `results/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`). GRN-500, 500 genes, 32 cells,
+  5 × 1,000 micro-steps, on a Fir compute node:
+
+  | plan source | CPU-s per plan | × uniform | 17,500 expert plans × 11 seeds |
+  |---|---|---|---|
+  | uniform (what is generated today) | 3.43 | 1× | **184 CPU-h** |
+  | best-of-k shooting expert, k = 10 | 34.45 | **10.04×** | **1,842 CPU-h** |
+  | D-29's greedy oracle | 1,755.30 | **511×** | **93,860 CPU-h** |
+
+  Two things follow, and the second is the one part 3 turns on.
+  1. **τ's calibration is affordable and the 200-episode size stands.** At 0.488 CPU-h per episode,
+     200 × 10 projects to **975 CPU-h**, under instruction 015 §1's 2,000-CPU-h threshold, so the
+     50-episode fallback is not triggered and needs no DEVIATIONS entry. Fir is 1.45× faster per
+     candidate than the local measurement this was first projected from.
+  2. **The greedy oracle cannot be the data generator.** 93,860 CPU-h is **47× the entire
+     2,000-CPU-h go-ahead of ruling 002 §3**, and about 23× everything spent on GRN-500 data so
+     far. It is not a question of scheduling: there is no budget at which 17,500 greedy plans per
+     seed happen. τ needs 2,000 greedy episodes and the data would need 192,500, which is the whole
+     difference — the oracle is affordable as a *calibration* and not as a *generator*.
+  So if the expert half is to exist at all, the cheaper expert is the only candidate, and
+  instruction 015 §2's "k chosen so it costs no more than about 10× a uniform plan" lands exactly
+  on **k = 10, measured at 10.04×**. BUILD still proposes no answer to part 3 — whether a best-of-10
+  shooting expert is an "expert" in `app:tasks`'s sense is a question about the paper's claims, not
+  about compute, and `latentflow/envs/maze2d.py` and `pusht.py` already say in so many words that
+  their goal-directed generators are "a data-coverage device, not an optimality oracle". What is
+  now settled is only that one of the two options costs 47× the allocation and the other costs 1,842
+  CPU-h.
+- **Answer to part 3 (the expert half of the training data): ORCHESTRATOR, 2026-12-14
+  (instruction 015 §5) — "cheap expert if under 300 CPU-h".** Recorded as **D-46**. The measurement
+  decides it, and it decides against: **no admissible k fits the cap.**
+
+  An expert plan is **k + 1** rollouts of the true simulator, not k: the k candidates it scores, and
+  then the chosen plan rolled out again under a fresh noise draw, because storing the best of k
+  draws as if it were one draw would bias every end point the world model trains on towards luck.
+  BUILD's first projection missed that rollout and was a tenth low. **The canary (job 10485767,
+  record `results/_smoke/pilot-grn-cost/GRN-500/expert_graph0/shard_0.json`, `git_dirty: false`)
+  ran the real generator at k = 10 and measured 37.9554 CPU-s a plan — 3.4505 per rollout across
+  eleven of them**, within 0.6 % of the cost probe's 3.432 for a uniform plan. So 17,500 expert
+  plans × 11 seeds (192,500 plans) cost **(k + 1) × 184.5 CPU-h**:
+
+  | k | projected CPU-h | against the 300-CPU-h cap |
+  |---|---|---|
+  | 1 | **369** | 1.23× — and **k = 1 is a uniform plan rolled twice; there is no search in it** |
+  | 2 | **554** | 1.85× the cap — the cheapest expert that is one |
+  | 3 | 738 | 2.5× |
+  | 10 (instruction 015 §2's own choice) | **2,030**, measured end to end | 6.8× |
+
+  The cap admits k + 1 ≤ 1.63, i.e. **no k at all**, not even the degenerate k = 1. So **§5's own
+  "> 300 CPU-h" branch applies**: nothing is generated, the all-uniform data stands, and the gap is reported
+  rather than closed. **DEV-010** records the deviation ("GRN-500 trained on uniform plans only;
+  pre-registered 50/50") and **PAPER_TODO row 38** carries it into the paper. The existing uniform
+  shards are not deleted, as §5 directs either way, and the final 10-seed world-model training is
+  no longer blocked on this.
+
+  `--source expert` is built and tested anyway (commit `3384784`), because the cap is a number and
+  not a prohibition: if Vincent later wants the expert half at k = 2 for 554 CPU-h, the generator
+  is there and the only thing missing is the go-ahead. It reads `expert_fraction` from
+  `configs/tasks/grn500.yaml` — which had carried `0.5` since M1.1 with **no code reading it**,
+  which is the gap this part of the escalation really named.
+
+- **Superseded by the answer above — what the open state said, kept because it is the record of what
+  was and was not known:** part 3 (the expert half of the training data) was Vincent's. Instruction 015
+  §2: it changes what every world model in the paper trains on, so no shard is to be regenerated or
+  deleted until the ruling arrives, and the final 10-seed world-model training does not start. The
+  `--phase1-only` world-model sweep may continue as a tuning run. BUILD is measuring the three
+  numbers §2 asks for on the canary — the greedy oracle's CPU-h per plan as a data generator, the
+  cheaper best-of-k shooting expert's, and each one's cost for 17,500 expert plans × 11 seeds — and
+  still proposes no answer to part 3 itself.
 - Trigger: E-7 (a pre-registered element is blocked on unbudgeted compute) with an E-5 edge: if τ
   is not calibrated, planner selection either does not happen or happens on a metric `app:metrics`
   does not pre-register for it.

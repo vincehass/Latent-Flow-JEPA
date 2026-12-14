@@ -182,11 +182,31 @@ def test_run_py_applies_the_configuration_halves_the_budget_and_checks_the_seed(
     def run(method, *args):
         return subprocess.run([sys.executable, str(ROOT / "scripts/run.py"),
                                "--experiment", "t", "--task", "grn500", "--method", method,
-                               *args], check=False, capture_output=True, text=True, cwd=ROOT)
+                               "--results-root", str(tmp_path), *args],
+                              check=False, capture_output=True, text=True, cwd=ROOT)
 
-    ok = run("world_model", "--seed", "107", "--dry-run", "tune.config_index=7")
+    # `--phase1-only` because that is how the world-model sweep is submitted, and because the
+    # phase-1 selection gate below keys off that flag rather than off the method's name: a sweep
+    # that builds a planner needs a selected world model whatever it is called (instruction 014).
+    ok = run("world_model", "--seed", "107", "--dry-run", "--phase1-only",
+             "tune.config_index=7")
     assert ok.returncode == 0, ok.stderr
     assert "tuning configuration 7 of 20" in ok.stdout
+
+    # A PLANNER sweep needs the phase-1 selection, and the check runs before --dry-run returns:
+    # that makes `--dry-run` a pre-flight for `slurm/submit.sh`, which can find out that the
+    # world-model sweep has not been selected yet without queueing 20 array tasks to find out.
+    missing = run("lf_gfn", "--seed", "103", "--dry-run", "tune.config_index=3")
+    assert missing.returncode != 0
+    assert "--phase1-only sweep selected" in missing.stdout + missing.stderr
+
+    from latentflow.utils.selected_wm import selected_path
+    chosen = selected_path(tmp_path, "t", "GRN-500")
+    chosen.parent.mkdir(parents=True, exist_ok=True)
+    chosen.write_text(json.dumps({
+        "experiment": "t", "task": "grn500", "method": "world_model",
+        "metric": "val_end_point_relative", "selected_config_index": 0, "selected_seed": 100,
+        "selected_value": 0.0, "overrides": []}) + "\n")
 
     short = run("lf_gfn", "--seed", "103", "--dry-run", "tune.config_index=3")
     assert short.returncode == 0, short.stderr
@@ -236,6 +256,14 @@ def test_select_config_refuses_a_partial_array(tmp_path):
     written = json.loads((cell / "selected.json").read_text())
     assert written["selected_config_index"] == 1          # 0.4 beats 0.5
     assert written["n_records"] == 2 and written["expected_records"] == 20
+    # instruction 015 4: the file has to name the SEED whose world model was chosen, because that
+    # seed is what the planner sweeps put in the cache key. Recomputing 100+index downstream would
+    # work right up until the two disagreed, and then it would pick the wrong model in silence.
+    assert written["selected_seed"] == 101 == 100 + written["selected_config_index"]
+    # and it is loadable as the planner sweeps load it
+    from latentflow.utils.selected_wm import load_world_model_selection
+    selection = load_world_model_selection(tmp_path, "t", "GRN-500", "grn500")
+    assert (selection.config_index, selection.seed, selection.for_spec) == (1, 101, 101)
 
 
 # ------------------------------------------------- instruction 013: the shared world model

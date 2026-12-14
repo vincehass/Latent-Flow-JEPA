@@ -641,10 +641,16 @@ def test_option_a_behaves_as_a_threshold_on_the_mean_shift_and_saturates():
     samples the rank-sum test compares are identical up to that shift and its p-value is a
     deterministic, monotone function of the shift. Measured at 32 cells and 500 genes
     (`scripts/diagnose_de_f1.py`, `results/_smoke/de-f1-threshold/`): a lone responding gene needs
-    1.125 control sd to be called, all 500 responding need 0.605, and the p-value floors at
-    6.212e-12 from a shift of 2.6 sd upward -- so two methods whose predicted shifts both exceed
-    that are indistinguishable in this column. This test pins the shape of that behaviour, not the
-    constants, which belong to the record.
+    1.061 control sd to be called, all 500 responding need 0.559, and the p-value floors at
+    6.212e-12 from a shift of 2.8 sd upward -- so two methods whose predicted shifts both exceed
+    that are indistinguishable in this column. On **real** GRN-500 controls the same sweep gives
+    0.985 and 0.541, saturating at 2.85 sd, so the behaviour is a property of the test and the cell
+    count and not of the synthetic controls it was first measured on (VERIFY 024). This test pins
+    the shape of that behaviour, not the constants, which belong to the record.
+
+    The constants above replace 1.125 / 0.605 / 2.6, which were measured with a zero baseline
+    instead of the control's own mean: every non-responding gene then carried a shift of minus the
+    sample mean, about 0.18 sd. See the two tests at the end of this file.
     """
     rng = np.random.default_rng(6)
     control = rng.normal(size=(32, 50))
@@ -661,3 +667,40 @@ def test_option_a_behaves_as_a_threshold_on_the_mean_shift_and_saturates():
     flags = [called(s) for s in shifts]
     assert flags == sorted(flags), dict(zip(shifts, flags, strict=True))
 
+
+
+# ------------------------------ what `scripts/diagnose_de_f1.py` measures (VERIFY 024, real controls)
+def test_the_de_threshold_sweep_shifts_the_gene_it_then_asks_about():
+    """`de_genes` returns a mask over genes, so the sweep must index its own responding gene.
+
+    `[0]` asks about gene 0, which is the same question only while the responding set starts at
+    index 0. With real controls the responding set is chosen by spread and gene 0 is usually not in
+    it, so `[0]` was always False and the binary search returned its own upper bound -- reading, in
+    a committed record, like "no shift up to 8 control sd is detectable".
+    """
+    from scripts.diagnose_de_f1 import threshold_for
+
+    rng = np.random.default_rng(11)
+    control = rng.normal(size=(32, 60))
+    first = threshold_for(1, control, 0.05, genes=np.array([0]))
+    seventeenth = threshold_for(1, control, 0.05, genes=np.array([17]))
+    assert first < 8.0 and seventeenth < 8.0, "the sweep hit its own ceiling"
+    assert abs(first - seventeenth) < 0.25, "which gene responds should not change the threshold"
+
+
+def test_the_de_threshold_sweep_baselines_on_the_controls_own_mean():
+    """A zero predicted mean is "predicted silent", not "unchanged" -- which real controls expose.
+
+    `predicted_population_from_mean` takes an absolute mean. On unit-variance controls centred near
+    zero the two readings differ by the sample mean and the error hides; GRN-500's control genes sit
+    around 7.3, where a zero entry hands every non-responding gene a 7.3-unit negative shift and the
+    whole transcriptome is called differentially expressed.
+    """
+    from scripts.diagnose_de_f1 import threshold_for
+
+    rng = np.random.default_rng(12)
+    centred = rng.normal(size=(32, 60))
+    offset = centred + 7.3                      # the same controls, shifted bodily
+    assert threshold_for(1, offset, 0.05, genes=np.array([3])) == pytest.approx(
+        threshold_for(1, centred, 0.05, genes=np.array([3])), abs=1e-9), (
+        "the threshold moved when the controls were shifted bodily: the baseline is not their mean")

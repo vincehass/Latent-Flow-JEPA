@@ -119,3 +119,82 @@ def test_peak_rss_is_read_in_the_right_unit_on_both_platforms(monkeypatch):
     assert peak_rss_mb() == pytest.approx(3.0)
     monkeypatch.setattr(_os, "uname", lambda: type("U", (), {"sysname": "Linux"})())
     assert peak_rss_mb() == pytest.approx(3072.0)
+
+
+def test_a_record_never_carries_the_allocation_id_either(monkeypatch):
+    """Job 10468399: the user name was masked and the **allocation id** was not.
+
+    The prefix substitution only fires when the path starts with one of the variables *as that
+    job saw them*, and `PROJECT_DIR` was not in that job's environment, so a worktree path under
+    the project directory came back as `/project/<id>/$USER/...`. An allocation id names the
+    group as surely as a login names the person, so it goes whatever the environment held.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "someuser")
+    monkeypatch.delenv("PROJECT_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH", raising=False)
+
+    out = anonymise_path("/project/1234567/someuser/Latent-Flow-JEPA-wt-oracle/scratch/g_0")
+    assert "1234567" not in out
+    assert "someuser" not in out
+    assert out == "/project/$PROJECT_ID/$USER/Latent-Flow-JEPA-wt-oracle/scratch/g_0"
+
+
+def test_anonymising_a_path_does_not_eat_a_directory_called_scratch(monkeypatch):
+    """The part that carries information has to survive.
+
+    A rule over `/scratch/<anything>` would also rewrite any directory named `scratch`, so
+    `.../scratch/grn_graph_oracle_0` would come back as `.../scratch/$USER` -- masking which graph
+    the workdir was for, which names nobody, while the allocation id went right past it.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "someuser")
+    monkeypatch.delenv("PROJECT_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH", raising=False)
+
+    out = anonymise_path("/project/1234567/someuser/repo/scratch/grn_graph_oracle_0")
+    assert out.endswith("/scratch/grn_graph_oracle_0")
+    assert "1234567" not in out and "someuser" not in out
+
+
+def test_a_records_git_sha_is_the_tree_the_code_was_read_from(monkeypatch, tmp_path):
+    """Job 10475095: a sha read at the END of a run describes the tree at the end of the run.
+
+    That job started at 18:21:12 from a git worktree; at 18:23 the worktree was reset to a newer
+    commit to launch another job, and the run finished at 19:00 and read the sha then. The record
+    claimed a commit whose code had never run, and the proof was a path the newer commit would
+    have anonymised and the older one did not -- so the one field a reviewer uses to know what
+    produced a number was wrong, and only a second bug made it visible.
+
+    `save_result` therefore uses the state captured when `latentflow.utils.results` was imported,
+    which is before any run does work.
+    """
+    import json
+
+    from latentflow.utils import results as results_mod
+
+    # a tree that "moves" after import: live state changes, the captured one does not
+    monkeypatch.setattr(results_mod, "_GIT_AT_IMPORT", ("aaaaaaa", False))
+    monkeypatch.setattr(results_mod, "git_state", lambda *a, **k: ("bbbbbbb", True))
+
+    path = results_mod.save_result(tmp_path, "e", "T", "m", 0, {"x": 1.0}, {}, "cpu", 0.0)
+    record = json.loads(path.read_text())
+    assert record["git_sha"] == "aaaaaaa", "the record took the sha the tree moved to"
+    assert record["git_dirty"] is False
+
+
+def test_the_world_model_cache_key_uses_the_same_captured_state(monkeypatch):
+    """A checkpoint must not be keyed to a commit whose code did not train it, either."""
+    from latentflow.utils import results as results_mod
+    from latentflow.utils.wm_cache import world_model_spec
+
+    monkeypatch.setattr(results_mod, "_GIT_AT_IMPORT", ("aaaaaaa", False))
+    monkeypatch.setattr(results_mod, "git_state", lambda *a, **k: ("bbbbbbb", True))
+    spec = world_model_spec("lf", {}, {}, {"steps": 1, "batch_size": 1, "lr": 1.0,
+                                           "grad_clip": 1.0, "cosine_to_zero": False},
+                            {}, 0, "cpu")
+    assert spec["git"] == ["aaaaaaa", False]

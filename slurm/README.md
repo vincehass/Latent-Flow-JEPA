@@ -27,6 +27,30 @@ does not give you, and two of them are git-ignored, so they are invisible until 
 Nothing else differs: `data/splits/grn500_compositional.npz` is committed, and the data and
 results roots are on `$SCRATCH_DIR`, which both trees share.
 
+### Do not move a worktree while a job launched from it is in flight
+
+A queued or running job runs whatever its checkout holds **while it runs**, and that cuts both
+ways: the branch note above is about not disturbing a *queued* job's code, and this is about not
+disturbing a *running* one's provenance.
+
+Job 10475095 started at 18:21:12. At 18:23 the worktree was `git reset --hard` to a newer commit
+so a second job could be launched from it. The job finished at 19:00 having imported the library
+at the older commit, and wrote a record whose `git_sha` named the **newer** one -- because the sha
+was read when the record was written, not when the code was read. The number in that record was
+fine; the field a reviewer uses to know which code produced it was not, and the only reason anyone
+noticed is that the newer commit had fixed a path-anonymisation bug whose output was still in the
+record.
+
+Two things followed:
+
+* `latentflow/utils/results.py` now captures the git state **when it is imported**, which is
+  before a run does any work, and `save_result` and `world_model_spec` use that snapshot. This
+  narrows the window to the gap between import and the first write; it does not close it.
+* The operational rule, which is what actually closes it: **one worktree per in-flight branch.**
+  `git worktree add` a new one rather than resetting an existing one, and check
+  `squeue -u $USER` before moving any checkout. A worktree costs a directory; a wrong `git_sha`
+  costs the provenance of every number in the run.
+
 ## Recorded Fir facts (B0.2, 2026-12-11)
 
 Discovered on the login node and written into the templates. The **account name and username are

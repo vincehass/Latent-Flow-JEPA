@@ -159,6 +159,73 @@ def convergence_probe(graph, graph_seed: int, micro_steps: int, n_cells: int,
     }
 
 
+def admissible_uniform_plan(rng, comp, n_genes: int, horizon: int, max_draws: int = 100):
+    """A uniform plan the compositional split accepts, or None if `max_draws` all failed.
+
+    About 12.5 % of uniform plans knock out a held-out pair, so a redraw is rare and 100
+    consecutive failures cannot happen by chance.
+    """
+    for _ in range(max_draws):
+        plan = sample_uniform_plan(rng, n_genes=n_genes, horizon=horizon)
+        if comp is None or bool(comp.plans_are_training(plan.reshape(1, -1))[0]):
+            return plan
+    return None
+
+
+def expert_plan(graph, rng, comp, n_genes: int, horizon: int, micro_steps: int, n_cells: int,
+                start_cells, x_star, k: int):
+    """`app:tasks`'s expert half: the best of `k` plans **scored in the true simulator**.
+
+    Instruction 015 §5 (Vincent, 2026-12-14) names this the "cheap expert", against D-29's greedy
+    oracle which searches all 501 actions at every step. It depends only on `o_0` -- through
+    `start_cells` -- and on the graph and the target, which is what `app:tasks` requires of the
+    expert and what `ass:unconf` needs of the data: it never sees the plan index, the split's
+    held-out side, or anything the world model will later be asked to predict.
+
+    Every candidate is drawn through `admissible_uniform_plan`, so no expert plan knocks out a
+    held-out pair -- D-22 keeps those out of training by construction, and an expert that reached
+    for them would put them in training through the back door, which is exactly the breach
+    `tab:cipe`'s seen/unseen gap would then fail to measure.
+
+    Selection and execution use **different** noise draws, so the stored `x_T` is a fresh outcome
+    the expert did not get to select against. Returning the selection rollout instead would store
+    the best of `k` noise draws as if it were one draw, which biases every end point the world
+    model trains on towards luck.
+    """
+    best, best_d = None, np.inf
+    for j in range(k):
+        plan = admissible_uniform_plan(rng, comp, n_genes, horizon)
+        if plan is None:
+            return None
+        cells, _ = rollout_plan(graph, plan, rng, x0=start_cells, micro_steps=micro_steps,
+                                n_cells=n_cells)
+        d = float(np.linalg.norm(profile(cells) - x_star))
+        if d < best_d:
+            best, best_d = plan, d
+    return best
+
+
+def task_expert_fraction(path: str | Path = "configs/tasks/grn500.yaml") -> float:
+    """`expert_fraction` as the task config declares it, so the generator reads the real number."""
+    import yaml
+    with open(Path(__file__).resolve().parents[1] / path) as handle:
+        return float(yaml.safe_load(handle)["task"]["expert_fraction"])
+
+
+def expert_plans_per_seed(expert_fraction: float, n_train: int = TRAIN_PLANS,
+                          n_val: int = VAL_PLANS) -> int:
+    """How many of a seed's plans come from the expert.
+
+    `configs/tasks/grn500.yaml` has carried `expert_fraction: 0.5` since M1.1 and **no code read
+    it** -- a grep found the key in that file and nowhere else (ESC-009 part 3). This is the
+    function that reads it, so the pre-registered split of `app:tasks` ("half uniformly at random
+    and half from the expert") is a number the code uses rather than a comment.
+    """
+    if not 0.0 <= expert_fraction <= 1.0:
+        raise ValueError(f"expert_fraction must be in [0, 1], got {expert_fraction}")
+    return round(expert_fraction * (n_train + n_val))
+
+
 def enumerated_plan(source: str, idx: int, comp, n_genes: int, horizon: int):
     """Main-2's evaluation conditions, by index: deterministic, not sampled.
 
@@ -197,18 +264,68 @@ def enumerated_plan(source: str, idx: int, comp, n_genes: int, horizon: int):
     raise ValueError(f"unknown source {source!r}")
 
 
+def plans_per_seed(source: str, comp, n_genes: int, expert_fraction: float | None = None) -> int:
+    """How many plans one seed of `source` actually holds.
+
+    The uniform stream is `app:tasks`'s 30,000 + 5,000. An enumerated evaluation source is as long
+    as the thing it enumerates: the split's held-out pairs, or one plan per gene.
+    """
+    if source == "uniform":
+        return TRAIN_PLANS + VAL_PLANS
+    if source == "expert":
+        # `app:tasks`: "half uniformly at random and half from the expert". The fraction is read,
+        # not assumed -- that is the whole point of `expert_plans_per_seed`.
+        if expert_fraction is None:
+            raise ValueError("the expert's share of a seed needs expert_fraction")
+        return expert_plans_per_seed(expert_fraction)
+    if source == "singles":
+        return int(n_genes)
+    if source == "held_out_pairs":
+        if comp is None:
+            raise ValueError("held_out_pairs needs the split to know how many pairs there are")
+        return int(comp.n_held_out)
+    raise ValueError(f"unknown source {source!r}")
+
+
+def _projections(source: str, comp, n_genes: int, cpu_graph_s: float, cpu_pool_s: float,
+                 cpu_s_per_plan: float, expert_fraction: float | None = None,
+                 shoot_k: int | None = None) -> dict:
+    """Per-seed and 10-seed CPU-hour projections for `source`, named so they cannot be confused."""
+    n = plans_per_seed(source, comp, n_genes, expert_fraction)
+    per_seed = (cpu_graph_s + cpu_pool_s + n * cpu_s_per_plan) / 3600.0
+    out = {"projected_plans_per_seed": n,
+           "projected_cpu_h_per_seed": per_seed,
+           "projected_cpu_h_all_10_seeds": 10 * per_seed}
+    if source == "expert":
+        # The expert half is needed for the ten run seeds AND for tuning seed 100 (instruction
+        # 015 §5's own arithmetic), and 11 seeds is the number its 300-CPU-h cap is set against.
+        out["projected_cpu_h_all_11_seeds"] = 11 * per_seed
+        out["expert_fraction_used"] = float(expert_fraction)
+        out["shoot_k"] = shoot_k
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mode", choices=["pilot", "data"], default="pilot")
     ap.add_argument("--graph-seed", type=int, default=0, help="seed k: one fixed graph per seed")
     ap.add_argument("--n-plans", type=int, default=60, help="plans this shard rolls out")
     ap.add_argument("--n-shards", type=int, default=1)
-    ap.add_argument("--source", choices=["uniform", "held_out_pairs", "singles"],
+    ap.add_argument("--source", choices=["uniform", "expert", "held_out_pairs", "singles"],
                     default="uniform",
-                    help="uniform: the training stream. held_out_pairs / singles: Main-2's "
-                         "evaluation conditions, enumerated from --split-file rather than "
-                         "sampled, so every shard is reproducible from its index alone. Expert "
-                         "plans are blocked on the DP expert (ESCALATIONS.md)")
+                    help="uniform: the training stream. expert: `app:tasks`'s expert half, the "
+                         "best of --shoot-k plans scored in the true simulator (instruction 015 "
+                         "§5). held_out_pairs / singles: Main-2's evaluation conditions, "
+                         "enumerated from --split-file rather than sampled, so every shard is "
+                         "reproducible from its index alone")
+    ap.add_argument("--shoot-k", type=int, default=10,
+                    help="--source expert: how many candidate plans one expert plan picks from. "
+                         "One expert plan costs about k uniform rollouts, so this IS the cost "
+                         "multiplier instruction 015 §5 caps")
+    ap.add_argument("--expert-fraction", type=float, default=None,
+                    help="what share of a seed's plans the expert supplies; default is "
+                         "configs/tasks/grn500.yaml's `expert_fraction`. Read by "
+                         "`expert_plans_per_seed`, which the cost projection uses")
     ap.add_argument("--n-genes", type=int, default=N_GENES)
     ap.add_argument("--horizon", type=int, default=HORIZON)
     ap.add_argument("--micro-steps", type=int, default=MICRO_STEPS)
@@ -244,6 +361,14 @@ def main() -> int:
                          "one side of the split on its own")
     args = ap.parse_args()
 
+    # `expert_fraction` comes from the task config unless the flag overrides it. Read here rather
+    # than defaulted in `add_argument`, so that the number the paper pre-registered lives in one
+    # place (`configs/tasks/grn500.yaml`) and the generator reads it -- ESC-009 part 3 found that
+    # key in the config file and in no code at all.
+    expert_fraction = args.expert_fraction
+    if expert_fraction is None:
+        expert_fraction = float(task_expert_fraction())
+
     t_graph = time.process_time()
     w_graph = time.perf_counter()
     # Per-shard workdir: every array task builds the same graph from the same seed, but they
@@ -275,6 +400,29 @@ def main() -> int:
             if comp is not None and not comp.plans_are_training(plan.reshape(1, -1))[0]:
                 n_skipped += 1                    # a held-out pair: not admissible in training
                 continue
+        elif args.source == "expert":
+            # The start state is drawn BEFORE the plan, because the expert may only see `o_0`
+            # (`app:tasks`, ass:unconf) -- the uniform branch below draws it after the plan, which
+            # is fine there because a uniform plan does not look at anything.
+            start = draw_start_cells(pool, rng, args.n_cells)
+            plan = expert_plan(graph, rng, comp, args.n_genes, args.horizon, args.micro_steps,
+                               args.n_cells, start, x_star, args.shoot_k)
+            if plan is None:
+                n_skipped += 1
+                continue
+            kept_indices.append(idx)
+            starts.append(profile(start).astype(np.float32))
+            cells, tr = rollout_plan(graph, plan, rng, x0=start, micro_steps=args.micro_steps,
+                                     n_cells=args.n_cells, record_every=args.record_every)
+            x_T = profile(cells)
+            plans.append(plan.reshape(-1))
+            ends.append(x_T.astype(np.float32))
+            log_rewards.append(log_reward(x_T, x_star))
+            if args.save_cells:
+                populations.append(cells.astype(np.float32))
+            if tr is not None:
+                traces.append(tr.reshape(args.horizon, -1, args.n_genes))
+            continue
         else:
             plan = enumerated_plan(args.source, idx, comp, args.n_genes, args.horizon)
             if plan is None:                      # this shard runs past the end of the list
@@ -314,14 +462,24 @@ def main() -> int:
         "log_reward_max": float(np.max(log_rewards)),
         "bytes_per_plan_stored": float(plans_arr.itemsize * args.horizon
                                        + 2 * ends_arr.itemsize * args.n_genes),
-        # a seed needs 35,000 *admissible* plans, so the raw stream must be longer (D-22)
-        "admissible_fraction": n_rolled / max(args.n_plans, 1) if comp is not None else 1.0,
+        # a seed needs 35,000 *admissible* plans, so the raw stream must be longer (D-22). Only
+        # the uniform stream has an admissible fraction: an enumerated source skips nothing and
+        # merely stops when the shard runs past the end of its list, so `n_rolled / n_plans` there
+        # is "how much of the last shard was in range" wearing the name of a rejection rate --
+        # 0.515 on the singles shard that covers 170 of 330 indices. Absent rather than misread.
+        **({"admissible_fraction": n_rolled / max(args.n_plans, 1) if comp is not None else 1.0}
+           if args.source == "uniform" else
+           {"enumerated_conditions_written": n_rolled,
+            "enumerated_indices_past_end": args.n_plans - n_rolled}),
         "n_cells": args.n_cells,
-        # projections: one graph per seed, 30,000 train + 5,000 validation plans, 10 seeds
-        "projected_cpu_h_per_seed": (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
-                                     * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
-        "projected_cpu_h_all_10_seeds": 10 * (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
-                                              * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
+        # Projections, and they are the *source's* own size. The uniform stream's seed is 30,000
+        # train + 5,000 validation plans; an enumerated evaluation source is the conditions the
+        # split actually holds, which is 1,650 held-out pairs or 500 single genes -- a seed of
+        # Main-2 is 2,150 conditions, not 35,000. Projecting 35,000 for it reported **344 CPU-h**
+        # for a set that costs 22 (job 10469361_0), and a record that carries a number looking
+        # like this job's cost and is 15x it is how a wrong figure reaches a budget row.
+        **_projections(args.source, comp, args.n_genes, cpu_graph_s, cpu_pool_s,
+                       cpu_plans_s / max(n_rolled, 1), expert_fraction, args.shoot_k),
     }
     if traces:
         metrics.update(convergence_curve(np.asarray(traces)))
@@ -361,7 +519,11 @@ def main() -> int:
                    # single-gene marginal. Their indices start at 0, so the uniform stream's
                    # `index < 30,000` rule would mark every one of them a training plan and the
                    # loader would train on the held-out pairs -- silently, and fatally for P2.
-                   "is_train": (indices < TRAIN_PLAN_INDEX_BELOW if args.source == "uniform"
+                   # An expert plan is a TRAINING plan -- it is half of `app:tasks`'s training
+                   # stream -- so it follows the same index rule as the uniform half. Only the
+                   # enumerated evaluation sources are never training.
+                   "is_train": (indices < TRAIN_PLAN_INDEX_BELOW
+                                if args.source in ("uniform", "expert")
                                 else np.zeros(len(indices), dtype=bool)),
                    "plan_source": np.array(args.source),
                    "split_sha256": np.array("" if comp is None else comp.fingerprint())}

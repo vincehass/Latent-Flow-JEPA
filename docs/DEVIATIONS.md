@@ -340,3 +340,45 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   ORCHESTRATOR rules otherwise.
 - Approved by: ORCHESTRATOR instruction 014, 2026-12-13 (ESC-008, option 1)
 - Paper text to update: `docs/PAPER_TODO.md` #36
+
+## DEV-010 — GRN-500's world models train on uniform plans only, where the appendix pre-registers half expert
+- Item / experiment: every GRN-500 world model — Main-1, Main-2, Abl, E1, E2, E11 and the two-agent
+  GRN-500-2A rows — and the tuning sweep that selects them.
+- Appendix says: `app:tasks`, GRN-500's training data is "half uniformly at random and half from the
+  expert". `configs/tasks/grn500.yaml` has carried `expert_fraction: 0.5` since M1.1.
+- We do instead, and why: **all 35,000 plans per seed are uniform; there is no expert half.** The
+  cost was measured on Fir rather than estimated — first as a cost probe (job 10475801, record
+  `results/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`) and then end to end with the real
+  generator at k = 10 (canary job 10485767, record
+  `results/_smoke/pilot-grn-cost/GRN-500/expert_graph0/shard_0.json`): **37.9554 CPU-s a plan**,
+  3.4505 per rollout across **eleven** of them. An expert plan is k + 1 rollouts, not k — the k
+  candidates it scores, plus the chosen plan re-rolled under a fresh noise draw so the stored end
+  point is not the best of k draws. So the pre-registered half — 17,500 plans × 11 seeds — costs
+  **(k + 1) × 184.5 CPU-h**. ORCHESTRATOR instruction 015 §5 set the cap at **300 CPU-h**, which
+  admits k + 1 ≤ 1.63: **no k fits**. k = 1 is a uniform plan rolled twice and costs 369; k = 2, the
+  cheapest search that is one, costs **554**; the k ≈ 10 the instruction names costs **2,030**.
+  D-29's greedy oracle as a generator costs **93,860 CPU-h**, 47× the whole go-ahead.
+  The generator exists (`scripts/gen_grn_data.py --source expert`, tested) and is not used.
+- Effect on any number or prediction, **measured rather than described**: the canary's 20 expert
+  plans and the 1,750 uniform plans of graph seed 0's first shard share the same graph, the same
+  `x_star` and the same unperturbed profile (checked: both identical to machine precision), so their
+  log rewards are comparable. The expert's median plan scores **−925.74** against the uniform
+  median's **−1,064.74** — **139 nats better, and at the 92.4th percentile of the uniform
+  distribution**. That gap is what the deviation removes from half of every seed's training set. In
+  the other direction, and worth stating because it bounds the claim: the best of 1,750 uniform
+  plans (−692.75) beats the best of 20 expert plans (−779.79), so the uniform stream does reach the
+  high-reward region — it just visits it 8 times in 100 instead of 50.
+
+  So the training distribution covers the action space more uniformly and reaches high-reward end
+  points far less often than pre-registered, and **every GRN-500 world model is fit on a lower-reward
+  region than the appendix describes**, and the planners are asked to
+  extrapolate further than intended. This cuts the same way for all nine methods — equal treatment
+  holds, since no method gets expert data — so it should not reorder `tab:grn`, and P1 and P2's
+  comparisons stay internally valid. What it can change is the **level** of every GRN-500 number:
+  success rates and optimality gaps are expected to be worse than a 50/50 stream would give, for
+  every row. Two further notes: (i) the uniform stream's admissible fraction is already measured per
+  seed (`count_admissible`), so the coverage claim rests on a number and not an assumption; (ii) the
+  deviation does not interact with D-22's compositional holdout — an expert half would have been
+  drawn through the same split.
+- Approved by: ORCHESTRATOR instruction 015 §5, 2026-12-14 (ESC-009 part 3, D-46)
+- Paper text to update: `docs/PAPER_TODO.md` #38

@@ -164,6 +164,11 @@ def main() -> None:
     out = {"experiment": args.experiment, "task": args.task, "method": args.method,
            "metric": metric, "selected_config_index":
                ((best.get("extra") or {}).get("tune") or {}).get("config_index"),
+           # The seed the winning configuration actually ran at (100 + its index). A planner
+           # sweep has to build the world-model cache key the PHASE-1 sweep used, and that key
+           # carries this seed, not the planner configuration's own 100+j (instruction 015 4).
+           # Stored rather than recomputed so the file says which model it means.
+           "selected_seed": int(best["seed"]),
            "selected_value": best["metrics"][metric],
            "n_records": len(records), "expected_records": expected,
            "config_hash_of_winner": best.get("config_hash"), "chosen": chosen,

@@ -179,8 +179,27 @@ def test_phase_1_only_writes_the_world_model_metrics_and_builds_no_planner(data_
 
 
 
+def _minimal_selection(results_root: Path) -> None:
+    """The phase-1 selection a planner sweep now requires (instruction 015 4).
+
+    Configuration 0 at seed 100 with no overrides, so the resolved world model is the method
+    config's own and these tests stay about the episode set rather than about phase 1. They run
+    with `--no-wm-cache`, so they also pass `--allow-wm-train-on-planner-sweep`: what the cache
+    wiring does is checked by its own tests below, on a real cache.
+    """
+    from latentflow.utils.selected_wm import selected_path
+    path = selected_path(results_root / "_smoke", "e2e", "GRN-60")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "experiment": "e2e", "task": "grn500", "method": "world_model",
+        "metric": "val_end_point_relative", "selected_config_index": 0, "selected_seed": 100,
+        "selected_value": 0.0, "overrides": [],
+    }, indent=2, sort_keys=True) + "\n")
+
+
 def _tuning_run(data_root: Path, results_root: Path, *extra: str) -> dict:
     """Configuration 0 of a tuning sweep: seed 100, half budget, validation episode set."""
+    _minimal_selection(results_root)
     out = subprocess.run(
         [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
          "--method", "lf_gfn", "--seed", "100", "--smoke", "--wm-steps", "20", "--tb-steps", "10",
@@ -189,6 +208,9 @@ def _tuning_run(data_root: Path, results_root: Path, *extra: str) -> dict:
          # tuning run draws from, not which graph its data comes from. Pinning the tuning data
          # seed to 0 also means the two runs below share a graph and a start-state pool, so the
          # targets they produce differ because of the episode seed and nothing else.
+         # before the positional overrides: argparse cannot resume collecting a `nargs="*"`
+         # positional once an optional flag interrupts it
+         "--allow-wm-train-on-planner-sweep",
          "tune.config_index=0", "tune.data_seed=0", "protocol.validation_episodes=2",
          *extra, *TASK,
          "timing.timed_calls=5", "timing.warmup_calls=2", "device=cpu"],
@@ -256,3 +278,166 @@ def test_the_validation_and_test_episode_sets_do_not_share_a_target(data_root, t
     tuned = _tuning_run(data_root, tmp_path / "tune")
     final = run_one("lf_gfn", data_root, tmp_path / "final", "--no-wm-cache", "device=cpu")
     assert tuned["extra"]["target_plan"] != final["extra"]["target_plan"]
+
+
+# ------------------------------------------------------- tau and R* reach the metrics (ESC-009)
+def _write_calibration(results_root: Path, tau: float, r_star: float) -> Path:
+    """A calibration record where a `--smoke` run will look for it.
+
+    `run.py` reads `<results_root>/_smoke/grn500-oracle/<task>/calibration/seed_0.json` on a smoke
+    run, so a smoke run finds nothing unless a calibration was written into `_smoke` on purpose.
+    That is deliberate: it keeps a real calibration from leaking into smoke runs and the reverse.
+    """
+    from latentflow.eval.calibration import CALIBRATION_METHOD
+    from latentflow.utils.results import save_result
+    return save_result(results_root / "_smoke", "grn500-oracle", "GRN-60", CALIBRATION_METHOD, 0,
+                       {"tau": tau, "R_star": r_star, "n_episodes": 7},
+                       {"seeds": [0, 1]}, "cpu", 0.0, {"tau_per_seed": [tau, tau]})
+
+
+@requires_sergio
+def test_without_a_calibration_success_rate_and_the_gap_stay_absent(data_root, tmp_path):
+    """ESC-009's state, asserted at the level that matters: the record, not the function.
+
+    A stand-in tau anywhere in the wiring would show up here as a `success_rate` key, and every
+    downstream table would then carry a number no expert produced.
+    """
+    record = run_one("lf_gfn", data_root, tmp_path / "none", "--no-wm-cache", "device=cpu")
+    assert "success_rate" not in record["metrics"]
+    assert "tau" not in record["metrics"]
+    assert "optimality_gap_log" not in record["metrics"]
+    assert record["extra"]["calibration"] is None
+
+
+@requires_sergio
+def test_a_calibration_record_puts_tau_and_the_gap_into_the_metrics(data_root, tmp_path):
+    """The other half: once the greedy oracle has run, the same run reports SR and the gap."""
+    results_root = tmp_path / "with"
+    # a threshold above any distance this tiny task produces, so SR is 1.0 and the assertion is
+    # about the wiring rather than about how well a 20-step smoke planner does
+    _write_calibration(results_root, tau=1e9, r_star=-5.0)
+    record = run_one("lf_gfn", data_root, results_root, "--no-wm-cache", "device=cpu")
+    metrics = record["metrics"]
+    assert metrics["tau"] == 1e9
+    assert metrics["success_rate"] == 1.0
+    assert "optimality_gap_log" in metrics
+    # and the record says which calibration it was scored under
+    calibration = record["extra"]["calibration"]
+    assert calibration["tau"] == 1e9
+    assert calibration["r_star"] == -5.0
+    assert calibration["n_episodes"] == 7
+    assert calibration["seeds"] == [0, 1]
+    assert calibration["experiment"] == "grn500-oracle"
+
+
+@requires_sergio
+def test_a_tuning_run_selects_on_success_rate_once_tau_exists(data_root, tmp_path):
+    """The flip the ESC-008 test predicts: with tau present, the planner's selection key appears.
+
+    This is what unblocks `select_config.py`'s refusal, and it is the one place where the two
+    halves of instruction 015 section 1 meet.
+    """
+    results_root = tmp_path / "tune_tau"
+    _write_calibration(results_root, tau=1e9, r_star=-5.0)
+    tuned = _tuning_run(data_root, results_root)
+    assert tuned["metrics"]["val_episode_success_rate"] == tuned["metrics"]["success_rate"] == 1.0
+    assert tuned["extra"]["tune"]["selection_metric"] == "val_episode_success_rate"
+
+
+# ------------------------------- a planner sweep reuses the selected world model (instr. 015 4)
+def _phase1_run(data_root: Path, results_root: Path, wm_cache: Path, index: int = 0) -> dict:
+    """One configuration of the `--phase1-only` world-model sweep, written to a shared cache."""
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+         "--method", "world_model", "--seed", str(100 + index), "--smoke", "--wm-steps", "20",
+         "--phase1-only", "--data-root", str(data_root), "--results-root", str(results_root),
+         "--wm-cache", str(wm_cache), f"tune.config_index={index}", "tune.data_seed=0",
+         *TASK, "device=cpu"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
+    path = results_root / f"_smoke/e2e/GRN-60/world_model/seed_{100 + index}.json"
+    assert path.is_file(), out.stdout[-2000:]
+    return json.loads(path.read_text())
+
+
+def _write_selection(results_root: Path, phase1: dict) -> Path:
+    """`selected.json` exactly as `scripts/select_config.py` writes it, for the run above."""
+    from latentflow.utils.selected_wm import selected_path
+    from latentflow.utils.tuning import config_overrides
+    tune = phase1["extra"]["tune"]
+    path = selected_path(results_root / "_smoke", "e2e", "GRN-60")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "experiment": "e2e", "task": "grn500", "method": "world_model",
+        "metric": "val_end_point_relative", "selected_config_index": tune["config_index"],
+        "selected_seed": phase1["seed"],
+        "selected_value": phase1["metrics"].get("val_end_point_relative", 0.0),
+        "overrides": config_overrides(tune["chosen"]),
+    }, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def _planner_sweep(data_root: Path, results_root: Path, wm_cache: Path, index: int,
+                   *extra: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+         "--method", "lf_gfn", "--seed", str(100 + index), "--smoke", "--wm-steps", "20",
+         "--tb-steps", "10", "--data-root", str(data_root), "--results-root", str(results_root),
+         "--wm-cache", str(wm_cache), f"tune.config_index={index}", "tune.data_seed=0",
+         "protocol.validation_episodes=2", *extra, *TASK,
+         "timing.timed_calls=5", "timing.warmup_calls=2", "device=cpu"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+@requires_sergio
+def test_a_planner_sweep_refuses_to_run_without_the_phase1_selection(data_root, tmp_path):
+    """The gate itself: no selected.json, no planner sweep."""
+    out = _planner_sweep(data_root, tmp_path / "r", tmp_path / "cache", 1)
+    assert out.returncode != 0
+    assert "--phase1-only sweep selected" in out.stdout + out.stderr
+
+
+@requires_sergio
+def test_a_planner_sweep_refuses_a_hand_typed_world_model_override(data_root, tmp_path):
+    results_root = tmp_path / "r"
+    cache = tmp_path / "cache"
+    _write_selection(results_root, _phase1_run(data_root, results_root, cache))
+    out = _planner_sweep(data_root, results_root, cache, 1, "world_model.ema=0.9")
+    assert out.returncode != 0
+    assert "may not set the world model by hand" in out.stdout + out.stderr
+
+
+@requires_sergio
+def test_every_planner_configuration_hits_the_selected_world_models_cache_key(data_root,
+                                                                             tmp_path):
+    """Instruction 015 4, the test it asks for by name.
+
+    Configurations 1 and 2 run at seeds 101 and 102. If either of those seeds reached the
+    world-model cache key, the two would hold different keys, both would miss, and each planner
+    would be scored on a world model trained for it alone -- 20 trainings where the budget has 0.
+    So: one key, shared with the phase-1 run, and a hit on both.
+    """
+    results_root = tmp_path / "r"
+    cache = tmp_path / "cache"
+    phase1 = _phase1_run(data_root, results_root, cache)
+    assert phase1["extra"]["world_model_cache"]["hit"] is False      # it trained the model
+    phase1_key = phase1["extra"]["world_model_cache"]["key"]
+    _write_selection(results_root, phase1)
+
+    records = []
+    for index in (1, 2):
+        out = _planner_sweep(data_root, results_root, cache, index)
+        assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
+        path = results_root / f"_smoke/e2e/GRN-60/lf_gfn/seed_{100 + index}.json"
+        assert path.is_file(), out.stdout[-2000:]
+        records.append(json.loads(path.read_text()))
+
+    keys = {r["extra"]["world_model_cache"]["key"] for r in records}
+    assert keys == {phase1_key}, "a planner configuration's own seed reached the cache key"
+    assert all(r["extra"]["world_model_cache"]["hit"] for r in records), "phase 1 was retrained"
+    # the seed in the key is the selected model's, not the configuration's own 100+j
+    for index, record in zip((1, 2), records, strict=True):
+        assert record["seed"] == 100 + index
+        assert record["extra"]["world_model_cache"]["spec"]["seed"] == 100
+        selection = record["extra"]["tune"]["world_model_selection"]
+        assert (selection["config_index"], selection["seed"]) == (0, 100)
