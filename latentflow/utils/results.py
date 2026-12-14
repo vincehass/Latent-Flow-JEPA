@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import resource
 import subprocess
 import time
@@ -71,6 +72,13 @@ def anonymise_path(path: str | Path | None) -> str | None:
     Not hypothetical tidying: `scripts/run.py` records the data root it loaded from, so the first
     Fir run to write a record would have put `/scratch/<user>/...` in a public repository. The
     queued M1.5 pilot is that run.
+
+    The prefix substitution is **not enough on its own**, which job 10468399 showed: it only fires
+    when the path starts with one of those variables as that job saw them, and `PROJECT_DIR` was
+    not in that job's environment, so a worktree path under the project directory came back as
+    `/project/<id>/$USER/...` -- the user name masked and the **allocation id** still in it. An
+    allocation id names the group as surely as a login names the person. So any `/project/<digits>`
+    segment is replaced unconditionally afterwards, whatever the environment held.
     """
     if path is None:
         return None
@@ -83,6 +91,12 @@ def anonymise_path(path: str | Path | None) -> str | None:
     user = os.environ.get("USER") or os.environ.get("LOGNAME")
     if user and len(user) > 2:
         text = text.replace(user, "$USER")
+    # Belt and braces, and independent of the environment this ran in. Only the allocation id,
+    # and only where it is digits after `/project/`: a rule over `/scratch/<anything>` would also
+    # rewrite any directory called `scratch`, and `.../scratch/grn_graph_oracle_0` would come back
+    # as `.../scratch/$USER` -- masking the part that carries the information instead of the part
+    # that names someone. The real scratch root is handled by the `$SCRATCH_DIR` prefix above.
+    text = re.sub(r"/project/\d+", "/project/$PROJECT_ID", text)
     return text
 
 
