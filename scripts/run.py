@@ -450,15 +450,26 @@ def main() -> None:
     # backward pass. The spec identifies this run, so another configuration's checkpoint in the
     # same directory is refused rather than resumed under this run's name.
     stop = StopAfterStep()
-    chaining = Chaining(directory=args.checkpoint_dir, every=args.checkpoint_every,
+    # A tuning configuration gets its own state directory AND its own line in the spec. The
+    # world-model sweep is 20 configurations of one method, and `slurm/submit.sh chain` is how
+    # they are now released, so two chains for the same (method, seed) with different
+    # `tune.config_index` would otherwise resume each other's weights -- silently, since both are
+    # phase 1 of the same method at the same step count. The directory keeps them apart; the spec
+    # makes a collision fail loudly rather than train a blend of two configurations.
+    tune_index = (cfg.get("tune") or {}).get("config_index")
+    state_dir = args.checkpoint_dir
+    if state_dir is not None and tune_index is not None:
+        state_dir = str(Path(state_dir) / f"cfg{int(tune_index)}")
+    chaining = Chaining(directory=state_dir, every=args.checkpoint_every,
                         spec={"experiment": args.experiment, "task": args.task,
                               "method": args.method, "seed": int(args.seed),
-                              "rule": args.rule},
+                              "rule": args.rule, "phase1_only": bool(args.phase1_only),
+                              "config_index": None if tune_index is None else int(tune_index)},
                         stop=stop)
     if chaining.enabled:
         signal.signal(signal.SIGUSR1, stop)
         signal.signal(signal.SIGTERM, stop)
-        print(f"[run] chained: state in {args.checkpoint_dir}, saved every "
+        print(f"[run] chained: state in {state_dir}, saved every "
               f"{args.checkpoint_every} steps, SIGUSR1/SIGTERM stop at a step boundary")
     seed_everything(args.seed)
     print(f"[run] {args.experiment}/{args.task}/{args.method} seed={args.seed} "

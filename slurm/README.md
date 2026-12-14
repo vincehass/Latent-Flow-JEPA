@@ -111,6 +111,29 @@ Four things make that safe, and each is a line someone could leave out:
 `scripts/pack_runs.py` applies the same arithmetic the other way: it asks how long the allocation
 has left and **does not start** an item it cannot finish, rather than starting it and losing it.
 
+### The world-model sweep, as 20 chains
+
+Instruction 016 §3 replaces the 3-hour array (job 10380929) with chains. A sweep task is a
+`--phase1-only` run at half budget — 10,000 steps, 34 measured minutes — and it evaluates no
+episodes, so its tail link does **not** need the 20 minutes a full run's does:
+
+```bash
+for j in $(seq 0 19); do
+  TAIL=00:10:00 slurm/submit.sh chain main1_tune grn500 world_model $((100 + j)) 6 \
+    "--phase1-only tune.config_index=$j"
+done
+```
+
+The experiment is `main1_tune` and the seed is `100 + j`, exactly as `fir_tune_array.sbatch` passes
+them, so the records land where the selection rule looks for them. Flags in the override string
+come before the `key=value` overrides because `run.py`'s argparse cannot resume a `nargs="*"`
+positional once a flag follows it.
+
+`run.py` puts each configuration's state in its own `cfg<j>` subdirectory of `--checkpoint-dir` and
+writes the index into the checkpoint spec: two configurations of one method at one seed are
+otherwise indistinguishable to a resume, and a shared directory would have one continuing the
+other's training.
+
 ### After a commit that touches `latentflow/envs/grn.py`, re-run `prepare_graph.py`
 
 The prepared graph's key carries the git sha, like the world-model cache's, so such a commit turns

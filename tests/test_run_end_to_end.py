@@ -551,3 +551,30 @@ def test_a_prepared_graph_is_used_and_changes_no_number(data_root, tmp_path):
     for key in ("val_end_point_relative", "distance_mean", "log_reward_mean",
                 "distance_ratio_to_start"):
         assert hit["metrics"][key] == miss["metrics"][key], key
+
+
+@requires_sergio
+def test_two_tuning_configurations_do_not_share_a_checkpoint_directory(data_root, tmp_path):
+    """The world-model sweep is 20 configurations of one method, now released as 20 chains.
+
+    Both links of two different configurations would hit `--checkpoint-dir` with the same
+    experiment, task, method and step count, and phase 1 of a sweep configuration looks exactly
+    like phase 1 of any other -- so a shared directory would have one configuration resuming the
+    other's weights with nothing to notice it. The configuration index is in the directory name,
+    and in the spec, so even a hand-made collision fails loudly.
+    """
+    state = tmp_path / "state"
+    for index in (1, 2):
+        out = subprocess.run(
+            [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+             "--method", "lf_gfn", "--seed", str(100 + index), "--smoke", "--phase1-only",
+             "--wm-steps", "4", "--episodes", "1", "--data-root", str(data_root),
+             "--results-root", str(tmp_path / "res"), "--no-wm-cache",
+             "--checkpoint-dir", str(state), "--checkpoint-every", "2",
+             f"tune.config_index={index}", "tune.data_seed=0",
+             *TASK, "timing.timed_calls=2", "timing.warmup_calls=1", "device=cpu"],
+            cwd=ROOT, capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
+        assert f"cfg{index}" in out.stdout, out.stdout[-2000:]
+    # a finished run clears its own state, so what is checked is that the two paths differ
+    assert {p.name for p in state.iterdir()} == {"cfg1", "cfg2"}
