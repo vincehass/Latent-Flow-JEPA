@@ -72,25 +72,31 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 
   | what is varied | `‖Δ profile(x_T)‖` | of `‖x_T‖` |
   |---|---|---|
-  | **the start state** — half of `o_0`'s genes zeroed, `‖Δ profile(o_0)‖ = 116`; and `3 × o_0`, gap 337 | **0.000000** | **0 %** |
+  | **the start state** — half of `o_0`'s genes zeroed, `‖Δ profile(o_0)‖ = 116`; and `3 × o_0`, gap 337 | **2.6e-10** | **1.5e-12** |
   | **the order** of the plan's five knockouts, same set (3 permutations) | 0.043 | 0.03 % |
   | the noise draw, same plan (3 draws) | 16.64 | 9.9 % |
   | a different knockout set (3 plans) | 29.23 | 17 % |
 
   So the order effect is **0.3 % of the noise floor** and **0.15 % of the set effect**, and the
-  start effect is exactly zero to machine precision — for start states differing by twice the norm
-  of `o_0` itself.
+  start effect is **numerically zero** — for start states differing by twice the norm of `o_0`
+  itself. Not literally zero: measured **per cell**, which is where CIPE and the DE-gene F1 column
+  look, the largest single element moves by **5.1e-10** against a within-condition cell spread of
+  **2.94**, and `‖Δ cells_T‖_F` is 2.8e-9 against `‖cells_T‖_F = 1030`. Ten orders of magnitude
+  below the noise the metrics are measured against, so it cannot be recovered by looking at cells
+  rather than at the mean.
 - **Checked on three graphs, not one**, before raising this. Same construction, graph seeds 0, 1 and
   2, each with its own plan and target:
 
   | graph | `‖x_T‖` | start gap at `o_0` → at `x_T` | order | noise | order / noise |
   |---|---|---|---|---|---|
-  | 0 | 168.8 | 116.4 → **0.000000** | 0.043 | 16.64 | 0.003 |
-  | 1 | 170.1 | 118.7 → **0.000000** | 0.021 | 17.15 | 0.001 |
-  | 2 | 168.3 | 117.3 → **0.000000** | 0.205 | 17.20 | 0.012 |
+  | 0 | 168.8 | 116.4 → **2.6e-10** | 0.043 | 16.64 | 0.003 |
+  | 1 | 170.1 | 118.7 → **< 1e-6** | 0.021 | 17.15 | 0.001 |
+  | 2 | 168.3 | 117.3 → **< 1e-6** | 0.205 | 17.20 | 0.012 |
 
-  The start state is forgotten exactly on every graph; the order effect ranges over 0.1–1.2 % of the
-  noise floor. This is the dynamics, not a draw.
+  (Graphs 1 and 2 were printed to six decimals and read 0.000000; graph 0 was then measured exactly
+  and came to 2.6e-10, so the other two are bounded rather than resolved.) The start state is
+  forgotten on every graph; the order effect ranges over 0.1–1.2 % of the noise floor. This is the
+  dynamics, not a draw.
 - **Why.** The relaxation is exponential with a half-life of about 100 micro-steps, and the horizon
   spans 5,000. One action, same noise, measured on the same graph:
 
