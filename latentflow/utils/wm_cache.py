@@ -44,7 +44,7 @@ from pathlib import Path
 
 import torch
 
-from .results import git_state
+from .results import git_state_at_import
 
 CACHE_VERSION = 1
 
@@ -92,7 +92,7 @@ def world_model_spec(model_class_name: str, wm_kwargs: dict, baseline: dict, tra
         # provenance field would be wrong about the weights it describes -- PROTOCOL 4 says final
         # runs come from a clean tree, and that has to mean the whole run. A campaign that spans
         # two commits retrains, which is the right answer: different code is a different model.
-        "git": list(git_state()),
+        "git": list(git_state_at_import()),
     }
 
 

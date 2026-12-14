@@ -45,6 +45,27 @@ def git_state(repo: str | Path = ".") -> tuple[str, bool]:
     return sha, dirty
 
 
+# Captured when this module is imported, which is before any run does work, and used by
+# `save_result` and `world_model_spec` instead of the state at the moment the record is written.
+#
+# Job 10475095 is why. It started at 18:21:12 from a git worktree; at 18:23 that worktree was
+# reset to a newer commit to launch another job, and the run finished at 19:00 and called
+# `git_state()` then -- so the record claimed a `git_sha` whose code had never run, and the proof
+# was a path the newer commit would have anonymised and the older one did not. A sha read at the
+# end of a run describes the tree at the end of the run, which is not the question the field
+# answers. This still cannot catch a tree reset *between* import and the work, but the import is
+# the moment the library's own code is read, so it is the closest the record can get.
+_GIT_AT_IMPORT: tuple[str, bool] | None = None
+
+
+def git_state_at_import() -> tuple[str, bool]:
+    """The repository state as of this module's import. See `_GIT_AT_IMPORT`."""
+    global _GIT_AT_IMPORT
+    if _GIT_AT_IMPORT is None:
+        _GIT_AT_IMPORT = git_state()
+    return _GIT_AT_IMPORT
+
+
 def task_label(cfg: dict) -> str:
     """The directory a result is filed under: the task's **size**, not its config name.
 
@@ -100,6 +121,9 @@ def anonymise_path(path: str | Path | None) -> str | None:
     return text
 
 
+_GIT_AT_IMPORT = git_state()
+
+
 def result_path(root: str | Path, experiment: str, task: str, method: str, seed: int,
                 stem: str = "seed") -> Path:
     """`<root>/<experiment>/<task>/<method>/seed_<k>.json`.
@@ -116,7 +140,7 @@ def result_path(root: str | Path, experiment: str, task: str, method: str, seed:
 def save_result(root: str | Path, experiment: str, task: str, method: str, seed: int,
                 metrics: dict[str, Any], config: dict, device: str, wall_time_s: float,
                 extra: dict | None = None, stem: str = "seed") -> Path:
-    sha, dirty = git_state()
+    sha, dirty = git_state_at_import()
     record = {
         "experiment": experiment, "task": task, "method": method, "seed": int(seed),
         "index_kind": stem,

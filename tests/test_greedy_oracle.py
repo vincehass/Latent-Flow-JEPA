@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -257,3 +258,37 @@ def test_pooling_writes_the_calibration_when_every_seed_is_complete(tmp_path):
     assert len(cal.tau_per_seed) == 10
     # the pooled threshold is the largest of the per-seed ones, not their mean
     assert cal.tau == max(cal.tau_per_seed)
+
+
+# ------------------------------------------------- wall time and CPU time are different numbers
+def _burn(n: int) -> int:
+    """Measurable CPU in a worker process. Top-level so it pickles."""
+    return sum(i * i for i in range(n))
+
+
+def test_cpu_seconds_counts_the_workers_not_just_this_process():
+    """`time.process_time()` would report a fraction of the work at `--workers > 1`.
+
+    Job 10475095 recorded 226.6 wall "seconds_per_episode" at 10 workers. Multiplied by the 2,000
+    episodes the calibration needs, that reads as 126 CPU-h against an actual ~1,259 core-h --
+    understated tenfold, in the cheap direction, by a metric name that did not say which clock it
+    meant. Recording a CPU figure instead is worth nothing unless it really counts the children,
+    so this burns known CPU in four worker processes and checks that it is accounted for.
+    """
+    from concurrent.futures import ProcessPoolExecutor
+
+    from scripts.greedy_oracle import cpu_seconds
+
+    own_before = time.process_time()
+    before = cpu_seconds()
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        assert all(r > 0 for r in pool.map(_burn, [2_000_000] * 4))
+    child_cpu = cpu_seconds() - before
+    own_cpu = time.process_time() - own_before
+
+    # the parent barely worked; the pool did. `process_time` sees only the parent, which is the
+    # whole reason this helper exists.
+    assert child_cpu > 0.2, f"workers' CPU not accounted for (got {child_cpu:.3f}s)"
+    assert child_cpu > own_cpu, (
+        f"cpu_seconds() {child_cpu:.3f}s is not above process_time() {own_cpu:.3f}s, so it is "
+        "not counting the workers")

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import resource
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -51,6 +52,18 @@ ROOT = Path(__file__).resolve().parents[1]
 ORACLE_METHOD = "greedy_oracle"
 CALIBRATION_EPISODES = 200        # instruction 015 section 1
 CALIBRATION_SEEDS = tuple(range(10))
+
+
+def cpu_seconds() -> float:
+    """CPU seconds used by this process **and its workers**.
+
+    `time.process_time()` counts this process only, so with `--workers 10` it would report a tenth
+    of the work. Wall time has the opposite problem. `RUSAGE_CHILDREN` closes a finished pool's
+    accounting into the parent, which is why this is read after the pool has exited.
+    """
+    return sum(getattr(resource.getrusage(who), field)
+               for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
+               for field in ("ru_utime", "ru_stime"))
 
 
 def _plan_one(payload):
@@ -143,6 +156,8 @@ def cost_probe(graph, pool, target, episodes, horizon, micro_steps, n_cells, n_g
     n_expert_plans, n_seeds = 17_500, 11
     total = n_expert_plans * n_seeds
     return {
+        # Serial: `cost_probe` runs one plan at a time, so wall and CPU agree here. The names say
+        # CPU because that is what a budget row needs, and `--workers` does not reach this path.
         "cost_probe_n_plans": len(probe_episodes),
         "cost_probe_shoot_k": shoot_k,
         "seconds_per_uniform_plan": uniform_s,
@@ -163,6 +178,7 @@ def run_one_seed(args, cfg) -> Path:
     episodes = make_grn_episodes(pool, episode_seed, n_episodes=args.episodes, n_cells=n_cells)
 
     t0 = time.time()
+    cpu0 = cpu_seconds()
     metrics: dict = {}
     extra: dict = {}
     if args.cost_probe:
@@ -189,9 +205,15 @@ def run_one_seed(args, cfg) -> Path:
             # value; this is here so the per-seed spread is visible in the record.
             "tau_seed": tau_from_distances(d),
             "R_star_seed": float(lr.mean()),
-            "seconds_per_episode": (time.time() - t0) / max(len(d), 1),
+            # WALL and CPU are different numbers as soon as --workers > 1, and only the second
+            # one belongs in a budget. Job 10475095 recorded 226.6 "seconds_per_episode" at 10
+            # workers; multiplied by 2,000 episodes that reads as 126 CPU-h against an actual
+            # ~1,259 core-h -- understated tenfold, in the cheap direction, by a name that did not
+            # say which clock it meant. So both are recorded and both say so.
+            "wall_seconds_per_episode": (time.time() - t0) / max(len(d), 1),
+            "cpu_seconds_per_episode": (cpu_seconds() - cpu0) / max(len(d), 1),
             # the planning half alone, which is what scales with the 501-action search
-            "plan_seconds_per_episode": plan_seconds / max(len(d), 1),
+            "plan_wall_seconds_per_episode": plan_seconds / max(len(d), 1),
             "workers": int(args.workers),
         })
         extra["per_episode"] = {k: np.asarray(v).tolist() for k, v in outcome.items()
