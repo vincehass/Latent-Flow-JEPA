@@ -9,6 +9,7 @@ micro-steps, and checks the provenance of the file it writes. It needs the SERGI
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -578,3 +579,39 @@ def test_two_tuning_configurations_do_not_share_a_checkpoint_directory(data_root
         assert f"cfg{index}" in out.stdout, out.stdout[-2000:]
     # a finished run clears its own state, so what is checked is that the two paths differ
     assert {p.name for p in state.iterdir()} == {"cfg1", "cfg2"}
+
+
+@requires_sergio
+def test_a_link_with_no_time_for_the_episodes_stops_after_phase_1(data_root, tmp_path):
+    """The thrash a chain falls into the moment phase 1 ends, and the line that prevents it.
+
+    Phase 2 resumes; the 100-episode evaluation does not, and a completed phase-2 training clears
+    its own checkpoint. So a ten-minute link that starts the episodes with eight minutes left
+    spends its GPU, produces nothing, and hands the next link exactly the same job -- forever. The
+    link must instead stop once phase 1 is cached, which costs nothing because the next link loads
+    the world model from the cache.
+
+    `SLURM_JOB_END_TIME` is set to a second from now, which is what a link out of time looks like
+    from inside.
+    """
+    import os
+    cache = tmp_path / "wm"
+    cmd = [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
+           "--method", "lf_gfn", "--seed", "0", "--smoke", "--wm-steps", "6", "--tb-steps", "4",
+           "--episodes", "2", "--data-root", str(data_root), "--results-root", str(tmp_path),
+           "--wm-cache", str(cache), "--checkpoint-dir", str(tmp_path / "state"),
+           "--phase2-reserve", "900", *TASK, "timing.timed_calls=2", "timing.warmup_calls=1",
+           "device=cpu"]
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False,
+                         env={**os.environ, "SLURM_JOB_END_TIME": str(int(time.time()) + 1)})
+    assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-3000:]
+    assert "stopping here so the next link starts them" in out.stdout, out.stdout[-2000:]
+    assert not list(tmp_path.rglob("seed_*.json")), "a link that stopped early wrote a record"
+    # what it did do: phase 1, cached, so the next link does not repeat it
+    assert list(cache.rglob("*.pt")), "phase 1 was thrown away instead of cached"
+
+    # the next link, with a full slot, finishes the run and reads that cached world model
+    done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    record = json.loads((tmp_path / "_smoke/e2e/GRN-60/lf_gfn/seed_0.json").read_text())
+    assert record["extra"]["world_model_cache"]["hit"] is True

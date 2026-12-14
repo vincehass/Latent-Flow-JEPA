@@ -32,6 +32,7 @@ from latentflow.utils.checkpoint import (
     checkpoint_path,
     clear_training_state,
     load_training_state,
+    restore_rng,
     rng_snapshot,
     save_training_state,
 )
@@ -185,6 +186,40 @@ def test_the_rng_snapshot_covers_the_batch_generator_and_the_global_stream():
     assert snap["generator"] is not None and snap["torch_rng"] is not None
     before = torch.randperm(10, generator=gen)
     gen.set_state(snap["generator"])
+    assert torch.equal(torch.randperm(10, generator=gen), before)
+
+
+def test_the_snapshot_has_a_slot_for_the_device_stream_on_every_device():
+    """A run draws from three streams and the device one is the easiest to forget.
+
+    It is what dropout and any sampling inside the model use on an accelerator, and it is a
+    different stream from the global CPU one -- so a chain that restored only the first two would
+    be exact on CPU, where the tests run, and quietly wrong on the GPU, where the results come
+    from. Both keys are always present; which of them is populated is the device's business.
+    """
+    snap = rng_snapshot(torch.Generator().manual_seed(1))
+    assert "cuda_rng" in snap and "mps_rng" in snap
+    assert (snap["cuda_rng"] is not None) == torch.cuda.is_available()
+    if snap["mps_rng"] is not None:
+        # restoring it must not raise, and must leave the stream where it was
+        state = torch.mps.get_rng_state().clone()
+        restore_rng(snap, None)
+        assert torch.equal(torch.mps.get_rng_state(), snap["mps_rng"])
+        torch.mps.set_rng_state(state)
+
+
+def test_a_checkpoint_from_another_device_restores_what_it_can():
+    """A checkpoint written on a GPU and read on a CPU has a device stream with nowhere to go.
+
+    That is not an error -- the chain's links all run on one device, and the device type is in the
+    world-model cache key and in every record, so a cross-device resume cannot reach a result
+    unnoticed. What must not happen is a crash on a key the machine cannot use.
+    """
+    gen = torch.Generator().manual_seed(3)
+    foreign = dict(rng_snapshot(gen), cuda_rng=[torch.zeros(16, dtype=torch.uint8)])
+    before = torch.randperm(10, generator=gen)
+    gen.set_state(foreign["generator"])
+    restore_rng(foreign, gen)
     assert torch.equal(torch.randperm(10, generator=gen), before)
 
 

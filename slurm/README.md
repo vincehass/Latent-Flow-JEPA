@@ -107,6 +107,12 @@ Four things make that safe, and each is a line someone could leave out:
 * **The tail link is 20 minutes** (D-48). Phase 1 and phase 2 resume; the 100-episode evaluation
   does not, and a cached-phase-1 link needs 14.3 minutes. A chain of ten-minute links alone would
   finish phase 1 and then thrash forever in the episodes.
+* **A link with no time for the episodes stops once phase 1 is cached** (`--phase2-reserve`,
+  default 900 s, read against Slurm's own `SLURM_JOB_END_TIME`). So when phase 1 finishes at link 3
+  of 9, links 4–8 cost a minute each instead of ten, and the 20-minute tail does phase 2 and the
+  episodes with a full slot. The consequence to know: **only the tail link writes the record.** If
+  the tail is killed for some other reason, resubmit one more tail — everything before it is
+  cached, so it costs 20 minutes and not an hour.
 
 `scripts/pack_runs.py` applies the same arithmetic the other way: it asks how long the allocation
 has left and **does not start** an item it cannot finish, rather than starting it and losing it.

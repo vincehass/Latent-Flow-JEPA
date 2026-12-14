@@ -66,7 +66,7 @@ from latentflow.planners import (
     start_latents,
 )
 from latentflow.planners.train import TBTrainConfig, train_tb
-from latentflow.utils.checkpoint import Chaining, StopAfterStep
+from latentflow.utils.checkpoint import Chaining, StopAfterStep, seconds_left
 from latentflow.utils.config import apply_override, load_config
 from latentflow.utils.device import describe_device, get_device
 from latentflow.utils.results import anonymise_path, result_path, save_result, task_label
@@ -303,6 +303,11 @@ def main() -> None:
     ap.add_argument("--skip-if-done", action="store_true",
                     help="exit 0 without training if this run's result file already exists; for "
                          "the trailing links of a --dependency=afterany chain")
+    ap.add_argument("--phase2-reserve", type=float, default=900.0,
+                    help="seconds phase 2 and the 100 episodes are assumed to need. A chained "
+                         "link with less than this left after phase 1 stops rather than starting "
+                         "them: the episodes cannot be resumed. Default 900 = the 14.3 measured "
+                         "minutes of a cached run, rounded up. Only used with --checkpoint-dir")
     ap.add_argument("--graph-cache", default=None,
                     help="where scripts/prepare_graph.py put the graph and the start-state pool; "
                          "default $LF_GRAPH_CACHE, then $SCRATCH_DIR/graph_cache, then "
@@ -686,6 +691,19 @@ def main() -> None:
                                                      "train_end_point_relative", "wm_steps")
                              if k in metrics}}, indent=2))
         return
+
+    # Instruction 016 §3: do not START what this link cannot finish. Phase 1 is done and cached by
+    # here; phase 2 resumes, but the 100-episode evaluation does not, so a link that begins the
+    # episodes with eight minutes left spends its GPU and produces nothing, and the next link
+    # redoes all of it -- including phase 2, whose checkpoint a completed training clears. That is
+    # the thrash a chain of ten-minute links would otherwise fall into the moment phase 1 ends.
+    # Stopping costs nothing: the world model is in the cache, so the next link starts from it.
+    left = seconds_left() if chaining.enabled else None
+    if left is not None and left < args.phase2_reserve:
+        stage(f"phase 1 is done and cached, and this link has {left / 60:.1f} min left against "
+              f"the {args.phase2_reserve / 60:.1f} min phase 2 and the episodes need; stopping "
+              f"here so the next link starts them with a full slot")
+        return 0
 
     # VERIFY report 019 §3: phase 2 must not depend on whether phase 1 trained here or was
     # loaded from the shared cache. `train_world_model` advances the global torch RNG; a cache hit

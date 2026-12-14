@@ -16,6 +16,8 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   | 3 resumed chunks == one uninterrupted run, bit-exact on CPU | `tests/test_checkpoint_resume.py` (15 tests) and, through the real CLI with a real signal, `tests/test_run_end_to_end.py::test_a_run_killed_mid_phase_1_resumes_and_lands_on_the_same_numbers` |
   | move the 75 s of CPU setup out of the GPU job, cached to disk | `latentflow/envs/grn_cache.py` + `scripts/prepare_graph.py` (a CPU job); `run.py` reads it and records `extra.graph_cache` |
   | pack small planner runs | `scripts/pack_runs.py` + `slurm/fir_gpu_pack.sbatch`, which never *starts* an item it cannot finish |
+  | (not asked for, but needed by the above) a link that cannot finish the episodes stops once phase 1 is cached | `--phase2-reserve`, read against Slurm's own `SLURM_JOB_END_TIME`: without it, every link after phase 1 ends retrains phase 2 and dies in the episodes |
+  | (likewise) the world-model sweep as 20 chains | each `tune.config_index` gets its own checkpoint subdirectory and its own line in the spec, so two configurations of one method cannot resume each other |
   | cancel the pending jobs that cannot start | `scancel 10189796 10367140 10380929`, done 2026-12-14 |
 
   Two things the ruling did not specify and BUILD decided, both recorded as **D-48**: the tail link

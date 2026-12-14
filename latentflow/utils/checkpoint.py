@@ -30,6 +30,7 @@ quietly resuming a different configuration's weights.
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,7 @@ class TrainingState:
     generator: torch.Tensor | None
     torch_rng: torch.Tensor
     cuda_rng: list | None
+    mps_rng: object | None
     epoch_order: torch.Tensor | None
     batch_in_epoch: int
     history: list
@@ -68,6 +70,7 @@ class TrainingState:
             "generator": self.generator,
             "torch_rng": self.torch_rng,
             "cuda_rng": self.cuda_rng,
+            "mps_rng": self.mps_rng,
             "epoch_order": self.epoch_order,
             "batch_in_epoch": int(self.batch_in_epoch),
             "history": self.history,
@@ -80,12 +83,27 @@ def checkpoint_path(directory: str | Path, name: str = CHECKPOINT_NAME) -> Path:
     return Path(directory) / name
 
 
+def _mps_available() -> bool:
+    """MPS, carefully: `torch.mps` exists on builds where the backend does not."""
+    return bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
+                and hasattr(torch, "mps") and hasattr(torch.mps, "get_rng_state"))
+
+
 def rng_snapshot(generator: torch.Generator | None) -> dict:
-    """Everything that makes the next step reproducible, in one place."""
+    """Everything that makes the next step reproducible, in one place.
+
+    Three streams, because a run draws from three. The explicit `generator` is the one the
+    training loop shuffles with; `torch_rng` is the global CPU stream that module initialisation
+    and anything not handed a generator uses; and the device stream is what dropout and any
+    sampling inside the model draw from on an accelerator. Fir is CUDA, which is the stream that
+    matters for the chain; MPS is here so that a chained smoke run on the M1 is reproducible too
+    rather than silently losing one of its three streams.
+    """
     return {
         "generator": None if generator is None else generator.get_state().clone(),
         "torch_rng": torch.get_rng_state().clone(),
         "cuda_rng": (list(torch.cuda.get_rng_state_all()) if torch.cuda.is_available() else None),
+        "mps_rng": torch.mps.get_rng_state().clone() if _mps_available() else None,
     }
 
 
@@ -96,6 +114,27 @@ def restore_rng(snapshot: dict, generator: torch.Generator | None) -> None:
         torch.set_rng_state(snapshot["torch_rng"])
     if snapshot.get("cuda_rng") and torch.cuda.is_available():
         torch.cuda.set_rng_state_all(snapshot["cuda_rng"])
+    # A checkpoint written on one device and resumed on another simply has nothing to restore
+    # here; the device stream is the one part of the state that does not travel, which is why the
+    # device type is in the world-model cache key and in a run's record.
+    if snapshot.get("mps_rng") is not None and _mps_available():
+        torch.mps.set_rng_state(snapshot["mps_rng"])
+
+
+def seconds_left() -> float | None:
+    """How long this Slurm allocation has, or None outside one.
+
+    `SLURM_JOB_END_TIME` is set by the scheduler in epoch seconds, so it cannot drift out of step
+    with `--time` the way a flag passed by hand would. It exists so that a chained job can decline
+    to START work it cannot finish: phase 1 and phase 2 resume, but the 100-episode evaluation
+    does not, and a link that dies inside the episodes has produced nothing while its ten minutes
+    of GPU are spent. Outside a job there is no deadline and the answer is None, which every
+    caller reads as "go ahead".
+    """
+    raw = os.environ.get("SLURM_JOB_END_TIME", "").strip()
+    if not raw.isdigit():
+        return None
+    return float(raw) - time.time()
 
 
 def save_training_state(directory: str | Path, state: TrainingState,
