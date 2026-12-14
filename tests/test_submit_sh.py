@@ -6,6 +6,7 @@ submission exited 2. These tests run the script against a stub `sbatch`/`git` on
 throwaway copy of `slurm/`, so the repo's own `fir.env.local` is never read or written.
 """
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -620,6 +621,30 @@ def test_the_lumi_probe_files_its_record_away_from_the_h100s():
     # and the flag it relies on exists, with the H100's name still the default
     probe = (REPO / "scripts/probe_gpu_cost.py").read_text()
     assert 'ap.add_argument("--experiment", default="g1-gpu-cost-probe"' in probe
+
+
+def test_the_lumi_probe_runs_with_nothing_but_an_account():
+    """Every variable the probe hands its script has a default, so a bare submission works.
+
+    `set -u` holds inside the container, so an un-set variable is not a mild default-to-empty: it
+    aborts. The abort lands eight seconds after Slurm has committed a GCD to the job, with the
+    reason -- `METHOD: unbound variable` -- printed twenty lines below a `rocm-smi` dump that looks
+    like the real output. Jobs 24493264-24493266 died that way and were read as a GPU problem.
+
+    An account is the one thing the template cannot supply: a bare `sbatch` on LUMI lands in
+    `default_no_project`, whose MaxSubmit is 0, so it is refused at submission time rather than
+    after an allocation -- a failure that announces itself, which is why it is not covered here.
+    """
+    text = (REPO / "slurm/lumi_gpu_probe.sbatch").read_text()
+    body = text.split("singularity exec", 1)[1]
+    # every `$NAME` the container body reads, minus the ones the environment or Slurm provides
+    supplied = {"LUMI_SIF", "VENV", "PWD", "PYTHONPATH", "SCRATCH_DIR", "DET_FLAG"}
+    needed = {m for m in re.findall(r'\$\{?([A-Z_][A-Z0-9_]*)\}?', body)} - supplied
+    assert "METHOD" in needed, "the test is reading the wrong part of the template"
+    for name in sorted(needed):
+        assert re.search(rf'export [^\n]*\b{name}="\$\{{{name}:-', text), (
+            f"{name} reaches the container with no default, so a bare submission aborts under "
+            f"set -u after the GCD is allocated")
 
 
 # ------------------------------------------- the sha pin on a planner sweep (instruction 016 §6)

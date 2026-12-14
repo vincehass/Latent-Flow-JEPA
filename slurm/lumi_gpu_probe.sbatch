@@ -42,7 +42,12 @@ export LF_DEVICE=cuda
 export LF_WM_CACHE="${LF_WM_CACHE:-$FLASH_DIR/wm_cache}"
 mkdir -p "$LF_WM_CACHE"
 rocm-smi --showproductname --showdriverversion 2>/dev/null | head -20 || true
-export TASK="${TASK:-grn500}" METHOD WM_STEPS="${WM_STEPS:-500}" TB_STEPS="${TB_STEPS:-100}"
+# `METHOD` had no default here and `set -u` inside the container turns a missing one into
+# `METHOD: unbound variable` -- eight seconds after Slurm has handed over a GCD, with the real
+# reason twenty lines below a `rocm-smi` dump. Jobs 24493264-24493266 died that way. `lf_gfn` is
+# the only method with a phase 2 to time, so it is the only method this probe can mean.
+export TASK="${TASK:-grn500}" METHOD="${METHOD:-lf_gfn}" WM_STEPS="${WM_STEPS:-500}"
+export TB_STEPS="${TB_STEPS:-100}"
 export EPISODES="${EPISODES:-5}" DET="${DET:-0}" OVR="${OVR:-}"
 # A record path of its own, because `result_path` is (experiment, task, method, seed) and carries
 # no device: with the default name this probe lands on the H100's record and overwrites it, which

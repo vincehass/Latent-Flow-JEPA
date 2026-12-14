@@ -132,6 +132,15 @@ def anonymise_path(path: str | Path | None) -> str | None:
     # root nobody has thought of yet. Digits only, so a directory someone named `project_notes`
     # survives: it carries information and names no one.
     text = re.sub(r"project_\d+", "project_$PROJECT_ID", text)
+    # Fir spells the same allocation twice: `/project/<digits>` is the real directory and
+    # `/project/<name>` a symlink beside it, where `<name>` is the Alliance's RAPI shape --
+    # `def-`, `rrg-`, `ctb-` or `rpp-` and the sponsoring PI's name. Instruction 017 section 0
+    # puts the allocation *name* on the forbidden list next to the id, and the digits rule above
+    # cannot see it: a path that came in resolved is already numeric, but one taken from argv or
+    # from `$PWD` is not, and the oracle runs out of a worktree that is not `$PROJECT_DIR`, so no
+    # prefix fires either. The PI's name is the thing being kept out, so matching the four
+    # prefixes is enough to be specific -- no directory of ours is named `def-<something>`.
+    text = re.sub(r"/project/(?:def|rrg|ctb|rpp)-[A-Za-z0-9_.-]+", "/project/$ALLOCATION", text)
     return text
 
 

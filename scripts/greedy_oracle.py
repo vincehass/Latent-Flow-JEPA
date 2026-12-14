@@ -444,7 +444,11 @@ def main() -> None:
     cfg = load_config(ROOT / "configs/base.yaml", ROOT / f"configs/tasks/{args.task}.yaml",
                       overrides=args.overrides)
     path = pool_seeds(args, cfg) if args.pool else run_one_seed(args, cfg)
-    print(f"[greedy-oracle] wrote {path}")
+    # Anonymised, like `scripts/run.py`'s equivalent. This line gets pasted into BUILD reports,
+    # and on Fir the oracle runs out of a worktree that is not `$PROJECT_DIR`, so the raw path
+    # reads `/project/<allocation>/<user>/Latent-Flow-JEPA-wt-tau/...` -- the two things
+    # `prompts/BUILD.md` forbids most plainly, in a line written to be copied.
+    print(f"[greedy-oracle] wrote {anonymise_path(path)}")
 
 
 if __name__ == "__main__":

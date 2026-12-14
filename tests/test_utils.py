@@ -256,3 +256,40 @@ def test_the_world_model_cache_key_uses_the_same_captured_state(monkeypatch):
                                            "grad_clip": 1.0, "cosine_to_zero": False},
                             {}, 0, "cpu")
     assert spec["git"] == ["aaaaaaa", False]
+
+
+@pytest.mark.parametrize("allocation", ["def-someone", "rrg-someone-ad", "ctb-someone",
+                                        "rpp-someteam"])
+def test_a_record_never_carries_firs_allocation_by_name(allocation, monkeypatch):
+    """Fir names one allocation two ways, and only one of them was being masked.
+
+    `/project/<digits>` is the real directory; `/project/<name>` is a symlink beside it, and
+    instruction 017 section 0 forbids committing either. Whichever one a record carries is decided
+    by whether the path reached `anonymise_path` resolved: `scripts/check_sergio_parity.py` stores
+    a resolved SERGIO directory and so recorded the numeric form, which the digits rule caught --
+    but `scripts/greedy_oracle.py` prints the path it was handed, and the oracle runs out of a
+    worktree that is not `$PROJECT_DIR`, so neither the prefix substitution nor the digits rule
+    fires and the sponsoring PI's name went to the terminal ready to be pasted into a report.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    monkeypatch.setenv("USER", "someuser")
+    monkeypatch.delenv("PROJECT_DIR", raising=False)
+    monkeypatch.delenv("SCRATCH_DIR", raising=False)
+    masked = anonymise_path(f"/project/{allocation}/someuser/Latent-Flow-JEPA-wt-tau/results/x.json")
+    assert allocation not in masked
+    assert masked == "/project/$ALLOCATION/$USER/Latent-Flow-JEPA-wt-tau/results/x.json"
+
+
+def test_masking_the_allocation_name_does_not_eat_a_directory_that_merely_starts_with_def():
+    """The rule has to be narrow enough to leave real directory names alone.
+
+    `def` is a prefix of ordinary English words. The allocation shape always has a hyphen after
+    the four-letter tag, so requiring it keeps `project/definitions` -- a directory that carries
+    information and names nobody -- intact. Same argument as the `project_notes` case above.
+    """
+    from latentflow.utils.results import anonymise_path
+
+    assert anonymise_path("/project/definitions/cell_types.json") == \
+        "/project/definitions/cell_types.json"
+    assert anonymise_path("/data/project/defaults") == "/data/project/defaults"
