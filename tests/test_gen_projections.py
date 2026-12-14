@@ -56,3 +56,41 @@ def test_the_projection_scales_with_the_source_and_says_which_size_it_used():
 def test_the_graph_and_pool_cost_is_counted_once_per_seed_not_once_per_plan():
     with_overhead = _projections("singles", SPLIT, 500, 36.0, 36.0, 1.0)
     assert with_overhead["projected_cpu_h_per_seed"] == pytest.approx((500 + 72) / 3600)
+
+
+# ------------------------------------- the Main-2 array is sized against the split, not by hand
+def test_the_main2_array_covers_every_condition_exactly_once():
+    """`slurm/fir_main2_array.sbatch` hard-codes `--array=0-69`, `--n-plans 330` and 7 tasks a seed.
+
+    Those three numbers are only right for *this* split. If the holdout ever changes size, the
+    array would quietly stop short of the last pairs, or run tasks that write nothing, and the
+    evaluation set would be incomplete while every task still reported COMPLETED. So the template
+    is read and its arithmetic checked against the split, rather than trusted.
+    """
+    import re
+    from pathlib import Path
+
+    text = Path("slurm/fir_main2_array.sbatch").read_text()
+    array = re.search(r"#SBATCH --array=(\d+)-(\d+)", text)
+    assert array, "the template must declare its array range"
+    lo, hi = int(array.group(1)), int(array.group(2))
+    n_plans = int(re.search(r"--n-plans (\d+)", text).group(1))
+    tasks_per_seed = int(re.search(r"SEED=\$\(\( ID / (\d+) \)\)", text).group(1))
+    pair_shards = int(re.search(r'if \[ "\$K" -lt (\d+) \]', text).group(1))
+
+    assert (lo, hi) == (0, 69)
+    n_tasks = hi - lo + 1
+    n_seeds = n_tasks // tasks_per_seed
+    assert n_tasks % tasks_per_seed == 0, "the range must be a whole number of seeds"
+    assert n_seeds == 10, "ten run seeds"
+
+    single_shards = tasks_per_seed - pair_shards
+    pairs = plans_per_seed("held_out_pairs", SPLIT, 500)
+    singles = plans_per_seed("singles", SPLIT, 500)
+
+    # enough shards to reach the last condition...
+    assert pair_shards * n_plans >= pairs, f"{pair_shards} shards miss the last of {pairs} pairs"
+    assert single_shards * n_plans >= singles
+    # ...and not one shard more than needed, which would run a task that writes nothing
+    assert (pair_shards - 1) * n_plans < pairs
+    assert (single_shards - 1) * n_plans < singles
