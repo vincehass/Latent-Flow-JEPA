@@ -235,10 +235,12 @@ around Fir's queue collapse into one:
 |---|---|---|
 | `lumi_gpu.sbatch` | `one`, `seeds`, `chain` | `SEED`, or the array task id |
 | `lumi_gpu_pack.sbatch` | `pack` | several cached runs in one allocation |
+| `lumi_gpu_probe.sbatch` | `probe` | the cost probe behind the budget (instruction 017 §3) |
 | `lumi_cpu_array.sbatch` | `cpu` | partition `small` |
 
 `tune` and `cpu1` have **no LUMI template yet**; `submit.sh` refuses them with the name of the file
-it looked for rather than falling back to Fir's.
+it looked for rather than falling back to Fir's. `tune` is what instruction 017 §4's world-model and
+planner sweeps need, so it is the next template to write.
 
 ### SERGIO is not interchangeable between the clusters until it is checked
 

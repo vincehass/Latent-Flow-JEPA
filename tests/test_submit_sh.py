@@ -465,9 +465,10 @@ def test_the_cluster_flag_must_come_first(tmp_path):
     ("chain", ("main1", "grn500", "lf_gfn", "0", "1"), "lumi_gpu.sbatch"),
     ("pack", ("main1", "grn500", "lf_gfn:0 lf_cem:0"), "lumi_gpu_pack.sbatch"),
     ("cpu", ("python scripts/prepare_graph.py --task grn500 --seed", "0-9"), "lumi_cpu_array.sbatch"),
+    ("probe", ("grn500", "lf_gfn", "det"), "lumi_gpu_probe.sbatch"),
 ])
 def test_each_lumi_kind_submits_a_lumi_template(tmp_path, kind, args, template):
-    """Three templates serve five kinds on LUMI, because that partition grants hours where Fir
+    """Four templates serve six kinds on LUMI, because that partition grants hours where Fir
     granted ten minutes: the single run, the ten-seed array and a chain link are the same file.
     What must never happen is a `--cluster lumi` submission reaching a `fir_*` template -- it would
     load Fir's modules, read Fir's scratch and charge Fir's account."""
@@ -541,20 +542,26 @@ def test_the_lumi_templates_bill_one_eighth_of_a_node(tmp_path):
         assert "#SBATCH --mem=60G" in text, name
 
 
-@pytest.mark.parametrize("name", ["lumi_gpu.sbatch", "lumi_gpu_pack.sbatch", "lumi_cpu_array.sbatch"])
+@pytest.mark.parametrize("name",
+                         sorted(q.name for q in (REPO / "slurm").glob("lumi_*.sbatch")))
 def test_the_lumi_templates_exec_python_so_slurm_can_signal_it(name):
     """VERIFY report 031 note 1. Slurm's `--signal=B:` reaches the batch *shell*, and a shell
     defers a signal until its foreground child exits, so run.py's SIGUSR1 handler never fired: the
     link stopped cleanly only because SIGTERM at the kill does the same thing, with no warning at
     all. On LUMI there are two shells between Slurm and Python -- the batch shell and the one
     inside `singularity exec` -- so both must be replaced.
+
+    Parametrised over the directory rather than a list of names: the Fir version of this was first
+    fixed in the two templates anyone had thought about, and job 10369408 then failed in a third.
+    A template added later must not be able to miss this.
     """
     text = (REPO / "slurm" / name).read_text()
     assert "exec singularity exec" in text, name
     assert text.count("\n  exec ") >= 1, f"{name} does not exec inside the container"
 
 
-@pytest.mark.parametrize("name", ["lumi_gpu.sbatch", "lumi_gpu_pack.sbatch", "lumi_cpu_array.sbatch"])
+@pytest.mark.parametrize("name",
+                         sorted(q.name for q in (REPO / "slurm").glob("lumi_*.sbatch")))
 def test_no_lumi_template_hard_codes_an_account_or_a_project_id(name):
     """The id is the secret (instruction 017 s0). It is passed as --account from submit.sh, which
     reads it from the git-ignored .env.local, and it must not be written in a committed file --
