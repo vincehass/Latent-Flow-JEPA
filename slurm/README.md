@@ -313,6 +313,23 @@ the remedy is already in place and does not depend on it.
 * All ten GRN-500 graphs are prepared on Fir (`slurm/submit.sh cpu "python scripts/prepare_graph.py
   --task grn500 --seed" 0-9`, job 10609659, 10/10 COMPLETED in ~41 s each) and the cache is copied
   to LUMI, so LUMI only ever consumes.
+#### Prepared graphs last exactly one commit
+
+The graph cache key includes the commit (`graph_spec` puts `git_state_at_import()` in the spec), so
+**every commit invalidates all ten prepared graphs**. Measured, not inferred: the graphs prepared at
+`920abde` are keyed `568c4d81…`, and the same seed at `5a8bc9e` asks for `0162c10b…`.
+
+That is the right key -- a change to the builder must not be served a graph built by the old one --
+and re-preparing is ~41 CPU-seconds a seed, so about seven CPU-minutes for all ten. What it means
+is a sequencing rule rather than a cost:
+
+> **Prepare the graphs at the commit the runs will use, after the code is frozen, not before.**
+
+Before `--require-graph-cache` the consequence of forgetting was a LUMI run building its own graph
+and saying so in one line of a log. Now it is a refusal naming the seed and the command to fix it.
+That is the whole reason the flag is worth having: the stale-cache case is not exotic, it is what
+any ordinary commit produces.
+
 * `scripts/run.py --require-graph-cache` makes a **miss fatal**, and every LUMI template passes it.
   Without it a miss builds the graph locally and says so in one line of a log: the cache key carries
   the commit, so one ordinary commit turns every prepared graph into a miss, which makes "build it

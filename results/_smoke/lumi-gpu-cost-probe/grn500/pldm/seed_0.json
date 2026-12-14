@@ -1,0 +1,205 @@
+{
+  "config": {
+    "baseline": {
+      "alpha": 4.0,
+      "beta": 6.9,
+      "delta": 0.75,
+      "explore_mix": 0.1,
+      "iterations": 4,
+      "n_samples": 500,
+      "omega": 0.0,
+      "sigma": 5.0,
+      "temperature": 0.0025
+    },
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "execution": [
+        "S"
+      ],
+      "external": true,
+      "name": "pldm",
+      "source": "sobal2025pldm"
+    },
+    "planner": {
+      "log_reward_per_gene": true
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20,
+      "validation_episodes": 50,
+      "validation_seed": 54321
+    },
+    "results_root": "results",
+    "search_space": {
+      "baseline.alpha": [
+        2.2,
+        4.0,
+        26.2,
+        54.5
+      ],
+      "baseline.beta": [
+        0.5,
+        6.9,
+        12.0,
+        15.5
+      ],
+      "baseline.delta": [
+        0.1,
+        0.24,
+        0.75,
+        8.1
+      ],
+      "baseline.explore_mix": [
+        0.0,
+        0.1,
+        0.3
+      ],
+      "baseline.omega": [
+        0.0,
+        0.58,
+        5.4
+      ],
+      "baseline.temperature": [
+        0.0025,
+        0.005,
+        0.05,
+        0.5
+      ]
+    },
+    "seed": 0,
+    "task": {
+      "compositional_holdout_pairs": 1650,
+      "expert_fraction": 0.5,
+      "hill_range": [
+        2,
+        4
+      ],
+      "horizon": 5,
+      "mean_in_degree": 4,
+      "micro_steps": 1000,
+      "n_cells": 32,
+      "n_genes": 500,
+      "n_train_plans": 30000,
+      "n_val_plans": 5000,
+      "name": "grn500",
+      "split_file": "data/splits/grn500_compositional.npz"
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": null,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "info_lambda": 0.0,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "variance_head": false,
+      "vc_gamma": 0.0
+    }
+  },
+  "config_hash": "71e98c3102b7",
+  "created": "2026-12-14T19:46:58+0200",
+  "device": "cuda:AMD Instinct MI250X",
+  "experiment": "lumi-gpu-cost-probe",
+  "extra": {
+    "budget": {
+      "eval_episodes": 100,
+      "planner_steps": 0,
+      "seeds": 10,
+      "world_model_steps": 20000
+    },
+    "determinism": null,
+    "probe_git_dirty": false,
+    "probe_git_sha": "5a8bc9ea6884a7990b717e2f499578bf6eb8268c",
+    "probe_record_device": "cuda:AMD Instinct MI250X",
+    "projection": {
+      "fixed_overhead_seconds": 79.52448105812073,
+      "is_projection": true,
+      "measured": {
+        "episodes": 5,
+        "eval_seconds": 49.3185338973999,
+        "phase2_seconds": 0.0003559589385986328,
+        "plan_seconds_median": 0.008329055501235416,
+        "wm_seconds": 9.158252954483032,
+        "wm_steps": 500
+      },
+      "phase2_scales_with_the_budget": false,
+      "projected_eval_seconds": 986.3706779479979,
+      "projected_gpu_h_all_seeds": 3.978404536512163,
+      "projected_gpu_h_all_seeds_without_phase1": 2.960820874902937,
+      "projected_gpu_h_per_seed": 0.3978404536512163,
+      "projected_gpu_h_per_seed_without_phase1": 0.2960820874902937,
+      "projected_phase1_seconds": 366.33011817932135,
+      "projected_phase2_seconds": 0.0003559589385986328,
+      "projected_seconds_per_seed": 1432.2256331443787,
+      "projection_basis": "per-step cost measured over 500 phase-1 and 100 phase-2 steps and 5 episodes, scaled to the configured 20000/0 steps and 100 episodes. Assumes the per-step cost does not drift with the step count. Excludes queue time. Job 10189796 is the end-to-end check.",
+      "seconds_per_eval_episode": 9.86370677947998,
+      "seconds_per_planner_step": 0.0,
+      "seconds_per_world_model_step": 0.018316505908966066,
+      "shared_world_model_assumed": true,
+      "tb_steps_run": 100
+    }
+  },
+  "git_dirty": false,
+  "git_sha": "5a8bc9ea6884a7990b717e2f499578bf6eb8268c",
+  "host": "nid005062",
+  "index_kind": "seed",
+  "method": "pldm",
+  "metrics": {
+    "fixed_overhead_seconds": 79.52448105812073,
+    "is_projection": true,
+    "phase2_scales_with_the_budget": false,
+    "projected_eval_seconds": 986.3706779479979,
+    "projected_gpu_h_all_seeds": 3.978404536512163,
+    "projected_gpu_h_all_seeds_without_phase1": 2.960820874902937,
+    "projected_gpu_h_per_seed": 0.3978404536512163,
+    "projected_gpu_h_per_seed_without_phase1": 0.2960820874902937,
+    "projected_phase1_seconds": 366.33011817932135,
+    "projected_phase2_seconds": 0.0003559589385986328,
+    "projected_seconds_per_seed": 1432.2256331443787,
+    "seconds_per_eval_episode": 9.86370677947998,
+    "seconds_per_planner_step": 0.0,
+    "seconds_per_world_model_step": 0.018316505908966066,
+    "shared_world_model_assumed": true,
+    "tb_steps_run": 100
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": "24493744",
+  "task": "grn500",
+  "wall_time_s": 143.04963755607605
+}
