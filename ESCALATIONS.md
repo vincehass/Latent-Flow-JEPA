@@ -33,6 +33,38 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   per-step rate, biased high by warm-up, which is the safe direction for a budget. If it lands, the
   phase-1 GPU rate instruction 015 §3 asks for can be reported from 10-minute slices while this
   escalation is open.
+
+  **It landed.** Job 10489063 waited about **15 minutes** and ran, on an H100 — the first GPU job of
+  this project to run since 2026-12-11. So the queue is not closed; it is closed to anything longer
+  than about ten minutes. The relationship is monotone and measured, all these jobs standing against
+  the same share within 36 hours of each other:
+
+  | time limit asked | wait |
+  |---|---|
+  | **10 min** | **~15 min → RAN** |
+  | 20 min | 2.6 h, still pending |
+  | 2 h | 13.9 h, still pending |
+  | 3 h | 11.3 h, still pending |
+  | 8 h | 33.7 h, still pending |
+
+  (The one job that ran before this, on 2026-12-11, also asked for 10 minutes — and waited 2 h 38 m,
+  which is exactly where the 20-minute request now sits.)
+- **What that changes, and what it does not.** §3's number now exists: 0.2044 s per phase-1 step on
+  an H100, so **1.373 GPU-h for a seed that trains its own world model and 0.238 GPU-h for one that
+  reads the cache** (`docs/BUDGET.md`, record
+  `results/_smoke/g1-gpu-cost-probe/grn500/lf_gfn/seed_0.json`). The same number prices the blockage
+  exactly: **phase 1 is 68 minutes of H100 time and the queue admits ten-minute jobs**, so no
+  world-model training fits a slot that starts, and neither does a cached planner run at 14 minutes.
+  The arithmetic of the plan was never the problem — 13.7 GPU-h for ten seeds of one method is
+  trivial against any allocation. It is entirely a scheduling problem.
+- **A second recommendation, now that the shape of the blockage is known.** If priority cannot be
+  had, the fallback is to make phase 1 **resumable**: checkpoint optimiser and RNG state so a
+  20,000-step training runs as nine or ten eight-minute jobs, each picking up where the last
+  stopped. BUILD can build this — it changes no pre-registered element, only how a run is spread
+  over slots — but it is not free: a resumed run must be shown bit-identical to an unresumed one, or
+  every clean record in the paper rests on an untested claim that resumption is exact. BUILD is not
+  starting it unasked, because an allocation with priority makes it unnecessary and the same days
+  would otherwise go into the experiments themselves.
 - **What it blocks.** Every GPU item in the plan: the world-model tuning sweep (20 tasks, 1 of
   which is queued), the G1 pilot, Main-1's 900 runs, Main-3, and the phase-1 GPU rate instruction
   015 §3 asks BUILD to report — which cannot be reported because no phase-1 training has ever
