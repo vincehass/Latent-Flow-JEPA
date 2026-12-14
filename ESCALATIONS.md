@@ -22,6 +22,35 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   are ~142 CPU-h **in series**, which no queue slot fits, so the oracle plans episodes in parallel
   (`--workers`); episodes are independent and seeded per index, and a test pins parallel output
   bit-identical to serial.
+- **The three measurements instruction 015 §2 asked for, now made** (job 10475801, COMPLETED 30:40,
+  `git_dirty: false` at `1730504`, record
+  `results/grn500-oracle-cost/GRN-500/greedy_oracle/seed_0.json`). GRN-500, 500 genes, 32 cells,
+  5 × 1,000 micro-steps, on a Fir compute node:
+
+  | plan source | CPU-s per plan | × uniform | 17,500 expert plans × 11 seeds |
+  |---|---|---|---|
+  | uniform (what is generated today) | 3.43 | 1× | **184 CPU-h** |
+  | best-of-k shooting expert, k = 10 | 34.45 | **10.04×** | **1,842 CPU-h** |
+  | D-29's greedy oracle | 1,755.30 | **511×** | **93,860 CPU-h** |
+
+  Two things follow, and the second is the one part 3 turns on.
+  1. **τ's calibration is affordable and the 200-episode size stands.** At 0.488 CPU-h per episode,
+     200 × 10 projects to **975 CPU-h**, under instruction 015 §1's 2,000-CPU-h threshold, so the
+     50-episode fallback is not triggered and needs no DEVIATIONS entry. Fir is 1.45× faster per
+     candidate than the local measurement this was first projected from.
+  2. **The greedy oracle cannot be the data generator.** 93,860 CPU-h is **47× the entire
+     2,000-CPU-h go-ahead of ruling 002 §3**, and about 23× everything spent on GRN-500 data so
+     far. It is not a question of scheduling: there is no budget at which 17,500 greedy plans per
+     seed happen. τ needs 2,000 greedy episodes and the data would need 192,500, which is the whole
+     difference — the oracle is affordable as a *calibration* and not as a *generator*.
+  So if the expert half is to exist at all, the cheaper expert is the only candidate, and
+  instruction 015 §2's "k chosen so it costs no more than about 10× a uniform plan" lands exactly
+  on **k = 10, measured at 10.04×**. BUILD still proposes no answer to part 3 — whether a best-of-10
+  shooting expert is an "expert" in `app:tasks`'s sense is a question about the paper's claims, not
+  about compute, and `latentflow/envs/maze2d.py` and `pusht.py` already say in so many words that
+  their goal-directed generators are "a data-coverage device, not an optimality oracle". What is
+  now settled is only that one of the two options costs 47× the allocation and the other costs 1,842
+  CPU-h.
 - **Part 3 (the expert half of the training data) remains OPEN and is Vincent's.** Instruction 015
   §2: it changes what every world model in the paper trains on, so no shard is to be regenerated or
   deleted until the ruling arrives, and the final 10-seed world-model training does not start. The
