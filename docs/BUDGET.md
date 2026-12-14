@@ -13,6 +13,24 @@ The appendix figures are *upper bounds* from the preliminary per-run budgets (5 
 
 Two things follow, and the second is a correction to the sentence above. (a) In the final runs the saving is the 80 % the plan assumes — one world model per seed, five methods reading it. (b) **The tuning sweep shares essentially nothing, by construction**: each method draws its own 20 configurations (the sampler seed is a function of (method, task), D-36) and each configuration runs at its own seed 100+j, so no two tuning runs ask for the same world model except by coincidence. The saving is in the final runs only, and the final-run figure assumes the five methods end up tuned to the **same** `world_model` block — which the protocol does not guarantee, since each tunes its own. `scripts/wm_cache_plan.py --final --selected-root …` recomputes it from the real `selected.json` files once the tuning cells finish, and that is the number to re-plan against. Whether the five LF methods should share **one** tuned world model (LF's selection, as BUILD report 017 §6 item 2 raises for LF-Shoot) is a protocol question for ORCHESTRATOR: if they do, the 40 stands; if they do not, it falls towards 0 and the GRN-500 main-run budget rises by up to 4× the phase-1 cost per seed.
 
+## The GRN-500 GPU rate, measured (instruction 015 §3)
+
+**Job 10489063, 2026-12-14, H100 80GB, record `results/_smoke/g1-gpu-cost-probe/grn500/lf_gfn/seed_0.json`, `git_dirty: false` at `3b07e5e`.** The first GPU job of this project to run since 2026-12-11 (ESC-011), and the first phase-1 training ever timed on Fir.
+
+| what | measured | × the pre-registered budget | projected |
+|---|---|---|---|
+| phase-1 (world-model) step | **0.2044 s** | 20,000 steps | **4,088 s = 1.136 GPU-h** |
+| phase-2 (planner) step | 0.1519 s | 2,000 steps | 304 s = 0.084 GPU-h |
+| evaluation episode | 4.770 s | 100 episodes | 477 s = 0.133 GPU-h |
+| fixed overhead (data load, graph, start pool) | 75.0 s | once per run | 0.021 GPU-h |
+| **one seed, world model trained** | | | **1.373 GPU-h** |
+| **one seed, world model from the cache** | | | **0.238 GPU-h** |
+| **ten seeds of one method, sharing a world model** | | | **13.73 GPU-h** |
+
+Against the appendix's 5 h per GRN-500 run on a V100, an H100 run that trains its own world model is **1.37 h** — 3.6× under the bound, which is the direction D-1 expected from the GPU change. Two caveats the number carries and the record states: the per-step cost is measured over **60** phase-1 and **20** phase-2 steps, so warm-up is amortised over few steps and the rate is biased **high** (the safe direction for a budget); and `phase2_scales_with_the_budget: true` means the planner cost was confirmed proportional to its step count rather than assumed.
+
+The 75 s of fixed overhead is CPU work — loading plans, building the SERGIO graph, integrating the start pool — done while holding an H100 idle. At 1.37 GPU-h a run it is 1.5 %, but on a cache hit it is 9 % of the run, and for the planner sweeps it is the one piece of a run that could be moved off the GPU.
+
 | Exp | Stated upper bound | Derived (not in paper) | Planned after pilot | Used | Status |
 |---|---|---|---|---|---|
 | Main-1 | 900 | — | | 0 | |
