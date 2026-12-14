@@ -1,0 +1,40 @@
+{
+  "config": {
+    "controls": "real GRN-500 unperturbed population",
+    "decision": "D-38 option (a), instruction 013",
+    "fdr": 0.05,
+    "graph_seed": 1,
+    "n_cells": 32,
+    "n_genes": 500
+  },
+  "config_hash": "e8a8d59a74e7",
+  "created": "2026-12-14T04:54:48+0200",
+  "device": "cpu",
+  "experiment": "de-f1-threshold",
+  "git_dirty": false,
+  "git_sha": "56213987a4ed83d205cb393c93c10d6c64941cff",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "option_a_predicted_mean_plus_control_residuals_real_controls_graph1",
+  "metrics": {
+    "control_mean_median": 7.412088061459029,
+    "control_spread_max": 5.16027350875322,
+    "control_spread_median": 3.009367546154965,
+    "control_spread_min": 0.7330274167508452,
+    "n_cells": 32.0,
+    "n_genes": 500.0,
+    "n_genes_with_no_control_spread": 0.0,
+    "p_value_floor": 6.211923275036751e-12,
+    "saturation_shift_sd": 2.1000000000000014,
+    "threshold_sd_100_responding": 0.7121506061666878,
+    "threshold_sd_1_responding": 0.8649982476345031,
+    "threshold_sd_25_responding": 0.7701538107867236,
+    "threshold_sd_500_responding": 0.5378224298765417,
+    "threshold_sd_5_responding": 0.8649982476345031
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "GRN-500",
+  "wall_time_s": 42.97652196884155
+}
