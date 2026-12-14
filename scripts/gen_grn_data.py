@@ -197,6 +197,33 @@ def enumerated_plan(source: str, idx: int, comp, n_genes: int, horizon: int):
     raise ValueError(f"unknown source {source!r}")
 
 
+def plans_per_seed(source: str, comp, n_genes: int) -> int:
+    """How many plans one seed of `source` actually holds.
+
+    The uniform stream is `app:tasks`'s 30,000 + 5,000. An enumerated evaluation source is as long
+    as the thing it enumerates: the split's held-out pairs, or one plan per gene.
+    """
+    if source == "uniform":
+        return TRAIN_PLANS + VAL_PLANS
+    if source == "singles":
+        return int(n_genes)
+    if source == "held_out_pairs":
+        if comp is None:
+            raise ValueError("held_out_pairs needs the split to know how many pairs there are")
+        return int(comp.n_held_out)
+    raise ValueError(f"unknown source {source!r}")
+
+
+def _projections(source: str, comp, n_genes: int, cpu_graph_s: float, cpu_pool_s: float,
+                 cpu_s_per_plan: float) -> dict:
+    """Per-seed and 10-seed CPU-hour projections for `source`, named so they cannot be confused."""
+    n = plans_per_seed(source, comp, n_genes)
+    per_seed = (cpu_graph_s + cpu_pool_s + n * cpu_s_per_plan) / 3600.0
+    return {"projected_plans_per_seed": n,
+            "projected_cpu_h_per_seed": per_seed,
+            "projected_cpu_h_all_10_seeds": 10 * per_seed}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mode", choices=["pilot", "data"], default="pilot")
@@ -314,14 +341,24 @@ def main() -> int:
         "log_reward_max": float(np.max(log_rewards)),
         "bytes_per_plan_stored": float(plans_arr.itemsize * args.horizon
                                        + 2 * ends_arr.itemsize * args.n_genes),
-        # a seed needs 35,000 *admissible* plans, so the raw stream must be longer (D-22)
-        "admissible_fraction": n_rolled / max(args.n_plans, 1) if comp is not None else 1.0,
+        # a seed needs 35,000 *admissible* plans, so the raw stream must be longer (D-22). Only
+        # the uniform stream has an admissible fraction: an enumerated source skips nothing and
+        # merely stops when the shard runs past the end of its list, so `n_rolled / n_plans` there
+        # is "how much of the last shard was in range" wearing the name of a rejection rate --
+        # 0.515 on the singles shard that covers 170 of 330 indices. Absent rather than misread.
+        **({"admissible_fraction": n_rolled / max(args.n_plans, 1) if comp is not None else 1.0}
+           if args.source == "uniform" else
+           {"enumerated_conditions_written": n_rolled,
+            "enumerated_indices_past_end": args.n_plans - n_rolled}),
         "n_cells": args.n_cells,
-        # projections: one graph per seed, 30,000 train + 5,000 validation plans, 10 seeds
-        "projected_cpu_h_per_seed": (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
-                                     * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
-        "projected_cpu_h_all_10_seeds": 10 * (cpu_graph_s + cpu_pool_s + (TRAIN_PLANS + VAL_PLANS)
-                                              * cpu_plans_s / max(n_rolled, 1)) / 3600.0,
+        # Projections, and they are the *source's* own size. The uniform stream's seed is 30,000
+        # train + 5,000 validation plans; an enumerated evaluation source is the conditions the
+        # split actually holds, which is 1,650 held-out pairs or 500 single genes -- a seed of
+        # Main-2 is 2,150 conditions, not 35,000. Projecting 35,000 for it reported **344 CPU-h**
+        # for a set that costs 22 (job 10469361_0), and a record that carries a number looking
+        # like this job's cost and is 15x it is how a wrong figure reaches a budget row.
+        **_projections(args.source, comp, args.n_genes, cpu_graph_s, cpu_pool_s,
+                       cpu_plans_s / max(n_rolled, 1)),
     }
     if traces:
         metrics.update(convergence_curve(np.asarray(traces)))
