@@ -74,6 +74,17 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   So the order effect is **0.3 % of the noise floor** and **0.15 % of the set effect**, and the
   start effect is exactly zero to machine precision — for start states differing by twice the norm
   of `o_0` itself.
+- **Checked on three graphs, not one**, before raising this. Same construction, graph seeds 0, 1 and
+  2, each with its own plan and target:
+
+  | graph | `‖x_T‖` | start gap at `o_0` → at `x_T` | order | noise | order / noise |
+  |---|---|---|---|---|---|
+  | 0 | 168.8 | 116.4 → **0.000000** | 0.043 | 16.64 | 0.003 |
+  | 1 | 170.1 | 118.7 → **0.000000** | 0.021 | 17.15 | 0.001 |
+  | 2 | 168.3 | 117.3 → **0.000000** | 0.205 | 17.20 | 0.012 |
+
+  The start state is forgotten exactly on every graph; the order effect ranges over 0.1–1.2 % of the
+  noise floor. This is the dynamics, not a draw.
 - **Why.** The relaxation is exponential with a half-life of about 100 micro-steps, and the horizon
   spans 5,000. One action, same noise, measured on the same graph:
 
