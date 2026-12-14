@@ -41,6 +41,12 @@ nvidia-smi --query-gpu=name,memory.total --format=csv
 # pack_runs.py refuses anything else before it starts a single run.
 ARGS=()
 for ITEM in ${ITEMS:?set ITEMS="method:seed method:seed ..."}; do ARGS+=(--item "$ITEM"); done
-python scripts/pack_runs.py --experiment "$EXP" --task "${TASK:-grn500}" \
+# `exec`, not a plain call: VERIFY report 031 note 1. Slurm's --signal=B: reaches the batch
+# *shell*, and a shell defers a signal until its foreground child exits, so run.py's SIGUSR1
+# handler never fired and the 60-second warning was thrown away -- the link only stopped cleanly
+# because SIGTERM at the kill does the same thing, with no warning at all. exec replaces the
+# shell with Python, which makes Python the process Slurm signals. BUILD's CLI test passed
+# because it sent SIGUSR1 to Python directly. Nothing after this line runs, by design.
+exec python scripts/pack_runs.py --experiment "$EXP" --task "${TASK:-grn500}" \
   "${ARGS[@]}" --reserve "${RESERVE:-900}" \
   --checkpoint-root "$SCRATCH_DIR/state" ${OVR:+$OVR}

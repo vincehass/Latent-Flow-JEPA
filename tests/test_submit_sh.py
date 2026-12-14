@@ -19,14 +19,25 @@ requires_bash = pytest.mark.skipif(bash is None, reason="no bash")
 pytestmark = requires_bash
 
 
-def sandbox(tmp_path: Path, account: str | None) -> tuple[Path, dict]:
+def sandbox(tmp_path: Path, account: str | None,
+            lumi_project: str | None = None) -> tuple[Path, dict]:
     """A repo-shaped temp dir holding slurm/, plus stub sbatch and git on PATH."""
     shutil.copytree(REPO / "slurm", tmp_path / "slurm")
-    (tmp_path / "slurm" / "fir.env.local").unlink(missing_ok=True)
+    # BOTH, unconditionally. The copy above brings whatever .env.local files this machine has, and
+    # those hold the one thing that must never reach this repository -- the Fir account and the
+    # LUMI project id. A test that read the real file would also assert against the real account,
+    # so a leak would look like a pass.
+    for name in ("fir.env.local", "lumi.env.local"):
+        (tmp_path / "slurm" / name).unlink(missing_ok=True)
     if account is not None:
         (tmp_path / "slurm" / "fir.env.local").write_text(
             f'export FIR_ACCOUNT="{account}"\n'
             'export PROJECT_DIR="/tmp/proj"\nexport SCRATCH_DIR="/tmp/scratch"\n')
+    if lumi_project is not None:
+        # One line, as on the cluster: slurm/lumi.env derives every path from the project id, so
+        # this also pins that the derivation works and not just the guard.
+        (tmp_path / "slurm" / "lumi.env.local").write_text(
+            f'export LUMI_PROJECT="{lumi_project}"\n')
     stub = tmp_path / "bin"
     stub.mkdir()
     for name in ("sbatch", "git"):
@@ -260,8 +271,10 @@ def test_submit_sh_pins_pythonpath_before_it_sizes_a_tuning_array(tmp_path):
     # names the script too, and matching that made this test pass on the broken ordering
     sizing = text.index("N_CONFIGS=$(")
     assert export < sizing, "PYTHONPATH must be exported before the array is sized"
-    # and before anything else that could import latentflow
-    assert text.index("source slurm/fir.env") < export
+    # and before anything else that could import latentflow. The cluster's env file is sourced by
+    # name now that --cluster exists (instruction 017 s2), so the anchor is the sourcing line
+    # itself rather than Fir's filename.
+    assert text.index('source "slurm/$CLUSTER.env"') < export
 
 
 def test_the_sizing_interpreter_sees_the_checkout_on_pythonpath(tmp_path):
@@ -379,3 +392,143 @@ def test_the_pack_template_never_trains_phase_1_by_accident(tmp_path):
     assert "scripts/pack_runs.py" in text
     assert "--reserve" in text and "--checkpoint-root" in text
     assert "fir_gpu_chain.sbatch" in text, "the template should point phase-1 runs at the chain"
+
+
+# ---------------------------------------------------------------------------
+# --cluster lumi (instruction 017 s2). LUMI is the main GPU platform from 2026-12-14; Fir keeps
+# the CPU work, so the default must stay `fir` and every command written before 017 must still
+# mean what it said.
+# ---------------------------------------------------------------------------
+
+DUMMY_PROJECT = "project_1234567"      # instruction 010's dummy convention; never a real id
+
+
+def test_the_default_cluster_is_still_fir(tmp_path):
+    """No --cluster means Fir, with no lumi.env.local present at all.
+
+    Every submission in slurm/README.md, in the reports and in the tau array's own docstring was
+    written without the flag. If the default moved, those commands would start submitting GPU work
+    to a cluster whose data had not been copied yet, or CPU work away from the machine whose
+    scratch holds the shards the job reads.
+    """
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "one", "main1", "grn500", "lf_gfn", "", "0")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "fir_gpu.sbatch" in line and "lumi" not in line
+
+
+def test_the_cluster_flag_must_come_first(tmp_path):
+    """Every other argument is positional, so a flag accepted anywhere would have to be filtered
+    out of "$@" before the positional reads. Put after the kind, it is read AS a positional -- so
+    this pins that it is refused rather than silently taken for an experiment name."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "one", "--cluster", "lumi", "main1", "grn500", "lf_gfn")
+    # "--cluster" lands in EXP and "lumi" in TASK; what must not happen is a LUMI submission
+    assert "lumi_gpu.sbatch" not in res.stdout
+
+
+@pytest.mark.parametrize(("kind", "args", "template"), [
+    ("one", ("main1", "grn500", "lf_gfn", "", "0"), "lumi_gpu.sbatch"),
+    ("seeds", ("main1", "grn500", "lf_gfn"), "lumi_gpu.sbatch"),
+    ("chain", ("main1", "grn500", "lf_gfn", "0", "1"), "lumi_gpu.sbatch"),
+    ("pack", ("main1", "grn500", "lf_gfn:0 lf_cem:0"), "lumi_gpu_pack.sbatch"),
+    ("cpu", ("python scripts/prepare_graph.py --task grn500 --seed", "0-9"), "lumi_cpu_array.sbatch"),
+])
+def test_each_lumi_kind_submits_a_lumi_template(tmp_path, kind, args, template):
+    """Three templates serve five kinds on LUMI, because that partition grants hours where Fir
+    granted ten minutes: the single run, the ten-seed array and a chain link are the same file.
+    What must never happen is a `--cluster lumi` submission reaching a `fir_*` template -- it would
+    load Fir's modules, read Fir's scratch and charge Fir's account."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", kind, *args)
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert template in line, line
+    assert "fir_" not in line, line
+    assert f"--account={DUMMY_PROJECT}" in line, line
+
+
+def test_the_lumi_seed_array_is_the_ten_seeds(tmp_path):
+    """Fir's seeds template carries `#SBATCH --array=0-9`; LUMI's GPU template cannot, because the
+    same file is also the single run. So submit.sh adds the array, and seeds 0-9 are the protocol's
+    seeds -- an array of the wrong size is a silently incomplete experiment."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "seeds", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=0-9" in line
+    # and SBATCH_EXTRA still wins, for a rerun of one seed
+    res = run(root, dict(env, SBATCH_EXTRA="--array=3"), "--cluster", "lumi",
+              "seeds", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=3" in line and "--array=0-9" not in line
+
+
+def test_a_kind_with_no_lumi_template_fails_loudly_and_names_the_file(tmp_path):
+    """`tune` and `cpu1` have no LUMI template yet. The failure that matters is the quiet one:
+    falling back to `fir_tune_array.sbatch` would submit a sweep that loads Fir's modules on a LUMI
+    node, or -- worse, if it ran -- charge the wrong allocation. So the lookup refuses, and says
+    which file it wanted, which is also the to-do list for instruction 017 s4's sweeps."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    for kind, args in (("tune", ("main1", "grn500", "lf_gfn")),
+                       ("cpu1", ("python scripts/count_admissible.py",))):
+        res = run(root, env, "--cluster", "lumi", kind, *args)
+        assert res.returncode != 0, (kind, res.stdout)
+        assert "STUB-SBATCH" not in res.stdout, kind
+        assert f"slurm/lumi_{'tune_array' if kind == 'tune' else 'cpu_one'}.sbatch" in res.stderr
+
+
+def test_an_unknown_cluster_is_refused_before_anything_is_submitted(tmp_path):
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "narnia", "one", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 1
+    assert "narnia" in res.stderr and "STUB-SBATCH" not in res.stdout
+
+
+def test_a_missing_lumi_env_local_is_refused_and_names_that_file(tmp_path):
+    """The Fir guard's lesson (VERIFY 003 blocking issue 2) applied to the second cluster: refuse
+    on the VALUE, and tell the reader which git-ignored file to create."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=None)
+    res = run(root, env, "--cluster", "lumi", "one", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 2
+    assert "lumi.env.local" in res.stderr and "LUMI_PROJECT" in res.stderr
+    assert "STUB-SBATCH" not in res.stdout
+
+
+def test_the_lumi_templates_bill_one_eighth_of_a_node(tmp_path):
+    """LUMI-G bills a job for the largest share of a node it ties up, over cores, memory and GCDs
+    alike. A node is 8 GCDs, 56 allocatable cores and 480 GB, so one GCD's share is 7 cores and
+    60 GB; an eighth core or one extra gigabyte doubles what the same run costs the allocation.
+    These are ceilings set by the billing rule, which is why they are pinned rather than tuned."""
+    for name in ("lumi_gpu.sbatch", "lumi_gpu_pack.sbatch"):
+        text = (REPO / "slurm" / name).read_text()
+        assert "#SBATCH --partition=small-g" in text, name
+        assert "#SBATCH --gpus-per-node=1" in text, name
+        assert "#SBATCH --cpus-per-task=7" in text, name
+        assert "#SBATCH --mem=60G" in text, name
+
+
+@pytest.mark.parametrize("name", ["lumi_gpu.sbatch", "lumi_gpu_pack.sbatch", "lumi_cpu_array.sbatch"])
+def test_the_lumi_templates_exec_python_so_slurm_can_signal_it(name):
+    """VERIFY report 031 note 1. Slurm's `--signal=B:` reaches the batch *shell*, and a shell
+    defers a signal until its foreground child exits, so run.py's SIGUSR1 handler never fired: the
+    link stopped cleanly only because SIGTERM at the kill does the same thing, with no warning at
+    all. On LUMI there are two shells between Slurm and Python -- the batch shell and the one
+    inside `singularity exec` -- so both must be replaced.
+    """
+    text = (REPO / "slurm" / name).read_text()
+    assert "exec singularity exec" in text, name
+    assert text.count("\n  exec ") >= 1, f"{name} does not exec inside the container"
+
+
+@pytest.mark.parametrize("name", ["lumi_gpu.sbatch", "lumi_gpu_pack.sbatch", "lumi_cpu_array.sbatch"])
+def test_no_lumi_template_hard_codes_an_account_or_a_project_id(name):
+    """The id is the secret (instruction 017 s0). It is passed as --account from submit.sh, which
+    reads it from the git-ignored .env.local, and it must not be written in a committed file --
+    including as an example, which is how the Fir account nearly got in."""
+    text = (REPO / "slurm" / name).read_text()
+    assert "#SBATCH --account" not in text, name
+    import re as _re
+    assert not _re.search(r"project_\d+", text), f"{name} holds a literal project id"

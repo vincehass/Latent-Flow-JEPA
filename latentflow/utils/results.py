@@ -100,11 +100,19 @@ def anonymise_path(path: str | Path | None) -> str | None:
     `/project/<id>/$USER/...` -- the user name masked and the **allocation id** still in it. An
     allocation id names the group as surely as a login names the person. So any `/project/<digits>`
     segment is replaced unconditionally afterwards, whatever the environment held.
+
+    LUMI spells an allocation the other way round (instruction 017 section 0). Its project id is a
+    path *segment*, `project_<digits>`, and it appears under four different roots -- `/project`,
+    `/projappl`, `/scratch` and `/flash` -- so a rule written per root would have to be written
+    four times and would still miss the fifth. The segment itself is the identifier, so that is
+    what is matched, wherever it sits. Fir's `/project/<digits>` and LUMI's `project_<digits>` are
+    two shapes of the same secret and both rules always run: a record can be written on either
+    cluster, and neither rule can tell which one it is on.
     """
     if path is None:
         return None
     text = str(path)
-    for var in ("SCRATCH_DIR", "SCRATCH", "PROJECT_DIR", "HOME"):
+    for var in ("SCRATCH_DIR", "SCRATCH", "FLASH_DIR", "PROJECT_DIR", "HOME"):
         prefix = os.environ.get(var)
         if prefix and len(prefix) > 1 and text.startswith(prefix):
             text = f"${var}" + text[len(prefix):]
@@ -118,6 +126,12 @@ def anonymise_path(path: str | Path | None) -> str | None:
     # as `.../scratch/$USER` -- masking the part that carries the information instead of the part
     # that names someone. The real scratch root is handled by the `$SCRATCH_DIR` prefix above.
     text = re.sub(r"/project/\d+", "/project/$PROJECT_ID", text)
+    # LUMI: the segment, under whatever root. `/scratch/project_<digits>` and
+    # `/flash/project_<digits>` are the two the instruction names; `/project` and `/projappl` are
+    # the other two LUMI mounts of the same allocation, and this one rule covers all four, plus a
+    # root nobody has thought of yet. Digits only, so a directory someone named `project_notes`
+    # survives: it carries information and names no one.
+    text = re.sub(r"project_\d+", "project_$PROJECT_ID", text)
     return text
 
 

@@ -455,11 +455,26 @@ CHAIN_STEPS = 400          # long enough that the signal lands mid-training, sho
 CHAIN_EVERY = 50
 
 
-def _chain_cmd(data_root: Path, results_root: Path, state: Path) -> list:
+def _chain_cmd(data_root: Path, results_root: Path, state: Path,
+               wm_cache: Path | None = None) -> list:
+    # A cache directory of its own, NOT --no-wm-cache. run.py refuses that combination (VERIFY
+    # report 031 note 2): the phase-1 checkpoint is cleared the moment phase 1 completes and the
+    # cache is where the finished world model then lives, so a chain with the cache off retrains
+    # phase 1 in every link after the first. A per-test directory keeps the isolation that
+    # --no-wm-cache was here for, without turning off the mechanism the chain depends on.
+    # Keyed by the results root, so the chain's three links share one cache and the uninterrupted
+    # run compared against them does NOT. A single shared directory would make that comparison
+    # vacuous: the second link finishes phase 1 and caches it, and the "uninterrupted" run would
+    # then load those very weights instead of training its own, so the metrics would agree whether
+    # or not resumption works. A sibling of the results root rather than a directory inside it,
+    # because `rglob("seed_*.json")` over that tree is how the test checks that an interrupted
+    # link wrote no record.
+    cache = (wm_cache if wm_cache is not None
+             else results_root.parent / f"wm_cache_{results_root.name}")
     return [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
             "--method", "lf_gfn", "--seed", "0", "--smoke", "--wm-steps", str(CHAIN_STEPS),
             "--tb-steps", "10", "--episodes", "2", "--data-root", str(data_root),
-            "--results-root", str(results_root), "--no-wm-cache", "--skip-if-done",
+            "--results-root", str(results_root), "--wm-cache", str(cache), "--skip-if-done",
             "--checkpoint-dir", str(state), "--checkpoint-every", str(CHAIN_EVERY),
             *TASK, "timing.timed_calls=5", "timing.warmup_calls=2", "device=cpu"]
 
@@ -570,7 +585,10 @@ def test_two_tuning_configurations_do_not_share_a_checkpoint_directory(data_root
             [sys.executable, "scripts/run.py", "--experiment", "e2e", "--task", "grn500",
              "--method", "lf_gfn", "--seed", str(100 + index), "--smoke", "--phase1-only",
              "--wm-steps", "4", "--episodes", "1", "--data-root", str(data_root),
-             "--results-root", str(tmp_path / "res"), "--no-wm-cache",
+             "--results-root", str(tmp_path / "res"),
+             # a cache of its own rather than --no-wm-cache, which run.py refuses alongside
+             # --checkpoint-dir (VERIFY report 031 note 2)
+             "--wm-cache", str(tmp_path / f"wm{index}"),
              "--checkpoint-dir", str(state), "--checkpoint-every", "2",
              f"tune.config_index={index}", "tune.data_seed=0",
              *TASK, "timing.timed_calls=2", "timing.warmup_calls=1", "device=cpu"],

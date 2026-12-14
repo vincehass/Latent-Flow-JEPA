@@ -1,4 +1,10 @@
-# Slurm templates for Fir (Digital Research Alliance of Canada)
+# Slurm templates for LUMI (CSC) and Fir (Digital Research Alliance of Canada)
+
+**From 2026-12-14, LUMI is the main GPU platform and Fir keeps the CPU work** (instruction 017).
+Every GPU command below takes `--cluster lumi`; the Fir GPU sections are kept because the H100
+measurements they record are the cross-check on the LUMI ones, and because the chain machinery they
+explain is still what a job near a time limit uses.
+
 
 ## Submitting from a git worktree, and the two things a worktree does not have
 
@@ -146,6 +152,118 @@ The prepared graph's key carries the git sha, like the world-model cache's, so s
 every prepared graph into a miss — the GPU link then rebuilds it correctly and 75 s more slowly,
 and says `(built here: no prepared graph)` in its log. That is the safe direction of the trade; the
 fix is one CPU array that takes about a minute.
+
+## LUMI (instruction 017)
+
+### The container, pinned to a file and not to a symlink
+
+LUMI's AI Factory PyTorch image is the environment; nothing is built from source. `slurm/lumi.env`
+pins it:
+
+| What | Value |
+|---|---|
+| Image | `/appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t213-20261203_155213/lumi-multitorch-full-u24r72f21m50t213-20261203_155213.sif` |
+| sha256 | `ad60cf813e314f8817b28979dee584dfdcc4e1cd6fe7be7c8e568f4c7ad5ada1` (6,532,964,352 bytes) |
+| torch | `2.13.0+rocm7.2.lumi.aif.20261203164655` |
+| HIP / ROCm | `7.2.53211` |
+| python | 3.12.3 |
+| numpy / scipy in the venv | 2.3.5 / 1.18.1 |
+| Modules | `Local-LAIF`, `lumi-aif-singularity-bindings` (the latter sets `SINGULARITY_BIND` over `/project`, `/scratch`, `/flash`, `/appl`) |
+
+**Not `lumi-multitorch-latest.sif`.** That symlink was last repointed on 8 Dec 2026, and the paper
+states a per-step rate measured in this image: a path whose meaning changes under the number is not
+a pin. The release notes, build log and sha256 manifest sit beside the `.sif` in the same
+directory, so the image can be identified later even if the collection moves.
+
+Note that python, numpy and scipy are **not** Fir's (3.11.5 and the Alliance module stack). That is
+why `scripts/check_sergio_parity.py` exists: see below.
+
+### The venv
+
+Installed **inside** the container, with `--system-site-packages` so torch and ROCm come from the
+image, and on `/project` rather than home:
+
+```bash
+module load Local-LAIF lumi-aif-singularity-bindings
+source slurm/lumi.env
+singularity exec "$LUMI_SIF" bash -lc '
+  python -m venv --system-site-packages "$VENV"
+  source "$VENV/bin/activate"
+  python -m pip install -e .[dev]'
+```
+
+### Three filesystems, and they are not interchangeable
+
+| Path | Size | Purge | What goes there |
+|---|---|---|---|
+| `/project` (a symlink to `/projappl`) | 54 GB, backed up | none | the checkout and the venv |
+| `/scratch` | 55 TB | 90 days | datasets, results, checkpoints |
+| `/flash` | 2.2 TB NVMe | 30 days | the world-model cache, run scratch |
+
+`slurm/lumi.env` derives all three from `LUMI_PROJECT`, so the project id is written down exactly
+once, in git-ignored `slurm/lumi.env.local`:
+
+```bash
+echo 'export LUMI_PROJECT=project_<digits>' > slurm/lumi.env.local   # find it with lumi-allocations
+```
+
+### One GCD, 7 cores, 60 GB — a billing rule, not a guess
+
+LUMI-G bills a job for the **largest share of a node it ties up**, over cores, memory and GCDs
+alike. A node is 8 GCDs, 56 allocatable cores and 480 GB, so one GCD's fair share is 7 cores and
+60 GB. An eighth core or one extra gigabyte takes the job past 1/8 of the node on that axis and the
+**whole** hour is then billed at the larger share: the same run for twice the allocation. A GCD-hour
+on `small-g` is charged 0.5 GPU-h, so the allocation's GPU-hours buy twice as many GCD-hours.
+
+A run that genuinely needs more belongs on `standard-g`, where a whole node is billed anyway.
+
+### Submitting
+
+```bash
+slurm/submit.sh --cluster lumi one   main1 grn500 lf_gfn "" 0        # one seed
+slurm/submit.sh --cluster lumi seeds main1 grn500 lf_gfn            # seeds 0-9 as an array
+slurm/submit.sh --cluster lumi pack  main1 grn500 "lf_gfn:0 lf_cem:0"
+slurm/submit.sh --cluster lumi cpu   "python scripts/prepare_graph.py --task grn500 --seed" 0-9
+```
+
+`--cluster` must come **first**, before the kind; it defaults to `fir`, so every command written
+before instruction 017 still means what it said. Three templates serve five kinds, because
+`small-g` grants hours where Fir granted ten minutes and the shapes that existed only to work
+around Fir's queue collapse into one:
+
+| Template | Kinds | Notes |
+|---|---|---|
+| `lumi_gpu.sbatch` | `one`, `seeds`, `chain` | `SEED`, or the array task id |
+| `lumi_gpu_pack.sbatch` | `pack` | several cached runs in one allocation |
+| `lumi_cpu_array.sbatch` | `cpu` | partition `small` |
+
+`tune` and `cpu1` have **no LUMI template yet**; `submit.sh` refuses them with the name of the file
+it looked for rather than falling back to Fir's.
+
+### SERGIO is not interchangeable between the clusters until it is checked
+
+The container's numpy and scipy are not Fir's, and SERGIO's calibration and the 1,000-micro-step
+burn-in are floating-point work. The pinned commit fixes the source and `sample_graph` reseeds
+`np.random`, so the draws agree -- but a different BLAS or reduction order can still move the last
+bits, and the GRN-500 shards and the `tau` calibration come from Fir. So, before any LUMI-generated
+data is used:
+
+```bash
+# on each cluster
+python scripts/check_sergio_parity.py --seed 0
+# then, on either, with the other's record
+python scripts/check_sergio_parity.py --seed 0 --reference <the other record>.json
+```
+
+It digests every array `GRNGraph` declares plus the start-state pool, as sha256 over the raw bytes,
+and exits 1 if they differ. `--smoke` runs a 60-gene version to check the script itself on a new
+cluster; it is **not** the check.
+
+### Data arrived by rsync via the Mac, with checksums
+
+There is no direct Fir-to-LUMI route, so the GRN-500 set went Fir -> Mac -> LUMI. The manifest is
+`SHA256SUMS` in the data root, written on Fir over all 335 files and verified with `sha256sum -c` on
+arrival. Maze and PushT data do **not** exist on Fir yet and so were not copied; M3.5 generates them.
 
 ## Recorded Fir facts (B0.2, 2026-12-11)
 

@@ -337,6 +337,24 @@ def main() -> None:
     ap.add_argument("overrides", nargs="*")
     args = ap.parse_args()
 
+    # VERIFY report 031 note 2. A chained run resumes phase 1 from its checkpoint, and the
+    # checkpoint is CLEARED the moment phase 1 completes -- the finished world model lives in the
+    # world-model cache from then on, which is what every later link loads. Turn the cache off and
+    # that handover has nowhere to land: link N finishes phase 1 and clears the state, link N+1
+    # finds no checkpoint and no cache entry and starts phase 1 again from step 0, and so does
+    # every link after it. VERIFY saw exactly that -- a third link retraining phase 1 from scratch
+    # -- and on a GPU 20,000 steps is over an hour, which no link's time limit can hold. The chain
+    # would run until the deadline and write nothing.
+    #
+    # Refused rather than worked around: the two flags are each right on their own, and the repair
+    # (keep the phase-1 state until the record is written) would mean a second copy of the world
+    # model on disk per in-flight run for the sake of a combination nothing needs. --no-wm-cache is
+    # for checking the cache itself, which is a single uninterrupted run.
+    if args.checkpoint_dir is not None and args.no_wm_cache:
+        ap.error("--checkpoint-dir with --no-wm-cache would retrain phase 1 in every link after "
+                 "the first: the phase-1 checkpoint is cleared when phase 1 finishes and the "
+                 "cache is where the finished world model then lives. Drop one of the two.")
+
     # Layer order: base, then the method, then the **task**, then any --extra-config. The task
     # comes last because a task owns task-level facts and a method config cannot know them:
     # instruction 012 §2 needs `planner.log_reward_per_gene` false on Maze2D-N and PushT-2, which
