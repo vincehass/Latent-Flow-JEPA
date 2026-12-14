@@ -84,9 +84,23 @@ def summary(a: np.ndarray) -> dict:
     arr = np.ascontiguousarray(a).astype(np.float64, copy=False).ravel()
     if arr.size == 0:
         return {"n": 0}
+    # `sha256_zero_normalised` is the digest again after adding 0.0, which maps -0.0 to +0.0 and
+    # leaves every other value alone. It exists because the first real cross-cluster comparison
+    # (seed 0, 2026-12-14) found three arrays whose bytes differed while min, max, mean, sum and
+    # the first eight values agreed to the last bit -- which is only possible if the differing
+    # entries compare equal, and the one way a float64 can differ in its bytes and compare equal is
+    # the sign of zero. Without this field the record could say "they differ" and not whether the
+    # difference is arithmetic or representational, and those two findings mean opposite things:
+    # one says the integration drifted, the other says the two platforms agree on every value and
+    # spell one of them two ways.
     return {"n": int(arr.size), "min": float(arr.min()), "max": float(arr.max()),
             "mean": float(arr.mean()), "sum": float(arr.sum()),
-            "head": [float(x) for x in arr[:8]]}
+            "head": [float(x) for x in arr[:8]],
+            "n_neg_zero": int(np.sum(np.signbit(arr) & (arr == 0.0))),
+            "n_zero": int(np.sum(arr == 0.0)),
+            "n_nan": int(np.sum(np.isnan(arr))),
+            "sha256_zero_normalised": hashlib.sha256(
+                np.ascontiguousarray(arr + 0.0).tobytes()).hexdigest()}
 
 
 def gaps(here: dict, there: dict) -> dict:
@@ -100,6 +114,13 @@ def gaps(here: dict, there: dict) -> dict:
     if "head" in here and "head" in there and len(here["head"]) == len(there["head"]):
         out["head_max_abs"] = max((abs(x - y) for x, y in zip(here["head"], there["head"])),
                                  default=0.0)
+    for key in ("n_neg_zero", "n_zero", "n_nan"):
+        if key in here and key in there:
+            out[key] = [here[key], there[key]]
+    # The question the three-array mismatch of 2026-12-14 could not answer from the record alone.
+    if "sha256_zero_normalised" in here and "sha256_zero_normalised" in there:
+        out["equal_once_signed_zero_is_normalised"] = (
+            here["sha256_zero_normalised"] == there["sha256_zero_normalised"])
     return out
 
 
@@ -192,6 +213,14 @@ def main() -> int:
                                   for k in sorted(differing)}
             comparison["structural"] = sorted(
                 k for k in differing if k in ("edge_target", "edge_reg", "is_mr"))
+            # Signed zero only? Then every value agrees and the two platforms differ in how one of
+            # them is written, which is a different finding from drift and calls for a different
+            # answer. Recorded as a field rather than folded into the verdict, because the verdict
+            # answers instruction 017's question ("identical outputs?") and the answer to that is
+            # still no.
+            comparison["only_signed_zero"] = bool(differing) and all(
+                comparison["gaps"][k].get("equal_once_signed_zero_is_normalised") is True
+                for k in differing)
 
     metrics = {"n_arrays": float(len(digests)),
                "n_genes": float(arrays["basal"].size),
@@ -216,6 +245,17 @@ def main() -> int:
     if verdict == "differs":
         print(f"[parity] DIFFERS from the reference in: {', '.join(comparison['differing_arrays'])}",
               file=sys.stderr)
+        for name in comparison["differing_arrays"]:
+            g = comparison["gaps"][name]
+            print(f"[parity]   {name:14s} max|d|={g.get('max', {}).get('abs', 0.0):.3e} "
+                  f"mean|d|={g.get('mean', {}).get('abs', 0.0):.3e} "
+                  f"-0.0 count {g.get('n_neg_zero')} "
+                  f"equal once signed zero is normalised: "
+                  f"{g.get('equal_once_signed_zero_is_normalised')}", file=sys.stderr)
+        if comparison.get("only_signed_zero"):
+            print("[parity] EVERY differing array is equal once -0.0 is normalised to 0.0: the two "
+                  "clusters agree on every value and spell zero two ways. That is a different "
+                  "finding from drift; it still is not 'identical outputs'.", file=sys.stderr)
         print("[parity] LUMI-generated data must not be used until this is resolved "
               "(instruction 017 section 2). Raise it, do not pick a tolerance here.", file=sys.stderr)
         return 1

@@ -198,3 +198,57 @@ def test_the_check_never_reads_the_graph_cache(tmp_path, monkeypatch):
     # and it did the work itself: the record says so by existing at all, so pin the stronger claim
     # that a planted entry cannot be what it read
     assert json.loads(_record(tmp_path, "a-smoke").read_text())["extra"]["digests"]["pool"]["n"]
+
+
+def test_signed_zero_is_told_apart_from_a_real_difference():
+    """The question the first real cross-cluster run (seed 0, 2026-12-14) could not answer.
+
+    Three arrays' bytes differed while min, max, mean, sum and the first eight values agreed to the
+    last bit. That is only possible if the differing entries compare equal, and the one way a
+    float64 differs in its bytes while comparing equal is the sign of zero. "The integration
+    drifted" and "the two platforms agree on every value and spell one of them two ways" are
+    opposite findings with opposite answers, so the record has to distinguish them.
+    """
+    from scripts.check_sergio_parity import digest, gaps, summary
+
+    a = np.array([1.0, 0.0, 2.0, 0.0])
+    b = np.array([1.0, -0.0, 2.0, -0.0])
+    assert digest(a)["sha256"] != digest(b)["sha256"]        # the bytes differ
+    sa, sb = summary(a), summary(b)
+    assert (sa["min"], sa["max"], sa["mean"], sa["sum"]) == (sb["min"], sb["max"], sb["mean"],
+                                                             sb["sum"])
+    g = gaps(sa, sb)
+    assert g["equal_once_signed_zero_is_normalised"] is True
+    assert g["n_neg_zero"] == [0, 2]
+
+
+def test_a_real_difference_is_not_excused_as_signed_zero():
+    """The other half: normalising -0.0 must not hide a difference in any other value."""
+    from scripts.check_sergio_parity import gaps, summary
+
+    a = np.array([1.0, 0.0, 2.0])
+    b = np.array([1.0, -0.0, 2.0 + 2 ** -50])
+    g = gaps(summary(a), summary(b))
+    assert g["equal_once_signed_zero_is_normalised"] is False
+    assert g["max"]["abs"] > 0
+
+
+@requires_sergio
+def test_the_verdict_records_whether_only_signed_zero_differs(tmp_path):
+    """End to end, through the record a reviewer reads rather than through the helpers."""
+    first = _parity("--seed", "0", "--label", "a", root=tmp_path)
+    assert first.returncode == 0, first.stderr[-2000:]
+    doctored = json.loads(_record(tmp_path, "a-smoke").read_text())
+    pool = doctored["extra"]["digests"]["pool"]
+    pool["sha256"] = "0" * 64                  # the bytes differ ...
+    # ... and everything else, including the zero-normalised digest, still agrees
+    tampered = tmp_path / "tampered_signed_zero.json"
+    tampered.write_text(json.dumps(doctored))
+
+    res = _parity("--seed", "0", "--label", "b", "--reference", str(tampered), root=tmp_path)
+    assert res.returncode == 1, res.stdout[-2000:] + res.stderr[-2000:]
+    record = json.loads(_record(tmp_path, "b-smoke").read_text())
+    comparison = record["extra"]["comparison"]
+    assert comparison["only_signed_zero"] is True
+    assert comparison["gaps"]["pool"]["equal_once_signed_zero_is_normalised"] is True
+    assert "spell zero two ways" in res.stderr

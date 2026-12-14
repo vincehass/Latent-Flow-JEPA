@@ -189,8 +189,13 @@ source slurm/lumi.env
 singularity exec "$LUMI_SIF" bash -lc '
   python -m venv --system-site-packages "$VENV"
   source "$VENV/bin/activate"
-  python -m pip install -e .[dev]'
+  python -m pip install -e ".[dev]"'
 ```
+
+Quote the extra. Unquoted, `.[dev]` is a glob pattern to the shell, and through the two nested
+shells a container command needs it reached pip as something that installed the package without
+`pytest` or `ruff` -- which only showed up as `No module named pytest` on the first attempt to run
+the suite there.
 
 ### Three filesystems, and they are not interchangeable
 
@@ -241,6 +246,27 @@ around Fir's queue collapse into one:
 `tune` and `cpu1` have **no LUMI template yet**; `submit.sh` refuses them with the name of the file
 it looked for rather than falling back to Fir's. `tune` is what instruction 017 §4's world-model and
 planner sweeps need, so it is the next template to write.
+
+### LUMI's CPU partitions are not usable right now, which is why Fir keeps the CPU work
+
+Measured 2026-12-14. `small`'s nodes are `nid[002280-002499,002508-002593]`, and all of them sit
+inside the reservation `csc_security_response`
+(`nid[000001-000023,000107-000108,002024-003047,005992-007977]`, started 2026-12-14T07:00). Their
+states are `down$`, `drain$` and `maint` -- 236 of 306 `down$` -- so `sinfo` reports hundreds of
+"idle" nodes that no job of ours can have. A `small` job sits at
+`Reason=ReqNodeNotAvail,_Reserved_for_maintenance` with `StartTime=Unknown`.
+
+`small-g` is only partly covered (its `nid[005026-005123]` half is outside the reservation), which
+is why GPU jobs start in seconds while CPU jobs do not start at all. `standard` has idle nodes
+outside the reservation but bills a whole 128-core node per hour.
+
+So instruction 017's split -- LUMI for GPU, Fir for CPU -- is also the only one that works today.
+A short CPU job that must run on LUMI goes to `small-g` with one GCD:
+
+```bash
+SBATCH_EXTRA="--partition=small-g --gpus-per-node=1 --cpus-per-task=7 --mem=60G --time=00:30:00" \
+  slurm/submit.sh --cluster lumi cpu "python scripts/check_sergio_parity.py --label lumi --seed" 0-0
+```
 
 ### SERGIO is not interchangeable between the clusters until it is checked
 
