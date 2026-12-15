@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-14_017_instruction.md (LUMI becomes the GPU platform; all results by 3 Jan)
+Latest instruction: reports/orchestrator/2026-12-15_018_instruction.md (ESC-014 diagnostics; ESC-013 option c; Main-2 WM runs go)
