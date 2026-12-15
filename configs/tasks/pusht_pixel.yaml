@@ -1,0 +1,28 @@
+# Pixel Push-T, the task-level settings that are already decided. **Not the full task definition**:
+# item M3.5 landed the environment (`latentflow/envs/pusht_pixel.py`, D-4's 64x64 RGB) and
+# `scripts/run.py` still has no run path for it: `--dry-run` resolves the configs, and a real run
+# raises `NotImplementedError: task 'pusht_pixel' lands with item M2.4` -- that message names M2.4
+# because it is the one generic guard for every non-GRN task, not because this task is M2.4's.
+# Two things are settled and belong here now --
+# the name, and the planner line ORCHESTRATOR instruction 012 §2 asks for before a task's first run.
+# Whoever completes the task adds the episode counts and the rest here, and must not drop the
+# planner block while doing it.
+#
+# **This task cannot currently be run at all, and not for want of a config: see ESC-015.** `app:tasks`
+# specifies it as "As PushT-2 with a single pusher", and PushT-2's calibration (D-27) makes one
+# pusher unable to move the block -- measured at 0.00554 normalised units against the 0.08 the
+# nearest goal needs, so the scripted demonstrator scores SR 0.00 on every episode. The noise and
+# demo sweeps below are therefore recorded as the appendix states them and are not yet used.
+task:
+  name: pusht_pixel
+  # `app:tasks`, verbatim. Mirrored from latentflow/envs/pusht_pixel.py so a run can be checked
+  # against the table it feeds; the module is the source of truth and its tests assert these.
+  action_noise_levels: [0.0, 0.1, 0.2, 0.3, 0.5]
+  demo_counts: [1, 5, 10, 20, 50, 100, 500]
+  resolution: 64
+
+planner:
+  # As in configs/tasks/pusht2.yaml and maze2d.yaml: a 64x64 image is not 500 genes, so D-39's
+  # per-gene division is not the measurement that was made (DEV-004). The task layer wins over the
+  # method layer, and `latentflow.planners.per_gene_reward` refuses the run if this is lost.
+  log_reward_per_gene: false

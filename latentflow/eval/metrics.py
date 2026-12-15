@@ -4,9 +4,9 @@ Everything here takes plain arrays and callables, never a model object: that is 
 coordination game check the NashConv estimator against an exactly enumerated value, and what keeps
 each metric's definition readable next to the appendix sentence it implements.
 
-PDS and MAE are item M3.5 and are not here. **DE-gene F1 is**, ahead of that schedule, because
-`tab:cipe` has a DE-gene F1 column and Main-2 (M2.3) is due before M3.5 delivers it -- the plan's
-own dependency order puts the metric after the table that needs it.
+PDS and MAE arrived with item M3.5 and are at the end of the file. DE-gene F1 came earlier than
+that, because `tab:cipe` has a DE-gene F1 column and Main-2 (M2.3) is due before M3.5 -- the plan's
+own dependency order put that metric before the table that needs it.
 """
 from __future__ import annotations
 
@@ -352,6 +352,70 @@ def f1_from_masks(predicted: np.ndarray, true: np.ndarray) -> float:
 
 
 # ------------------------------------------------------------------- diversity, effective rank
+# ------------------------------------------------------------- pseudobulk, MAE and PDS
+# Item M3.5. appendix section Metric definitions: "MAE on log-normalised pseudobulk" and
+# "perturbation direction score". They take plain arrays like everything else in this file,
+# so `latentflow/envs/perturbseq.py` imports them from here instead of restating them.
+
+
+def pseudobulk(cells: np.ndarray) -> np.ndarray:
+    """The mean log-normalised profile of a condition.
+
+    The appendix measures MAE "on log-normalised pseudobulk", so the mean is taken **after** the
+    log, over the already-log1p-ed cells, and not as log of a mean count. The two differ: log is
+    concave, so a mean of logs is below the log of the mean, and a metric defined on one is not
+    comparable to the other.
+    """
+    arr = np.asarray(cells, dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[0] == 0:
+        raise ValueError(f"need a non-empty (n_cells, n_genes) array, got {arr.shape}")
+    return arr.mean(axis=0)
+
+
+def mae_pseudobulk(predicted: np.ndarray, true_cells: np.ndarray) -> float:
+    """Mean absolute error between a predicted profile and a condition's pseudobulk.
+
+    `predicted` is a profile, not a population: a model that outputs cells should be reduced with
+    `pseudobulk` first, by the caller, so that the reduction is visible at the call site rather
+    than guessed here from the shape.
+    """
+    p = np.asarray(predicted, dtype=np.float64).ravel()
+    t = pseudobulk(true_cells)
+    if p.shape != t.shape:
+        raise ValueError(f"predicted profile has {p.shape} genes, the data has {t.shape}")
+    return float(np.abs(p - t).mean())
+
+
+def perturbation_direction_score(predicted: np.ndarray, true_cells: np.ndarray,
+                                 control_cells: np.ndarray) -> float:
+    """PDS: does the prediction move expression the way the perturbation actually moved it?
+
+    The quantity being scored is the **change from control**, not the profile. A model that
+    predicts the control profile for every perturbation already gets a good MAE -- most genes do
+    not respond to most perturbations -- so MAE alone cannot distinguish "learned the perturbation"
+    from "learned the mean cell". PDS is the cosine similarity between the predicted and the true
+    shift:
+
+        PDS = cos( predicted - control_mean , true - control_mean )
+
+    It is +1 when the prediction moves every gene in the true proportion, 0 when the shift is
+    orthogonal, and negative when it moves the wrong way; it is invariant to the *magnitude* of the
+    shift, which is MAE's job and not this one. A prediction identical to the control mean has no
+    direction at all, and that is returned as 0.0 rather than as a NaN that would silently
+    disappear from a mean over conditions.
+    """
+    p = np.asarray(predicted, dtype=np.float64).ravel()
+    t = pseudobulk(true_cells)
+    c = pseudobulk(control_cells)
+    if not (p.shape == t.shape == c.shape):
+        raise ValueError(f"shapes disagree: predicted {p.shape}, true {t.shape}, control {c.shape}")
+    dp, dt = p - c, t - c
+    np_, nt = float(np.linalg.norm(dp)), float(np.linalg.norm(dt))
+    if np_ == 0.0 or nt == 0.0:
+        return 0.0
+    return float(np.dot(dp, dt) / (np_ * nt))
+
+
 def trajectory_diversity(plans: np.ndarray, n_subactions: int = N_DIVERSITY_SUBACTIONS) -> float:
     """appendix: "Entropy of the empirical distribution of the first three sub-actions over 1,000
     samples from the planner."

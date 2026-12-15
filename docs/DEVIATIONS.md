@@ -382,3 +382,105 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   drawn through the same split.
 - Approved by: ORCHESTRATOR instruction 015 §5, 2026-12-14 (ESC-009 part 3, D-46)
 - Paper text to update: `docs/PAPER_TODO.md` #38
+
+## DEV-011 — Norman 2019 holds 236 perturbations over 105 genes, not 287 over 112
+
+- Item / experiment: Main-5 (Perturb-seq prediction and planning), every row of it, and the stated
+  size of the Perturb-seq action space wherever the paper quotes it. Item M3.5.
+- Appendix says: `app:tasks`, Norman et al. 2019 is "~110k cells, 287 perturbations over 112 genes",
+  and the planning task is "choose <=2 of 112 genes (T=2)".
+- We do instead, and why: **the measured counts are used, and they are smaller.** Running the
+  appendix's four preprocessing steps over GSE133344's filtered barcode matrix
+  (`scripts/preprocess_norman.py`, 2026-12-15) gives, as printed by the script and stored in the
+  output's `provenance`:
+
+  | quantity | measured | appendix |
+  |---|---|---|
+  | cells after preprocessing | **111,445** | ~110k |
+  | perturbed genes | **105** | 112 |
+  | perturbations (conditions) | **236** | 287 |
+  | — singles | **105** | not stated |
+  | — doubles | **131** | not stated |
+  | control cells | **11,855** | not stated |
+  | cells dropped, no identity row | 223 | not stated |
+  | cells dropped, < 1,000 counts | **0** | — |
+
+  105 singles and 131 doubles are the counts Norman 2019 is normally cited with, so the measured
+  figures are not an artefact of this pipeline. The appendix's own wording narrows where its error
+  is: it says "287 perturbations (single genes and 131 two-gene combinations)", and **131 doubles is
+  exactly right** — it agrees with the file to the unit. So 287 implies 156 singles, where the file
+  has 105, and the discrepancy is entirely in the single-gene count and the gene count. The appendix's 287 is reproducible: GSE133344 holds
+  290 distinct `guide_identity` strings, 4 of which are pure negative controls, leaving **286**
+  non-control strings — 286 + 1 control class = 287. That count treats six replicate-suffixed labels
+  (`TGFBR2_IGDCC3__TGFBR2_IGDCC3_2`, `HOXC13_NegCtrl0__HOXC13_NegCtrl0_1`, and four more) as
+  conditions of their own rather than as a second guide against a gene pair already in the list.
+  Collapsing them, which is what makes a condition a *gene set*, gives 236. The appendix's "112
+  genes" is not reproducible from the file by any reading found: the nearest figure is 107 distinct
+  non-`NegCtrl` tokens, of which two are the digits `1` and `2` contributed by those same suffixes,
+  leaving 105 real gene symbols.
+
+  Nothing is reconciled to the appendix and no condition is synthesised to reach 287. The script
+  reports what it read, and `latentflow/envs/perturbseq.py` states the measured figures in its
+  docstring.
+- Effect on any number or prediction: **no metric and no comparison changes.** Every method sees the
+  same 236 conditions, so equal treatment holds and P5's comparison is unaffected. What changes is
+  the stated size of the action space — "at most 2 of 105 genes" is 1 + 105 + 5,460 = **5,566** sets
+  of which 237 are measured, where the appendix's 112 genes would give 6,329 — and therefore the
+  denominator of any "fraction of the action space measured" sentence, and the retrieval task's
+  difficulty, which is slightly lower than pre-registered. The 0 cells dropped by the count filter
+  is also worth stating: GSE133344's *filtered* matrix is already above the threshold everywhere
+  (the minimum total count measured before filtering is **3,679**), so the appendix's first
+  preprocessing step is a no-op on this input rather than an unperformed step.
+- Approved by: **not yet** — raised by BUILD 2026-12-15 with report 030. This is a discrepancy in the
+  appendix's description of an external dataset, not a change of method, so BUILD has proceeded with
+  the measured counts rather than blocking; ORCHESTRATOR decides whether the appendix text is
+  corrected to 236/105 or whether 287/112 is defended by a different reading.
+- Paper text to update: `docs/PAPER_TODO.md` — `app:tasks`'s Perturb-seq sentence, and any later
+  sentence that quotes 112 genes or 287 perturbations.
+
+## DEV-012 — what DINO-WM is given that `app:impl` does not specify, and what cannot survive our encoder size
+
+- Item / experiment: Main-4 (`tab:robust`) only — `sec:experiments` says "DINO-WM on pixel tasks
+  only" and `app:experiments` excludes it from Main-1 explicitly. Item M3.5.
+- Appendix says: `sec:experiments` lists DINO-WM among the "external systems re-implemented at our
+  encoder size"; `app:impl` names the method-specific settings to tune for HWM, SIGReg, PLDM and
+  LatDiff and **does not name DINO-WM's**. So there is no stated grid for this row at all.
+- We do instead, and why: this is DEV-003's situation for a fifth baseline, and it has two parts.
+
+  **(i) The patch-token architecture is not reproduced.** DINO-WM's encoder is a frozen DINOv2
+  ViT-B/14 and its predictor a transformer over patch tokens plus action tokens. Our encoder is the
+  shared `ConvEncoder` of `tab:hparams` (64x64x3 -> one 128-D latent) and the predictor is the
+  shared 3x256 MLP — identical to every other method, which is what `prompts/BUILD.md` 4 requires
+  ("same ... encoder size ... for every method"). Giving DINO-WM a ViT over patches would give it a
+  different and far larger encoder than the eight methods it is compared with. The consequence must
+  be stated wherever the row is read: **this row tests DINO-WM's objective, not its architecture.**
+  What is reproduced is the objective — frozen encoder, no reconstruction, no EMA target, no
+  anti-collapse regulariser, CEM over learned dynamics — which is four of the paper's five
+  distinguishing properties.
+
+  **(ii) "Pre-trained" has no analogue here, and the substitute is not ruled.** DINOv2's features
+  come from self-distillation over ImageNet; a frozen encoder at our size must be frozen *from*
+  something. Two readings are implemented and selectable, and **BUILD has not picked one**:
+  `pretrain_then_freeze` (train the encoder for `pretrain_steps`, then freeze) and `random_frozen`
+  (freeze the random initialisation from step 0). Both are in the tuning grid, so the selection rule
+  chooses between them on validation like any other hyper-parameter rather than BUILD choosing by
+  taste.
+
+  One asymmetry is worth recording because it is not obvious: during a `pretrain_then_freeze`
+  warm-up the encoder is trainable, the target `f(o_T)` is stop-gradiented, and the objective has
+  **no anti-collapse term** — so those steps can be reduced by making every feature identical. This
+  is precisely the failure mode LF's InfoNCE and SIGReg's isotropy penalty exist to prevent, and
+  DINO-WM itself never faces it because its encoder is frozen throughout. `random_frozen` has no
+  such window. Whether a warm-up collapses is measurable with `effective_rank` on the frozen
+  features and **is not yet measured**, because Main-4 cannot run (ESC-015).
+- Effect on any number or prediction: **none yet — no DINO-WM run exists.** Main-4 is blocked on
+  ESC-015 (pixel Push-T is unsolvable as pre-registered), so every `tab:robust` cell is `\TBD`
+  including this row's. When it runs, the effect is on how the row may be *described*: a DINO-WM
+  column that underperforms cannot be read as evidence against pre-trained visual features, only
+  against this objective at this encoder size. Equal treatment holds — same encoder, same budget,
+  same 20-configuration grid, same data — so the comparison is valid as a comparison; it is the
+  attribution to DINO-WM-the-system that (i) limits.
+- Approved by: **not yet** — proposed by BUILD 2026-12-15 with report 030. ORCHESTRATOR decides
+  whether (i) is acceptable as a stated limitation or whether the row should be dropped as not
+  reproducible at our scale, which would be an E-5 scope change and Vincent's call.
+- Paper text to update: `docs/PAPER_TODO.md` #43.
