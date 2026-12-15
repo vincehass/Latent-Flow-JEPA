@@ -124,6 +124,78 @@ def gaps(here: dict, there: dict) -> dict:
     return out
 
 
+def _ulp_order(a: np.ndarray) -> np.ndarray:
+    """IEEE-754 float64 bits remapped so that adjacent representable values are adjacent integers.
+
+    Reinterpreting a float64 as an int64 is already monotone across the non-negatives, but the
+    negatives run backwards (the sign bit makes -0.0 the most negative int64). The standard
+    remapping folds them: `i -> INT64_MIN - i` for i < 0, computed in uint64 to avoid the overflow
+    at the extreme. The distance between two values in this ordering is the count of representable
+    doubles between them -- the ULP gap, which is the only scale-free way to say how far apart two
+    results of the same computation are when the values themselves span 15 orders of magnitude.
+    """
+    i = np.ascontiguousarray(a, dtype=np.float64).view(np.int64)
+    return np.where(i < 0, np.int64(np.uint64(1) << np.uint64(63)) - i, i)
+
+
+def elementwise(here: np.ndarray, there: np.ndarray) -> dict:
+    """How far apart two arrays of the same computation actually are, element by element.
+
+    This is the half `gaps()` cannot do. `gaps()` compares the two records' SUMMARIES, and the
+    first real cross-cluster check found three arrays whose min, max, mean, sum and first eight
+    values agreed to the last bit while 169,750 of 512,000 elements differed -- so the record said
+    `max: {abs: 0.0}` about arrays that disagree, which reads as agreement (VERIFY report 032
+    note 2). Summaries of a 512,000-element array are not sensitive to last-digit differences in a
+    third of it; the elements are. That needs the other side's arrays and not its record, which is
+    what `--reference-arrays` is for.
+
+    `max_rel` divides by the larger magnitude of the pair, so it is bounded by 1 and a disagreement
+    about a value near zero cannot inflate it. `max_ulp` is reported next to it because relative
+    error is the wrong unit for a value that legitimately underflows: 4.9e-13 relative sounds like
+    drift and 3,584 ULP says how many representable doubles apart the two sit.
+    """
+    if here.shape != there.shape:
+        return {"comparable": False, "reason": "shape",
+                "shape": [list(here.shape), list(there.shape)]}
+    if here.dtype != there.dtype:
+        return {"comparable": False, "reason": "dtype",
+                "dtype": [str(here.dtype), str(there.dtype)]}
+    a = np.ascontiguousarray(here).ravel()
+    b = np.ascontiguousarray(there).ravel()
+    out = {"comparable": True, "n": int(a.size)}
+    if not np.issubdtype(a.dtype, np.floating):
+        # Integer arrays -- the network's topology. A single differing element here is a different
+        # graph and the magnitudes below would be beside the point.
+        diff = a != b
+        out.update({"n_differing": int(diff.sum()), "exact": bool(not diff.any()),
+                    "max_abs": float(np.abs(a[diff].astype(np.int64)
+                                            - b[diff].astype(np.int64)).max()) if diff.any()
+                                else 0.0})
+        return out
+    af = a.astype(np.float64, copy=False)
+    bf = b.astype(np.float64, copy=False)
+    both_nan = np.isnan(af) & np.isnan(bf)
+    diff = (af != bf) & ~both_nan
+    out["n_differing"] = int(diff.sum())
+    out["n_nan_both"] = int(both_nan.sum())
+    out["fraction_differing"] = float(diff.sum()) / float(a.size) if a.size else 0.0
+    out["exact"] = bool(out["n_differing"] == 0)
+    if out["n_differing"] == 0:
+        out.update({"max_abs": 0.0, "max_rel": 0.0, "max_ulp": 0})
+        return out
+    x, y = af[diff], bf[diff]
+    absd = np.abs(x - y)
+    scale = np.maximum(np.abs(x), np.abs(y))
+    rel = np.where(scale > 0, absd / scale, 0.0)
+    finite = np.isfinite(x) & np.isfinite(y)
+    ulp = (np.abs(_ulp_order(x[finite]) - _ulp_order(y[finite])) if finite.any()
+           else np.array([0], dtype=np.int64))
+    out.update({"max_abs": float(absd.max()), "max_rel": float(rel.max()),
+                "max_ulp": int(ulp.max()), "mean_abs_over_differing": float(absd.mean()),
+                "n_non_finite": int((~finite).sum())})
+    return out
+
+
 # A graph small enough to build in seconds, for the tests and for checking that the script itself
 # works on a new cluster before committing an hour to the real one. SMOKE_SPEC is NOT the check:
 # instruction 017 asks about the data the experiments use, which is GRN-500, and a 60-gene graph
@@ -176,6 +248,14 @@ def main() -> int:
                          "signed zero, and no element-wise magnitude can be recovered from two "
                          "digests. Dumping both sides is the only way to put a number on it "
                          "instead of guessing one. The directory is scratch, never committed.")
+    ap.add_argument("--reference-arrays", default=None, metavar="DIR",
+                    help="the OTHER cluster's --dump-arrays directory. Given together with "
+                         "--reference, every array is compared element by element and the counts "
+                         "and maximum gaps go INTO the record, which is the only form in which "
+                         "they can be quoted (VERIFY report 032 note 2: the magnitudes in BUILD "
+                         "report 028 were measured by hand from two dumps and are not traceable "
+                         "to any committed record). Without it the record still says which arrays "
+                         "differ, but says nothing about by how much.")
     ap.add_argument("--label", default=None,
                     help="how this platform is named in the record's path (default: the node's "
                          "hostname family, e.g. `lumi` or `fir`)")
@@ -236,6 +316,31 @@ def main() -> int:
             comparison["only_signed_zero"] = bool(differing) and all(
                 comparison["gaps"][k].get("equal_once_signed_zero_is_normalised") is True
                 for k in differing)
+        # Element-wise, against the other side's actual arrays. Run for EVERY array and not only
+        # the differing ones: "these nine are bit-identical" is the other half of the finding, and
+        # a record that only describes the mismatches cannot support it.
+        if args.reference_arrays:
+            refdir = Path(args.reference_arrays)
+            missing = sorted(n for n in arrays if not (refdir / f"{n}.npy").is_file())
+            if missing:
+                print(f"[parity] --reference-arrays {anonymise_path(str(refdir))} has no "
+                      f"{', '.join(missing)}: dump the reference side with --dump-arrays at the "
+                      f"same commit, or drop the flag.", file=sys.stderr)
+                return 2
+            comparison["elementwise"] = {
+                name: elementwise(arrays[name], np.load(refdir / f"{name}.npy"))
+                for name in sorted(arrays)}
+            comparison["reference_arrays"] = anonymise_path(str(refdir))
+            comparison["n_bit_identical_arrays"] = sum(
+                1 for v in comparison["elementwise"].values() if v.get("exact"))
+            # A cross-check the record can be read against: the arrays the digests called
+            # differing must be exactly the arrays the elements call differing. If these two ever
+            # disagree, one of the two comparisons is reading something other than what was
+            # digested, and neither number should be quoted.
+            by_element = sorted(n for n, v in comparison["elementwise"].items()
+                                if not v.get("exact"))
+            comparison["digest_and_elementwise_agree"] = (by_element
+                                                          == sorted(differing))
 
     metrics = {"n_arrays": float(len(digests)),
                "n_genes": float(arrays["basal"].size),
@@ -262,11 +367,39 @@ def main() -> int:
               file=sys.stderr)
         for name in comparison["differing_arrays"]:
             g = comparison["gaps"][name]
-            print(f"[parity]   {name:14s} max|d|={g.get('max', {}).get('abs', 0.0):.3e} "
-                  f"mean|d|={g.get('mean', {}).get('abs', 0.0):.3e} "
+            # Labelled `summary` on purpose. These are differences between the two records'
+            # min/max/mean/sum, and for the real mismatch every one of them was 0.0 while a third
+            # of the elements differed -- so an unlabelled `max|d|=0.000e+00` next to the word
+            # DIFFERS read as a contradiction, and was quoted as agreement (VERIFY 032 note 2).
+            print(f"[parity]   {name:14s} summary max|d|="
+                  f"{g.get('max', {}).get('abs', 0.0):.3e} "
+                  f"summary mean|d|={g.get('mean', {}).get('abs', 0.0):.3e} "
                   f"-0.0 count {g.get('n_neg_zero')} "
                   f"equal once signed zero is normalised: "
                   f"{g.get('equal_once_signed_zero_is_normalised')}", file=sys.stderr)
+        if "elementwise" in comparison:
+            print("[parity] element by element, against the reference's dumped arrays:",
+                  file=sys.stderr)
+            for name in sorted(comparison["elementwise"]):
+                e = comparison["elementwise"][name]
+                if not e.get("comparable"):
+                    print(f"[parity]   {name:14s} NOT COMPARABLE ({e.get('reason')})",
+                          file=sys.stderr)
+                elif e.get("exact"):
+                    print(f"[parity]   {name:14s} bit-identical ({e['n']} elements)",
+                          file=sys.stderr)
+                else:
+                    print(f"[parity]   {name:14s} {e['n_differing']}/{e['n']} differ  "
+                          f"max|d|={e['max_abs']:.3e}  max rel={e.get('max_rel', 0.0):.3e}  "
+                          f"max ulp={e.get('max_ulp', 0)}", file=sys.stderr)
+            print(f"[parity] {comparison['n_bit_identical_arrays']}/"
+                  f"{len(comparison['elementwise'])} arrays bit-identical; digests and elements "
+                  f"agree on which differ: {comparison['digest_and_elementwise_agree']}",
+                  file=sys.stderr)
+        else:
+            print("[parity] no --reference-arrays given, so the record says WHICH arrays differ "
+                  "and not by how much. Dump both sides and pass it before quoting a magnitude.",
+                  file=sys.stderr)
         if comparison.get("only_signed_zero"):
             print("[parity] EVERY differing array is equal once -0.0 is normalised to 0.0: the two "
                   "clusters agree on every value and spell zero two ways. That is a different "

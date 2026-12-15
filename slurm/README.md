@@ -289,9 +289,18 @@ cluster; it is **not** the check.
 
 #### The check was run, and it fails
 
-Seed 0, GRN-500, Fir job 10608224 against LUMI job 24493548, both at `7e42746`. Fir reproduces its
-own committed reference on all twelve arrays, so the difference is between clusters and not between
-runs. `--dump-arrays` on both sides gives the magnitude, which no pair of digests can:
+Seed 0, GRN-500, Fir job 10718066 against LUMI job 24506598, both at `6635608`, both from a clean
+tree. Fir reproduces its own committed reference on all twelve arrays, so the difference is between
+clusters and not between runs.
+
+The magnitudes are **in the record** — `results/_smoke/sergio-parity/grn500/lumi/seed_0.json`,
+`extra.comparison.elementwise` — and not measured by hand beside it. That distinction was VERIFY
+report 032 note 2 and it was a real hole: `gaps()` compares the two records' *summaries*, and every
+one of min, max, mean and sum agrees here **to the last bit** while a third of `pool`'s elements
+differ, so the record said `max: {abs: 0.0}` about arrays that disagree and the log printed
+`max|d|=0.000e+00` directly under the word DIFFERS. Summaries of a 512,000-element array are not
+sensitive to last-digit differences in a third of it. `--reference-arrays` takes the other cluster's
+`--dump-arrays` directory and compares element by element:
 
 | array | elements differing | max abs | max relative | max ULP |
 |---|---|---|---|---|
@@ -304,11 +313,19 @@ The other nine arrays are **bit-identical**: `edge_target`, `edge_reg`, `edge_k_
 rate, every Hill coefficient. The three that differ are exactly the three that come out of
 `sim.simulate()`, and `pool` is integrated from `steady_state`, which is why its ULP count is three
 orders larger while its relative error is still 5e-13. This is last-bit arithmetic divergence
-between numpy 2.4.2 on Fir and 2.3.5 in the container, not a different graph.
+between numpy 2.4.2 on Fir and 2.3.5 in the container, not a different graph. The record also
+carries `digest_and_elementwise_agree: true` — the arrays the digests call differing are exactly
+the arrays the elements call differing — so a record that disagreed with itself could be spotted
+instead of quoted.
 
-**It is still not BUILD's call to accept it.** Instruction 017 §2 says a tolerance must not be
-picked here, so the size is reported and the question is **ESC-012**. Nothing waits on the answer:
-the remedy is already in place and does not depend on it.
+The clean re-run reproduces the hand measurement of 2026-12-14 exactly, to every digit above. That
+is worth stating plainly: the earlier numbers were right, and they were still not quotable, because
+nothing a reader could open said so.
+
+**Accepting it was never BUILD's call, and it has now been ruled.** D-51 (instruction 017 §6):
+Fir prepares, LUMI consumes, and **no tolerance is set** — the protocol's comparison is paired
+across seeds, so a pool built here is a different problem instance rather than a noisier measurement
+of the same one, and no threshold changes that. ESC-012 is closed.
 
 * All ten GRN-500 graphs are prepared on Fir (`slurm/submit.sh cpu "python scripts/prepare_graph.py
   --task grn500 --seed" 0-9`, job 10609659, 10/10 COMPLETED in ~41 s each) and the cache is copied

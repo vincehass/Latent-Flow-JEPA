@@ -114,3 +114,98 @@ def test_the_projection_refuses_a_dirty_record(tmp_path):
     out = plan("--results-root", str(tmp_path / "_smoke"))
     assert out.returncode != 0
     assert "git_dirty" in out.stderr and "lf_joint" in out.stderr
+
+
+def _copy_probes(dst_root: Path, *, extra: dict | None = None) -> Path:
+    """The four LF-GFN probe trees and the eight single-record ones, copied under `dst_root`.
+
+    `extra` maps a repeat suffix (`-r9`) to a dict of metric overrides for LF-GFN, so a test can
+    add a probe that was never run and see whether the projection notices it.
+    """
+    smoke = dst_root / "_smoke"
+    for src in sorted(ROOT.glob("results/_smoke/lumi-gpu-cost-probe*")):
+        for p in src.rglob("seed_0.json"):
+            out = smoke / src.name / p.relative_to(src)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(p.read_text())
+    base = json.loads((ROOT / "results/_smoke/lumi-gpu-cost-probe/grn500/lf_gfn/"
+                       "seed_0.json").read_text())
+    for suffix, overrides in (extra or {}).items():
+        record = json.loads(json.dumps(base))
+        record["metrics"].update(overrides)
+        out = smoke / f"lumi-gpu-cost-probe{suffix}" / "grn500" / "lf_gfn" / "seed_0.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(record))
+    return smoke
+
+
+def test_a_repeated_probe_is_read_at_its_worst_step_not_its_first():
+    """VERIFY 032 note 3. Four LF-GFN probes span 0.01777-0.03203 s on the phase-1 step -- a 1.8x
+    spread on a GCD -- while the eval rate agrees to 1 %. `docs/BUDGET.md` says planning uses the
+    maximum as an upper bound, so the script has to actually take it: reading the first record
+    would make that sentence false, and would plan the allocation on the fastest run observed."""
+    out = plan()
+    assert out.returncode == 0, out.stderr[-2000:]
+    d = json.loads(out.stdout)
+    records = sorted((ROOT / "results/_smoke").glob(
+        "lumi-gpu-cost-probe*/grn500/lf_gfn/seed_0.json"))
+    assert len(records) == 4, "this test is about the repeated probe; it was not found"
+    metrics = [json.loads(p.read_text())["metrics"] for p in records]
+    used = d["per_method_gpu_h"]["lf_gfn"]["rates"]
+    for key, metric in (("s_wm", "seconds_per_world_model_step"),
+                        ("s_tb", "seconds_per_planner_step"),
+                        ("s_ep", "seconds_per_eval_episode"),
+                        ("overhead", "fixed_overhead_seconds")):
+        observed = [float(m[metric]) for m in metrics]
+        assert used[key] == max(observed), (
+            f"{key}: projection uses {used[key]}, the four probes' maximum is {max(observed)}")
+    # Not vacuous only while the probes actually disagree on the step time.
+    wm = [float(m["seconds_per_world_model_step"]) for m in metrics]
+    assert max(wm) > min(wm) * 1.5, "the repeats no longer disagree; this test checks nothing"
+    # And the maximum has to reach the GPU-hours, not just the rates block.
+    cell = d["per_method_gpu_h"]["lf_gfn"]["own_world_model"]
+    expected = (20000 * max(wm) + 2000 * used["s_tb"] + 100 * used["s_ep"]
+                + used["overhead"]) / 3600
+    assert abs(cell - expected) < 1e-4, f"own_world_model {cell} is not {expected}"
+
+
+def test_a_slower_repeat_raises_the_projection():
+    """Found by glob, not by a list a human maintains, so a fifth probe has to move the number."""
+    import tempfile
+    before = json.loads(plan().stdout)["total_gpu_h"]
+    with tempfile.TemporaryDirectory() as td:
+        smoke = _copy_probes(Path(td), extra={"-r9": {"seconds_per_world_model_step": 0.5}})
+        after = json.loads(plan("--results-root", str(smoke)).stdout)
+        assert after["per_method_gpu_h"]["lf_gfn"]["n_tuning_configs"] > 0
+        assert after["total_gpu_h"] > before, (
+            "a probe five times slower than any other changed nothing: the repeats are not being "
+            "read")
+
+
+def test_a_dirty_repeat_is_refused_like_a_dirty_first_record():
+    """The repeats are rates too. A clean base record does not launder a dirty repeat."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        smoke = _copy_probes(Path(td))
+        p = smoke / "lumi-gpu-cost-probe-r4" / "grn500" / "lf_gfn" / "seed_0.json"
+        record = json.loads(p.read_text())
+        record["git_dirty"] = True
+        p.write_text(json.dumps(record))
+        out = plan("--results-root", str(smoke))
+        assert out.returncode != 0
+        assert "git_dirty" in out.stderr and "r4" in out.stderr
+
+
+def test_every_probe_record_behind_the_projection_is_named():
+    """A projection that cannot say which measurements it used is not re-runnable. `docs/BUDGET.md`
+    quotes this script's output, so the output has to carry its own provenance."""
+    d = json.loads(plan().stdout)
+    for method in (*LF, *BASE):
+        cell = d["per_method_gpu_h"][method]
+        assert cell["n_probe_records"] == len(cell["probe_records"]) >= 1
+        for rel in cell["probe_records"]:
+            assert (ROOT / "results/_smoke" / rel).is_file(), f"{method}: {rel} does not exist"
+            assert f"/{method}/" in f"/{rel}", f"{method} cites another method's record: {rel}"
+    assert d["per_method_gpu_h"]["lf_gfn"]["n_probe_records"] == 4
+    assert all(d["per_method_gpu_h"][m]["n_probe_records"] == 1
+               for m in (*LF[1:], *BASE)), "only LF-GFN was repeated"

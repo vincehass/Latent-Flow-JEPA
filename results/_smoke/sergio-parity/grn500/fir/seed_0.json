@@ -4,7 +4,7 @@
     "task": "grn500"
   },
   "config_hash": "8ea82277b61a",
-  "created": "2026-12-14T10:00:54-0700",
+  "created": "2026-12-14T18:32:53-0700",
   "device": "cpu",
   "experiment": "sergio-parity",
   "extra": {
@@ -338,8 +338,8 @@
     "verdict": "no_reference"
   },
   "git_dirty": false,
-  "git_sha": "72accc41866805ffd1ea697bcc0da2e894ef8eb3",
-  "host": "fc30560",
+  "git_sha": "6635608a486faa76619f0ed4f4d761eddbabe67d",
+  "host": "fc30562",
   "index_kind": "seed",
   "method": "fir",
   "metrics": {
@@ -350,7 +350,7 @@
   },
   "seed": 0,
   "slurm_array_task_id": null,
-  "slurm_job_id": "10602252",
+  "slurm_job_id": "10718066",
   "task": "grn500",
-  "wall_time_s": 86.20829510688782
+  "wall_time_s": 77.70135378837585
 }

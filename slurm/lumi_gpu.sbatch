@@ -43,8 +43,6 @@ export LF_DEVICE=cuda
 export LF_WM_CACHE="${LF_WM_CACHE:-$FLASH_DIR/wm_cache}"
 mkdir -p "$LF_WM_CACHE" slurm/logs
 rocm-smi --showproductname --showmeminfo vram 2>/dev/null | head -20 || true
-export STATE="$SCRATCH_DIR/state/${EXP}/${TASK}/${METHOD}/seed${SEED}"
-mkdir -p "$STATE"
 # Exported, every one of them: the run itself happens inside `singularity exec`, in a shell that
 # only sees what is in the environment. EXP/TASK/METHOD/SEED/OVR arrive exported from sbatch
 # --export, STATE and the rest are set here, and a variable that is merely *set* would reach the
@@ -54,9 +52,17 @@ export EXP TASK METHOD
 # seeds 0-9 are exactly `--array=0-9` and a seed is the only thing that differs between them.
 # `:?` rather than a default of 0: a submission that forgot both would otherwise quietly rerun
 # seed 0 and overwrite its record.
+#
+# BEFORE $STATE, which is built from it. The other way round -- which is how this template was
+# written -- works for a single run, because then SEED arrives exported from `sbatch --export`,
+# and kills every task of an ARRAY: there SEED is set on the line below and `set -u` aborts at the
+# $STATE line eleven lines earlier. All ten of job 24507423's tasks died in four seconds that way,
+# with `SEED: unbound variable` as the only clue, under a 20-line rocm-smi dump.
 export SEED="${SEED:-${SLURM_ARRAY_TASK_ID:?pass SEED, or submit as an array}}"
 export OVR="${OVR:-}"
 export CKPT_EVERY="${CKPT_EVERY:-200}"
+export STATE="$SCRATCH_DIR/state/${EXP}/${TASK}/${METHOD}/seed${SEED}"
+mkdir -p "$STATE"
 echo "[lumi] job $SLURM_JOB_ID on $(hostname), state $STATE"
 # `exec`, not a plain call: VERIFY report 031 note 1. Slurm's --signal reaches the batch *shell*,
 # and a shell defers a signal until its foreground child exits, so run.py's SIGUSR1 handler would
