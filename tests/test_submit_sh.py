@@ -81,10 +81,30 @@ def sandbox(tmp_path: Path, account: str | None,
         p.write_text('#!/bin/bash\n'
                      'case "$*" in\n'
                      '  *--world-model-sha*) printf "%s\\n" "${WM_SHA_ANSWER:-}"\n'
+                     '     [ -n "${WM_SHA_STDERR:-}" ] && printf "%s\\n" "$WM_SHA_STDERR" >&2\n'
                      '     exit "${WM_SHA_RC:-0}" ;;\n'
                      '  *) echo 7 ;;\n'
                      'esac\n')
         p.chmod(0o755)
+    # `singularity`, because on LUMI submit.sh runs this repo's Python helpers INSIDE the
+    # container: the venv's interpreter does not work outside it and a LUMI login node's
+    # /usr/bin/python3 is 3.6.15, which cannot even parse `from __future__ import annotations`.
+    # The stub drops everything up to the `_` placeholder -- i.e. `exec <sif> bash -c <script> _`
+    # -- and runs the stub `python` on what follows, which is what the real call does by a longer
+    # road. Without it the LUMI tuning tests exercise a code path the cluster never takes.
+    sing = stub / "singularity"
+    sing.write_text(
+        '#!/bin/bash\n'
+        # Recorded in a file, not on stderr: submit.sh now sends the helper's stderr to a temp
+        # file and shows it only on failure, so a marker printed there would be invisible to a
+        # passing test -- and on stdout it would be read as the answer.
+        'echo "$*" >> "$(dirname "$0")/.singularity_calls"\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "_" ]; then shift; break; fi\n'
+        '  shift\n'
+        'done\n'
+        'exec python "$@"\n')
+    sing.chmod(0o755)
     # Every variable `slurm/fir.env` and `slurm/lumi.env` would set is REMOVED from the child's
     # environment. Both files use `${VAR:-<placeholder>}`, so a variable already exported in the
     # shell wins over the sandbox's .env.local -- and on a cluster login node that is exactly the
@@ -781,7 +801,8 @@ def test_a_sha_check_that_errors_refuses_the_sweep_instead_of_skipping_itself(tm
     A guard that fails open is worse than no guard: it reads as a guarantee in the log. The two
     quiet outcomes have to be told apart, and only the exit-0-with-no-output one may pass."""
     root, env = sandbox(tmp_path, account="test-account")
-    res = run(root, dict(env, WM_SHA_ANSWER="Traceback (most recent call last):", WM_SHA_RC="1"),
+    res = run(root, dict(env, WM_SHA_ANSWER="",
+                         WM_SHA_STDERR="Traceback (most recent call last): KeyError", WM_SHA_RC="1"),
               "tune", "main1_tune", "grn500", "lf_gfn")
     assert res.returncode == 7, (res.returncode, res.stdout, res.stderr)
     assert "STUB-SBATCH" not in res.stdout, "it queued the sweep after the check failed"
@@ -798,3 +819,61 @@ def test_an_erroring_sha_check_still_exempts_the_world_model_sweep(tmp_path):
               "tune", "main1_tune", "grn500", "world_model")
     assert res.returncode == 0, res.stderr
     assert "STUB-SBATCH" in res.stdout
+
+
+def test_lumi_sizes_its_tuning_array_through_the_container(tmp_path):
+    """The LUMI login node cannot run this package's Python at all. `$VENV/bin/python` exists and
+    is broken -- the venv was built inside the container against its 3.12, so outside it the shim
+    falls through to /usr/bin/python3, which is 3.6.15 and fails on `from __future__ import
+    annotations` in `latentflow/utils/device.py`. The symptom is a SyntaxError in a file with
+    nothing to do with tuning, so it reads as a broken repository rather than the wrong
+    interpreter; it is what the first real `submit.sh tune` on LUMI hit.
+
+    Pinned by watching for the stub's marker on stderr: the sizing call must go through
+    `singularity`, not through whatever `python3` the login node happens to have."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    calls = tmp_path / "bin" / ".singularity_calls"
+    assert calls.is_file(), "the sizing call did not go through the container"
+    assert "tuning_plan.py" in calls.read_text()
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=0-6" in line, "the container call did not produce a usable count"
+
+
+def test_fir_does_not_go_through_a_container_to_size_its_array(tmp_path):
+    """The other half. Fir has no container; routing it through one would break every Fir sweep,
+    and a test that only checked LUMI would pass with `lf_python` unconditionally wrapping."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert not (tmp_path / "bin" / ".singularity_calls").exists()
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "fir_tune_array.sbatch" in line and "--array=0-6" in line
+
+
+def test_container_noise_on_stderr_is_not_mistaken_for_the_selected_commit(tmp_path):
+    """The LUMI container writes `sysfs nodes path '/sys/class/kfd/...' does not exist` to stderr
+    every time it starts. The check used to capture the helper with `2>&1`, so that warning became
+    the value compared against HEAD: every planner sweep on this cluster would have been refused
+    with a message naming a ROCm warning as the commit the world models were trained at.
+
+    The quiet half matters as much: with a selection present and matching, noise on stderr must
+    not turn an agreeing check into a mismatch."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    noise = "W20261215 03:41:58 agent.cpp:608] sysfs nodes path does not exist"
+    # no selection yet, plus noise: still submits
+    res = run(root, dict(env, WM_SHA_ANSWER="", WM_SHA_STDERR=noise),
+              "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert "STUB-SBATCH" in res.stdout, "noise on stderr blocked a sweep with nothing to match"
+    # a selection that agrees with HEAD, plus noise: still submits
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=WM_SHA, WM_SHA_STDERR=noise),
+              "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert "STUB-SBATCH" in res.stdout
+    # and a real mismatch is still caught with the noise present
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=OTHER_SHA, WM_SHA_STDERR=noise),
+              "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 6, (res.returncode, res.stderr)
+    assert noise not in res.stderr.split("world models trained at:")[-1].splitlines()[0]

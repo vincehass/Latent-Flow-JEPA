@@ -91,6 +91,39 @@ tpl() {
   printf '%s\n' "$file"
 }
 
+# How to run one of this repo's own Python helpers on a LOGIN node, which is a different question
+# on each cluster.
+#
+#   Fir   -- `$VENV/bin/python` is a real interpreter on the login node once the modules are
+#            loaded, and the login node has no `python` at all before that.
+#   LUMI  -- `$VENV/bin/python` EXISTS and does not work. The venv was created inside the
+#            container against its Python 3.12, so outside the container the interpreter it points
+#            at is absent and the shim falls back to the system one; `/usr/bin/python3` on a LUMI
+#            login node is **3.6.15**, which does not know `from __future__ import annotations`.
+#            The failure is a SyntaxError in `latentflow/utils/device.py` -- a file that has
+#            nothing to do with tuning -- so it reads as a broken repository rather than as the
+#            wrong interpreter. The container is the only Python here that can import this
+#            package, so the helper is run inside it.
+#
+# `singularity` is on a LUMI login node's PATH without any module, which is what makes this cheap
+# enough to do for a one-second helper call.
+lf_python() {
+  if [ "$CLUSTER" = "lumi" ]; then
+    singularity exec "$LUMI_SIF" bash -c '
+      set -eu
+      source "$VENV/bin/activate"
+      export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+      exec python "$@"' _ "$@"
+  elif [ -n "${VENV:-}" ] && [ -x "$VENV/bin/python" ]; then
+    "$VENV/bin/python" "$@"
+  else
+    local py
+    py=$(command -v python3 || command -v python || true)
+    [ -n "$py" ] || { echo "no python interpreter on this login node" >&2; return 3; }
+    "$py" "$@"
+  fi
+}
+
 KIND=${1:?kind = seeds|tune|one|chain|pack|probe|cpu|cpu1}
 mkdir -p slurm/logs
 # shellcheck disable=SC2206
@@ -193,13 +226,10 @@ case $KIND in
              # The array is sized from the method's own configuration count, not hard-coded at
              # 20: `app:common` asks for 20 per (method, task), and a method whose search grid
              # holds fewer points has fewer. SBATCH_EXTRA still wins if it sets --array itself.
-             # The venv's interpreter first, because a Fir login node has no `python` until a
-             # module is loaded. A count that cannot be computed is a hard failure, never a
-             # fallback to 20: a wrong array size is the mistake this whole path exists to stop.
-             PY=""
-             if [ -n "${VENV:-}" ] && [ -x "$VENV/bin/python" ]; then PY="$VENV/bin/python"
-             else PY=$(command -v python3 || command -v python || true); fi
-             [ -n "$PY" ] || { echo "no python interpreter to size the tuning array" >&2; exit 3; }
+             # `lf_python` picks the interpreter per cluster (see its comment): on LUMI that
+             # means going through the container, because the venv's python does not work outside
+             # it and the login node's is 3.6. A count that cannot be computed is a hard failure,
+             # never a fallback to 20: a wrong array size is the mistake this path exists to stop.
              # Instruction 016 §6 (VERIFY 031 note 1): a PLANNER sweep reuses the world models
              # the --phase1-only sweep trained, and the world-model cache key carries the git sha.
              # Submitted from another commit, all 20 of its array tasks miss the cache and run.py
@@ -214,15 +244,33 @@ case $KIND in
                # and submitted the sweep the check exists to refuse (VERIFY report 032 note 4).
                # Failing open is the worst direction for a guard whose whole purpose is to stop
                # twenty tasks from missing the cache an hour before anyone reads a log.
+               # stdout and stderr kept APART, and the value taken as the last non-empty
+               # stdout line. Folding them with 2>&1 looked tidier and was wrong twice over: the
+               # LUMI container writes `sysfs nodes path ... does not exist` to stderr on every
+               # start, and `source activate` may write to stdout, so the sha would have been
+               # whatever noise came last. A warning read as a commit makes the comparison below
+               # fail against HEAD and refuse every planner sweep on this cluster, with a message
+               # naming the warning as the commit the world models were trained at.
+               # Both streams to files, and the status read from the command itself. Not a
+               # pipeline into `tail`: `WM_SHA=$(... | tail -1)` makes PIPESTATUS describe the
+               # assignment rather than the python call, so a failing check reported success.
+               WM_OUT=$(mktemp); WM_ERR=$(mktemp)
                set +e
-               WM_SHA=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" \
-                          --world-model-sha --experiment "$EXP" 2>&1)
+               lf_python scripts/tuning_plan.py --task "$TASK" --method "$METHOD" \
+                 --world-model-sha --experiment "$EXP" >"$WM_OUT" 2>"$WM_ERR"
                WM_SHA_RC=$?
                set -e
+               # `tail -1` and not `grep -v '^$' | tail -1`: on an empty file grep exits 1, and
+               # empty is the NORMAL state -- no selection yet -- so under `set -e` the guard
+               # aborted the submit it was supposed to wave through. The real status is already
+               # in WM_SHA_RC; this line only parses.
+               WM_SHA=$(tail -1 "$WM_OUT" | tr -d '[:space:]')
+               rm -f "$WM_OUT"
                if [ "$WM_SHA_RC" -ne 0 ]; then
                  echo "could not read the world-model sweep's selected commit for $METHOD on" >&2
                  echo "$TASK (tuning_plan.py --world-model-sha exited $WM_SHA_RC):" >&2
-                 echo "$WM_SHA" >&2
+                 cat "$WM_ERR" >&2
+                 rm -f "$WM_ERR"
                  echo "Refusing to submit: this check is what stops a planner sweep from running" >&2
                  echo "at a commit whose world models were never trained, and it cannot be" >&2
                  echo "satisfied by not answering. Fix the error, or pass PHASE1=1 if this is" >&2
@@ -243,8 +291,13 @@ case $KIND in
                    exit 6
                  fi
                fi
+               rm -f "$WM_ERR"
              fi
-             N_CONFIGS=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" --count)
+             # Last non-empty line, for the same reason: on LUMI this runs inside the
+             # container, and anything the activation prints would otherwise be the count.
+             N_CONFIGS=$(lf_python scripts/tuning_plan.py --task "$TASK" \
+                           --method "$METHOD" --count 2>/dev/null | grep -v '^$' | tail -1)
+             N_CONFIGS=$(printf '%s' "$N_CONFIGS" | tr -d '[:space:]')
              case "$N_CONFIGS" in
                ''|*[!0-9]*) echo "tuning_plan.py did not return a count: '$N_CONFIGS'" >&2; exit 3 ;;
                0) echo "$METHOD on $TASK has no configurations to tune" >&2; exit 3 ;;
