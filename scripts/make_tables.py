@@ -1,7 +1,520 @@
 #!/usr/bin/env python
-"""summary.json -> paper/tables/<table>.tex (generated; never hand-edit the output).
+r"""summary.json -> paper/tables/<table>.tex (generated; never hand-edit the output).
 
-BUILD item M4.4. Each generated table mirrors one paper table (tab:grn, tab:twoagent, tab:cipe, tab:robust,
-ablations), keeps \\TBD for cells without a VERIFY-passed value, and prints IQM [lo, hi].
+Item M4.4a. One generated file per paper table -- `tab:grn`, `tab:cipe`, `tab:twoagent`,
+`tab:robust` and the ablation table -- each printing `IQM [lo, hi]` and keeping `\TBD` for every
+cell without a VERIFY-passed value.
+
+    python scripts/make_tables.py                      # all five, into paper/tables/
+    python scripts/make_tables.py --only tab:grn
+    python scripts/make_tables.py --allow-unverified   # preview; stamps the output UNVERIFIED
+
+**A cell is printed only if four things hold**, and `\TBD` otherwise. This is the whole substance of
+the script, so it is stated here rather than left in the code:
+
+1. `results/<experiment>/summary.json` exists and holds that (task, method, metric);
+2. the cell has **all ten** seeds, 0-9 (`latentflow.utils.seed.EVAL_SEEDS`);
+3. a VERIFY report in `reports/verify/` carries `verdict: PASS` or `PASS-WITH-NOTES` for the item
+   that owns the experiment;
+4. that report's `commit_checked` is a prefix of the commit the numbers were produced at
+   (`_git_sha` in the summary), and the cell's numbers come from a single commit.
+
+(4) is the one that makes this more than a formality. A VERIFY pass is a statement about one commit;
+numbers produced at a different commit were never checked, however green the report looks. So a
+re-run after a code change goes back to `\TBD` until it is re-verified, which is the behaviour the
+protocol wants and the opposite of what a `verdict: PASS` alone would give.
+
+**There is no second statistics implementation here** (`prompts/BUILD.md` 3). Every printed interval
+is recomputed from the stored `per_seed` list by `latentflow.stats.aggregate.summarize_cell` -- the
+same function `scripts/aggregate.py` used to write the file -- and cross-checked against the stored
+`iqm`/`ci_low`/`ci_high`. A disagreement is fatal: it means the summary was hand-edited or written
+by something else, and the generated table would then carry numbers no committed code produced.
+
+`\TBD` and `--` are different and must stay different. `\TBD` means "no verified value yet", a fact
+about the schedule. `--` means the cell does not exist -- GEARS has no planning columns because it
+is prediction-only -- a fact about the experiment. A table that rendered them alike would report a
+missing run as a structural absence.
 """
-raise SystemExit("not implemented yet (item M4.4)")
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from latentflow.stats.aggregate import summarize_cell
+from latentflow.utils.seed import EVAL_SEEDS
+
+TBD = r"\TBD"
+ABSENT = "--"
+# How closely a recomputed interval must match the one in summary.json. The bootstrap is seeded, so
+# this is float round-trip noise through JSON and not sampling variation.
+CROSS_CHECK_TOL = 1e-9
+
+PASSING_VERDICTS = ("PASS", "PASS-WITH-NOTES")
+
+
+# --------------------------------------------------------------------------------------------
+# the table specifications
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Column:
+    """One column: a header, the metric behind it, and which direction is better."""
+
+    header: str
+    metric: str
+    better: str = "up"              # "up" | "down" | "none"
+    task: str | None = None         # for grouped tables, which task this column reads
+    digits: int = 3
+
+    def rendered_header(self) -> str:
+        arrow = {"up": r" $\uparrow$", "down": r" $\downarrow$", "none": ""}[self.better]
+        return f"{self.header}{arrow}"
+
+
+@dataclass(frozen=True)
+class Row:
+    """One row: a label, the (task, method) it reads, and any cells that do not exist."""
+
+    label: str
+    method: str
+    task: str | None = None
+    absent: tuple[str, ...] = ()    # metrics that are structurally N/A for this row
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Table:
+    r"""One paper table. `item` is the VERIFY item that owns `experiment`."""
+
+    label: str
+    experiment: str
+    item: str
+    caption: str
+    columns: tuple[Column, ...]
+    rows: tuple[Row, ...]
+    default_task: str | None = None
+    groups: tuple[tuple[str, int], ...] = ()     # (group header, n columns) for a banded header
+    notes: tuple[str, ...] = field(default_factory=tuple)
+
+
+# `tab:grn` -- Main-1, GRN-500. main.tex l. 399.
+TAB_GRN = Table(
+    label="tab:grn",
+    experiment="main1",
+    item="M2.2",
+    caption="GRN-500, in distribution. IQM over seeds 0--9 with a 95\\% stratified bootstrap CI.",
+    default_task="GRN-500",
+    columns=(
+        Column("Success", "success_rate", "up"),
+        Column("CJAS", "cjas", "up"),
+        Column("Time/step (s)", "time_per_step", "down"),
+        Column("Opt.\\ gap", "optimality_gap", "down"),
+    ),
+    rows=(
+        Row("LF-GFN, rule B", "lf_gfn_b"),
+        Row("LF-GFN, rule S", "lf_gfn"),
+        Row("LF-GFN-$\\otimes$", "lf_gfn_product"),
+        Row("LF-Joint", "lf_joint"),
+        Row("LF-CEM", "lf_cem"),
+        Row("LF-Shoot", "lf_shoot"),
+        Row("HWM", "hwm"),
+        Row("SIGReg-WM", "sigreg_wm"),
+        Row("PLDM", "pldm"),
+        Row("LatDiff", "latdiff"),
+    ),
+    notes=("Opt.\\ gap is in log-reward units (DEV-002).",),
+)
+
+# `tab:cipe` -- Main-2, the compositional split. appendix.tex l. 125.
+TAB_CIPE = Table(
+    label="tab:cipe",
+    experiment="main2",
+    item="M2.3",
+    caption="GRN-500, held-out compositions. IQM over seeds 0--9 with a 95\\% bootstrap CI.",
+    default_task="GRN-500",
+    columns=(
+        Column("CIPE", "cipe", "down"),
+        Column("DE-gene F1", "de_gene_f1", "up"),
+        Column("Unseen success", "unseen_success_rate", "up"),
+        Column("Seen$-$unseen gap", "seen_unseen_gap", "down"),
+    ),
+    rows=(
+        Row("LF-GFN", "lf_gfn"),
+        Row("LF-CEM", "lf_cem"),
+        Row("HWM", "hwm"),
+        Row("LF, no partition", "lf_no_partition"),
+        Row("LF, $\\lambda=0$", "lf_lambda0"),
+        # GEARS is prediction-only: `tab:grn`'s GEARS row has no planning columns, and neither has
+        # this one. The two right-hand columns are `--`, not `\TBD`.
+        Row("GEARS", "gears", absent=("unseen_success_rate", "seen_unseen_gap")),
+    ),
+)
+
+# `tab:twoagent` -- Main-3. main.tex l. 420. Two task groups across one header.
+TAB_TWOAGENT = Table(
+    label="tab:twoagent",
+    experiment="main3",
+    item="M3.1",
+    caption="Two-agent tasks. IQM over seeds 0--9 with a 95\\% bootstrap CI.",
+    groups=(("Maze2D-2", 4), ("PushT-2", 3)),
+    columns=(
+        Column("Success", "success_rate", "up", task="Maze2D-2"),
+        Column("NashConv", "nashconv", "down", task="Maze2D-2"),
+        Column("Opt.\\ gap", "optimality_gap", "down", task="Maze2D-2"),
+        Column("Time (s)", "time_per_step", "down", task="Maze2D-2"),
+        Column("Success", "success_rate", "up", task="PushT-2"),
+        Column("NashConv", "nashconv", "down", task="PushT-2"),
+        Column("Opt.\\ gap", "optimality_gap", "down", task="PushT-2"),
+    ),
+    rows=(
+        Row("LF-GFN", "lf_gfn"),
+        Row("LF-GFN-$\\otimes$", "lf_gfn_product"),
+        Row("LF-Joint", "lf_joint"),
+        Row("LF-CEM", "lf_cem"),
+        Row("LF-Shoot", "lf_shoot"),
+        Row("HWM", "hwm"),
+        Row("SIGReg-WM", "sigreg_wm"),
+        Row("PLDM", "pldm"),
+        Row("LatDiff", "latdiff"),
+    ),
+    notes=("GRN-500-2A is reported in the text, not here.",),
+)
+
+# `tab:robust` -- Main-4, pixel Push-T. appendix.tex l. 140.
+# The appendix's printed table shows three of the five noise levels and three of the seven demo
+# counts; the full sweep is run and lands in the record, so the columns here are the printed ones
+# and `app:tasks`'s full sweep stays in `latentflow/envs/pusht_pixel.py`.
+TAB_ROBUST = Table(
+    label="tab:robust",
+    experiment="main4",
+    item="M4.1",
+    caption=("Pixel Push-T. Left: success under action noise $\\sigma$. Right: success against the "
+             "number of end-point-only demonstrations."),
+    default_task="pusht_pixel",
+    groups=(("action noise $\\sigma$", 3), ("end-point demos", 3)),
+    columns=(
+        Column("0", "success_rate_sigma0.0", "none"),
+        Column("0.1", "success_rate_sigma0.1", "none"),
+        Column("0.5", "success_rate_sigma0.5", "none"),
+        Column("1", "success_rate_demos1", "none"),
+        Column("5", "success_rate_demos5", "none"),
+        Column("500", "success_rate_demos500", "none"),
+    ),
+    rows=(
+        Row("LF-GFN", "lf_gfn"),
+        Row("LF-GFN + variance head", "lf_gfn_var"),
+        Row("LF-CEM", "lf_cem"),
+        Row("HWM", "hwm"),
+        Row("SIGReg-WM", "sigreg_wm"),
+        Row("PLDM", "pldm"),
+        Row("LatDiff", "latdiff"),
+        Row("DINO-WM", "dino_wm"),
+    ),
+    notes=("Blocked on ESC-015: pixel Push-T is unsolvable at PushT-2's calibration.",),
+)
+
+# The ablation table -- Abl, GRN-500. The paper has no `\label` for it yet, so the generated file
+# is named for the experiment and the label is `tab:ablation` by convention; whoever adds the table
+# to the paper uses that label or changes it here, in one place.
+TAB_ABLATION = Table(
+    label="tab:ablation",
+    experiment="abl",
+    item="M3.4",
+    caption="GRN-500 ablations. IQM over seeds 0--9 with a 95\\% bootstrap CI.",
+    default_task="GRN-500",
+    columns=(
+        Column("CJAS", "cjas", "up"),
+        Column("CIPE", "cipe", "down"),
+        Column("Success", "success_rate", "up"),
+        Column("Diversity", "trajectory_diversity", "up"),
+    ),
+    rows=(
+        Row("Full", "lf_gfn"),
+        Row("No partition (same $d$)", "lf_no_partition"),
+        Row("$\\lambda=0$", "abl_lambda0"),
+        Row("$\\lambda=10^{-3}$", "abl_lambda1e-3"),
+        Row("$\\lambda=10^{-2}$", "abl_lambda1e-2"),
+        Row("$\\lambda=10^{-1}$", "abl_lambda1e-1"),
+        Row("$\\lambda=1$", "abl_lambda1"),
+        Row("No VC", "abl_no_vc"),
+        Row("No target encoder", "abl_no_target"),
+        Row("Entropy bonus on", "abl_entropy_on"),
+        Row("Entropy bonus off", "abl_entropy_off"),
+    ),
+    notes=("The no-VC row reports effective rank in the text (item M3.4).",),
+)
+
+TABLES = {t.label: t for t in (TAB_GRN, TAB_CIPE, TAB_TWOAGENT, TAB_ROBUST, TAB_ABLATION)}
+
+
+# --------------------------------------------------------------------------------------------
+# the VERIFY ledger
+# --------------------------------------------------------------------------------------------
+
+
+def parse_frontmatter(path: Path) -> dict:
+    """The YAML frontmatter of a report, as a flat dict of strings.
+
+    Parsed line by line rather than with `yaml.safe_load`: these files carry `#` comments after
+    values (`commit_checked: abc1234     # exact SHA verified`) and a template whose values are
+    placeholders, and a loader would either choke or silently accept `NNN` as a report number.
+    """
+    out: dict[str, str] = {}
+    try:
+        text = path.read_text()
+    except OSError:
+        return out
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return out
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        value = value.split("#", 1)[0].strip().strip('"').strip("'")
+        out[key.strip()] = value
+    return out
+
+
+def verify_ledger(verify_dir: Path) -> dict[str, list[dict]]:
+    """item -> the passing VERIFY reports for it, newest filename last.
+
+    Only `verdict: PASS` and `PASS-WITH-NOTES` are collected. A FAIL or BLOCKED report is not
+    evidence for a number, and the template -- whose `report:` is the literal `NNN` -- is skipped.
+    """
+    out: dict[str, list[dict]] = {}
+    for path in sorted(verify_dir.glob("*.md")):
+        if path.name == "TEMPLATE.md":
+            continue
+        fm = parse_frontmatter(path)
+        if fm.get("role") != "VERIFY" or not fm.get("item"):
+            continue
+        if fm.get("verdict") not in PASSING_VERDICTS:
+            continue
+        commit = fm.get("commit_checked", "")
+        if not commit or not commit.strip("0123456789abcdefABCDEF"):
+            pass
+        out.setdefault(fm["item"], []).append(
+            {"report": path.name, "verdict": fm["verdict"], "commit_checked": commit,
+             "item": fm["item"]})
+    return out
+
+
+def passing_commits(ledger: dict[str, list[dict]], item: str) -> list[str]:
+    """The commits a passing VERIFY report names for this item, placeholders excluded."""
+    out = []
+    for entry in ledger.get(item, []):
+        c = entry["commit_checked"].strip().lower()
+        # The template's placeholder is `abc1234`, which is valid hex; a real check is what the
+        # summary's own sha has to match, so a non-hex or empty value is simply not a commit.
+        if c and all(ch in "0123456789abcdef" for ch in c) and len(c) >= 7:
+            out.append(c)
+    return out
+
+
+# --------------------------------------------------------------------------------------------
+# reading the numbers
+# --------------------------------------------------------------------------------------------
+
+
+def load_summary(root: Path, experiment: str) -> dict | None:
+    path = Path(root, experiment, "summary.json")
+    if not path.is_file():
+        return None
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def cell_value(summary: dict, task: str, method: str, metric: str) -> dict | None:
+    """The stored cell, or None if the summary has no such (task, method, metric)."""
+    entry = summary.get(task, {}).get(method)
+    if not isinstance(entry, dict):
+        return None
+    value = entry.get(metric)
+    if not isinstance(value, dict):
+        return None
+    return {**value, "_seeds": entry.get("_seeds"), "_git_sha": entry.get("_git_sha")}
+
+
+def recompute(cell: dict, label: str) -> dict:
+    """Recompute the interval from `per_seed` and cross-check it against the stored one.
+
+    The point of recomputing is that the printed number then provably comes from
+    `latentflow.stats.aggregate`, the one statistics implementation, rather than from whatever
+    wrote the JSON. The cross-check is what turns that into a guarantee instead of a hope.
+    """
+    per_seed = cell.get("per_seed")
+    if not isinstance(per_seed, list) or not per_seed:
+        raise SystemExit(
+            f"{label}: the summary has no `per_seed` list, so the interval cannot be recomputed "
+            f"from `latentflow.stats.aggregate`. Regenerate it with scripts/aggregate.py; a table "
+            f"is not built from numbers whose provenance is a JSON file.")
+    got = summarize_cell([float(v) for v in per_seed])
+    for key in ("iqm", "ci_low", "ci_high"):
+        if key in cell and abs(float(cell[key]) - got[key]) > CROSS_CHECK_TOL:
+            raise SystemExit(
+                f"{label}: the stored {key} ({cell[key]}) disagrees with what "
+                f"summarize_cell gives for the same per-seed values ({got[key]}). The summary was "
+                f"not written by scripts/aggregate.py at this commit, or it was edited by hand. "
+                f"Refusing to generate a table from it.")
+    return got
+
+
+def format_cell(summary: dict | None, row: Row, col: Column, table: Table,
+                verified_commits: list[str], allow_unverified: bool,
+                diagnostics: list[str]) -> str:
+    r"""One cell: `--`, `\TBD`, or `IQM [lo, hi]`."""
+    if col.metric in row.absent:
+        return ABSENT
+    task = col.task or row.task or table.default_task
+    if summary is None or task is None:
+        return TBD
+
+    cell = cell_value(summary, task, row.method, col.metric)
+    if cell is None:
+        return TBD
+
+    seeds = cell.get("_seeds")
+    if seeds != list(EVAL_SEEDS):
+        diagnostics.append(
+            f"{table.label} {row.label} / {col.header}: seeds {seeds} != 0..9, kept as TBD")
+        return TBD
+
+    shas = [s.lower() for s in (cell.get("_git_sha") or [])]
+    if len(set(shas)) != 1:
+        diagnostics.append(
+            f"{table.label} {row.label} / {col.header}: {len(set(shas))} commits in one cell, "
+            f"kept as TBD")
+        return TBD
+
+    if not allow_unverified:
+        if not verified_commits:
+            return TBD
+        if not any(shas[0].startswith(c) for c in verified_commits):
+            diagnostics.append(
+                f"{table.label} {row.label} / {col.header}: produced at {shas[0][:7]}, which no "
+                f"passing VERIFY report for {table.item} names, kept as TBD")
+            return TBD
+
+    stats = recompute(cell, f"{table.label} {row.label} / {col.header}")
+    d = col.digits
+    return (f"{stats['iqm']:.{d}f} [{stats['ci_low']:.{d}f}, {stats['ci_high']:.{d}f}]")
+
+
+# --------------------------------------------------------------------------------------------
+# rendering
+# --------------------------------------------------------------------------------------------
+
+
+def render(table: Table, cells: list[list[str]], unverified: bool) -> str:
+    n = len(table.columns)
+    lines = [
+        "% GENERATED by scripts/make_tables.py -- do not hand-edit.",
+        f"% table {table.label}, experiment {table.experiment}, VERIFY item {table.item}.",
+        r"% \TBD = no VERIFY-passed value yet; -- = the cell does not exist for that row.",
+    ]
+    if unverified:
+        lines += [
+            "% ****** UNVERIFIED: generated with --allow-unverified. These numbers have NOT been",
+            "% ****** checked by VERIFY and MUST NOT go into the paper.",
+        ]
+    lines += [
+        r"\begin{table}[h]",
+        r"\centering\small",
+        f"\\caption{{{table.caption}}}",
+        f"\\label{{{table.label}}}",
+        f"\\begin{{tabular}}{{l{'c' * n}}}",
+        r"\toprule",
+    ]
+    if table.groups:
+        spans = " & ".join(f"\\multicolumn{{{k}}}{{c}}{{{h}}}" for h, k in table.groups)
+        lines.append(f"& {spans} \\\\")
+        start = 2
+        rules = []
+        for _, k in table.groups:
+            rules.append(f"\\cmidrule(lr){{{start}-{start + k - 1}}}")
+            start += k
+        lines.append("".join(rules))
+    headers = " & ".join(c.rendered_header() for c in table.columns)
+    lines.append(f"Method & {headers} \\\\ \\midrule")
+    for row, values in zip(table.rows, cells):
+        lines.append(f"{row.label} & " + " & ".join(values) + r" \\")
+    lines[-1] += r" \bottomrule"
+    lines += [r"\end{tabular}"]
+    for note in table.notes:
+        lines.append(f"% note: {note}")
+    lines += [r"\end{table}", ""]
+    return "\n".join(lines)
+
+
+def build(table: Table, root: Path, ledger: dict, allow_unverified: bool) -> tuple[str, dict]:
+    summary = load_summary(root, table.experiment)
+    commits = passing_commits(ledger, table.item)
+    diagnostics: list[str] = []
+    cells = [[format_cell(summary, row, col, table, commits, allow_unverified, diagnostics)
+              for col in table.columns] for row in table.rows]
+    flat = [c for rowc in cells for c in rowc]
+    stats = {
+        "label": table.label,
+        "experiment": table.experiment,
+        "item": table.item,
+        "summary_found": summary is not None,
+        "verified_commits": commits,
+        "n_cells": len(flat),
+        "n_values": sum(1 for c in flat if c not in (TBD, ABSENT)),
+        "n_tbd": sum(1 for c in flat if c == TBD),
+        "n_absent": sum(1 for c in flat if c == ABSENT),
+        "diagnostics": diagnostics,
+    }
+    return render(table, cells, allow_unverified), stats
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", default="results")
+    ap.add_argument("--out", default="paper/tables")
+    ap.add_argument("--verify-dir", default="reports/verify")
+    ap.add_argument("--only", action="append", choices=sorted(TABLES),
+                    help="generate just this table; repeatable")
+    ap.add_argument("--allow-unverified", action="store_true",
+                    help="print values with no passing VERIFY report. The output is stamped "
+                         "UNVERIFIED and must not go into the paper.")
+    args = ap.parse_args()
+
+    ledger = verify_ledger(Path(args.verify_dir))
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    wanted = args.only or sorted(TABLES)
+    total = {"n_cells": 0, "n_values": 0, "n_tbd": 0, "n_absent": 0}
+    for label in wanted:
+        table = TABLES[label]
+        text, stats = build(table, Path(args.root), ledger, args.allow_unverified)
+        path = out_dir / f"{label.replace(':', '_')}.tex"
+        path.write_text(text)
+        for k in total:
+            total[k] += stats[k]
+        flag = " UNVERIFIED" if args.allow_unverified else ""
+        print(f"[tables] {path}{flag}: {stats['n_values']}/{stats['n_cells']} values, "
+              f"{stats['n_tbd']} TBD, {stats['n_absent']} n/a"
+              + ("" if stats["summary_found"] else "  (no summary.json)"))
+        for d in stats["diagnostics"]:
+            print(f"[tables]   {d}")
+
+    print(f"[tables] {total['n_values']}/{total['n_cells']} cells have a VERIFY-passed value; "
+          f"{total['n_tbd']} are \\TBD and {total['n_absent']} do not exist.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
