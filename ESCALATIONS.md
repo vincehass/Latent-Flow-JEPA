@@ -45,13 +45,38 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   (`prompts/BUILD.md` rule 5). It is reported as measured. What it means for the paper is not
   BUILD's to decide either: if it survives the full budget it bears directly on **P1**, and on
   whether `tab:grn`'s LF rows support anything at all.
+- **The full budget answers the obvious objection: it is not the tuning budget.** LF-Shoot's ten
+  Main-1 final runs are complete (job 24507628, commit `e9102fce`, `git_dirty: false` on all ten,
+  `results/main1/GRN-500/lf_shoot/seed_0.json` … `seed_9.json`). Final runs get **double** the tuning
+  budget — 20,000 phase-1 and 2,000 planner steps, 100 test episodes — and the result does not move:
+
+  | seed | start | final | ratio | SR | `optimality_gap_log` |
+  |---|---|---|---|---|---|
+  | 0 | 25.330 | 31.968 | 1.262 | 0.00 | 746.12 |
+  | 1 | 26.249 | 32.383 | 1.234 | 0.00 | 772.71 |
+  | 2 | 27.539 | 33.478 | 1.216 | 0.00 | 845.27 |
+  | 3 | 26.100 | 32.292 | 1.237 | 0.00 | 767.32 |
+  | 4 | 23.738 | 30.640 | 1.291 | 0.00 | 663.55 |
+  | 5 | 25.991 | 31.883 | 1.227 | 0.00 | 741.55 |
+  | 6 | 26.726 | 32.772 | 1.226 | 0.00 | 798.05 |
+  | 7 | 26.527 | 32.648 | 1.231 | 0.00 | 791.08 |
+  | 8 | 25.996 | 33.538 | 1.290 | 0.00 | 850.69 |
+  | 9 | 27.191 | 33.325 | 1.226 | 0.00 | 835.20 |
+
+  **Success rate 0 on every one of the ten paired seeds, and the planner ends 22–29 % farther from
+  the target than the start state on every one of them.** The consistency is itself informative:
+  this is not variance, and it is not a seed that went wrong. τ = 18.6575 throughout.
+
+  So the selection question (above) is the smaller half. The larger one is for ORCHESTRATOR and
+  Vincent: **a GRN-500 row of `tab:grn` is now measurable and reads SR = 0.00 with a planner that
+  loses to doing nothing.** BUILD is not touching it. The things it could be — a defect in the
+  planner or the reward wiring, a target distribution the latent planner cannot reach, or a real
+  negative result about the method on this task — are not distinguishable from the records alone,
+  and choosing which to investigate is choosing what the paper will say.
 - Work continuing meanwhile:
-  - **LF-Shoot's ten Main-1 final runs are running at full budget** (job 24507423). They are
-    pre-registered Main-1 cells regardless of the selection question, and they are also the cheapest
-    honest test of whether the ratio above is an artefact of the half tuning budget: tuning runs get
-    1,000 planner steps and 10,000 phase-1 steps, final runs get 2,000 and 20,000.
   - The world-model sweep is complete and selected (config 3, seed 103).
   - The baselines are blocked separately by **ESC-013**.
+  - M3.5 and the rest of M4.4a are M1 work and do not wait on any of this.
 
 ## ESC-013 — The four external baselines cannot be tuned: the shared world-model selection both breaks them and, applied, would give them our intervention-information term  [OPEN]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`
