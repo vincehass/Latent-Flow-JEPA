@@ -73,11 +73,15 @@ def sandbox(tmp_path: Path, account: str | None,
     # It answers `--count` with 7 and `--world-model-sha` with whatever `WM_SHA_ANSWER` holds
     # (empty by default, which is "no selection yet" -- the normal state before a world-model
     # sweep has been selected, and the state in which `tune` must submit as usual).
+    # `WM_SHA_RC` makes that answer FAIL, which is how a traceback out of tuning_plan.py looks
+    # from submit.sh: empty output and a non-zero status. Those two cases have to be told apart
+    # (VERIFY report 032 note 4), so a test needs to be able to produce each one.
     for name in ("python3", "python"):
         p = stub / name
         p.write_text('#!/bin/bash\n'
                      'case "$*" in\n'
-                     '  *--world-model-sha*) printf "%s\\n" "${WM_SHA_ANSWER:-}" ;;\n'
+                     '  *--world-model-sha*) printf "%s\\n" "${WM_SHA_ANSWER:-}"\n'
+                     '     exit "${WM_SHA_RC:-0}" ;;\n'
                      '  *) echo 7 ;;\n'
                      'esac\n')
         p.chmod(0o755)
@@ -729,3 +733,30 @@ def test_the_fir_templates_do_not_require_a_prepared_graph():
     """
     for template in ("slurm/fir_gpu_chain.sbatch", "slurm/fir_gpu_pack.sbatch"):
         assert "--require-graph-cache" not in (REPO / template).read_text(), template
+
+
+def test_a_sha_check_that_errors_refuses_the_sweep_instead_of_skipping_itself(tmp_path):
+    """VERIFY report 032 note 4: the check used to run with `|| true`, so a traceback out of
+    `tuning_plan.py` -- a malformed selected.json, an import error, a renamed field -- was
+    indistinguishable from "no selection yet" and submitted the sweep the check exists to refuse.
+
+    A guard that fails open is worse than no guard: it reads as a guarantee in the log. The two
+    quiet outcomes have to be told apart, and only the exit-0-with-no-output one may pass."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER="Traceback (most recent call last):", WM_SHA_RC="1"),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 7, (res.returncode, res.stdout, res.stderr)
+    assert "STUB-SBATCH" not in res.stdout, "it queued the sweep after the check failed"
+    assert "Traceback" in res.stderr, "the error that caused the refusal is not shown"
+    assert "exited 1" in res.stderr
+
+
+def test_an_erroring_sha_check_still_exempts_the_world_model_sweep(tmp_path):
+    """PHASE1=1 never reaches the check at all, so making the check fail must not block the one
+    sweep that has nothing to reuse -- otherwise a broken selected.json would make the fix for it
+    unsubmittable."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, PHASE1="1", WM_SHA_ANSWER="boom", WM_SHA_RC="1"),
+              "tune", "main1_tune", "grn500", "world_model")
+    assert res.returncode == 0, res.stderr
+    assert "STUB-SBATCH" in res.stdout

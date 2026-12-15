@@ -2,7 +2,7 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-012 — SERGIO gives a different start-state pool on LUMI than on Fir, by 5e-13, and a tolerance is not BUILD's to pick  [OPEN]
+## ESC-012 — SERGIO gives a different start-state pool on LUMI than on Fir, by 5e-13, and a tolerance is not BUILD's to pick  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_028_instruction-017.md`
 - Trigger: E-2 (a pre-registered quantity cannot be produced as specified on the platform the work
   has moved to), raised the way instruction 017 §2 directs: "check that the pinned SERGIO commit
@@ -53,6 +53,24 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
     ordinary commit produces. "LUMI only consumes" was a convention; it is now enforced.
   * The Fir templates deliberately do **not** pass it -- Fir is where graphs are prepared.
 - Answer (Vincent, date):
+
+- **Answer: ORCHESTRATOR, 2026-12-14 (instruction 017 §6) — BUILD's recommendation, with a
+  fallback.** Fir prepares, LUMI consumes: every GRN-500 graph, start-state pool and dataset is
+  generated on Fir, LUMI only reads the copied cache, and `--require-graph-cache` stays fatal
+  there. This holds for the paired seeds and for any later top-up. **No tolerance is set**, which
+  is the half of the answer that matters: the protocol's comparison is paired across seeds, so a
+  pool built on the other cluster is a different instance rather than a noisier measurement of the
+  same one, and no threshold makes it the instance the other nine seeds are paired against.
+  **Fallback, only if Fir CPU is unavailable for more than 24 h:** LUMI-prepared arrays are
+  accepted when every array is within 1e-9 relative of a Fir reference on a seed checked on both
+  clusters, each use recorded in `docs/DEVIATIONS.md`. Recorded as **D-51**. Closed by BUILD
+  2026-12-15 as instruction 017 §6 directs ("Record the answer as a D-entry and close ESC-012").
+- **Still open as engineering, not as an escalation** (VERIFY report 032 note 2): the magnitudes
+  quoted above were measured by hand from two scratch dumps and are not traceable to any committed
+  record, because `gaps()` compares the two records' *summaries* and those agree to the last bit
+  while a third of `pool`'s elements differ. `scripts/check_sergio_parity.py --reference-arrays`
+  now puts the per-array counts and maximum gaps **into** the record. No cross-cluster claim goes
+  in the paper until that record is committed. The ruling above does not depend on it.
 
 ## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`

@@ -207,8 +207,28 @@ case $KIND in
              # same fact checked here is one message before anything is queued. PHASE1=1 is the
              # sweep itself and has nothing to reuse, so it is exempt.
              if [ "${PHASE1:-0}" != "1" ]; then
+               # No `|| true` here. The check has exactly one legitimate quiet outcome -- no
+               # selection yet, which `tuning_plan.py --world-model-sha` reports as empty output
+               # and exit 0 -- and `|| true` could not tell that apart from a traceback, so a
+               # missing file, a malformed selected.json or an import error all skipped the check
+               # and submitted the sweep the check exists to refuse (VERIFY report 032 note 4).
+               # Failing open is the worst direction for a guard whose whole purpose is to stop
+               # twenty tasks from missing the cache an hour before anyone reads a log.
+               set +e
                WM_SHA=$("$PY" scripts/tuning_plan.py --task "$TASK" --method "$METHOD" \
-                          --world-model-sha --experiment "$EXP" || true)
+                          --world-model-sha --experiment "$EXP" 2>&1)
+               WM_SHA_RC=$?
+               set -e
+               if [ "$WM_SHA_RC" -ne 0 ]; then
+                 echo "could not read the world-model sweep's selected commit for $METHOD on" >&2
+                 echo "$TASK (tuning_plan.py --world-model-sha exited $WM_SHA_RC):" >&2
+                 echo "$WM_SHA" >&2
+                 echo "Refusing to submit: this check is what stops a planner sweep from running" >&2
+                 echo "at a commit whose world models were never trained, and it cannot be" >&2
+                 echo "satisfied by not answering. Fix the error, or pass PHASE1=1 if this is" >&2
+                 echo "the world-model sweep itself." >&2
+                 exit 7
+               fi
                if [ -n "$WM_SHA" ]; then
                  HEAD_SHA=$(git rev-parse HEAD)
                  if [ "$WM_SHA" != "$HEAD_SHA" ]; then

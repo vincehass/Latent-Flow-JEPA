@@ -285,3 +285,151 @@ def test_dumping_the_arrays_gives_back_exactly_what_was_digested(tmp_path):
         assert h.hexdigest() == want["sha256"], (
             f"{name} does not round-trip through the dump, so a diff taken from it would be "
             f"measuring the dump and not the two clusters")
+
+
+# ---------------------------------------------- element-wise comparison (VERIFY 032 note 2)
+# `gaps()` compares the two records' summaries, and the first real cross-cluster check found three
+# arrays whose min, max, mean, sum and first eight values agreed to the last bit while a third of
+# the elements differed. So the record said `max: {abs: 0.0}` about arrays that disagree. These
+# tests are about the comparison that can tell those apart, on inputs whose answer is known by
+# construction rather than measured.
+
+def _ew():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "_parity", ROOT / "scripts" / "check_sergio_parity.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.elementwise
+
+
+def test_identical_arrays_are_reported_bit_identical():
+    import numpy as np
+    ew = _ew()
+    a = np.linspace(0.0, 3.0, 1000)
+    out = ew(a, a.copy())
+    assert out["comparable"] and out["exact"]
+    assert out["n_differing"] == 0 and out["max_abs"] == 0.0 and out["max_ulp"] == 0
+    assert out["n"] == 1000
+
+
+def test_a_one_ulp_difference_is_counted_as_one_ulp():
+    """The unit the finding is quoted in. A relative error of 1e-16 on a value near 1.0 and the
+    same relative error on a value near 1e-300 are different facts; the ULP count is the same."""
+    import numpy as np
+    ew = _ew()
+    a = np.array([1.0, 1e-300, -5.0, 0.0])
+    b = np.array([np.nextafter(1.0, 2.0), np.nextafter(1e-300, 1.0),
+                  np.nextafter(-5.0, -6.0), 0.0])
+    out = ew(a, b)
+    assert out["n_differing"] == 3, out
+    assert out["max_ulp"] == 1, out
+    assert 0 < out["max_rel"] < 1e-15
+
+
+def test_summary_statistics_can_agree_while_a_third_of_the_elements_differ():
+    """The exact shape of the real finding, reproduced by construction: a permutation of the
+    perturbed pairs leaves min, max, mean and sum identical to the last bit. This is why the
+    element-wise pass exists and the summary gaps were not enough."""
+    import numpy as np
+    ew = _ew()
+    rng = np.random.default_rng(0)
+    a = rng.uniform(0.5, 2.0, 3000)
+    b = a.copy()
+    # swap pairs of values: every summary statistic is invariant, a third of the slots change
+    idx = rng.permutation(3000)[:1000].reshape(-1, 2)
+    b[idx[:, 0]], b[idx[:, 1]] = a[idx[:, 1]], a[idx[:, 0]]
+    assert a.sum() == b.sum() or abs(a.sum() - b.sum()) < 1e-9
+    assert a.min() == b.min() and a.max() == b.max()
+    out = ew(a, b)
+    assert out["n_differing"] > 900, "the construction did not actually move values"
+    assert out["max_abs"] > 0.0, "summaries agree and the elements must not"
+
+
+def test_mismatched_shape_and_dtype_are_refused_rather_than_broadcast():
+    """Two arrays of different shape are not a small difference; broadcasting them would invent a
+    comparison. A float32/float64 pair is the same kind of mistake wearing the right shape."""
+    import numpy as np
+    ew = _ew()
+    bad = ew(np.zeros(10), np.zeros(11))
+    assert bad["comparable"] is False and bad["reason"] == "shape"
+    bad = ew(np.zeros(10, dtype=np.float32), np.zeros(10, dtype=np.float64))
+    assert bad["comparable"] is False and bad["reason"] == "dtype"
+
+
+def test_integer_arrays_are_compared_as_topology_not_as_magnitudes():
+    """`edge_target`, `edge_reg` and `is_mr` are the network. One differing element there is a
+    different graph, and a ULP count would be meaningless."""
+    import numpy as np
+    ew = _ew()
+    a = np.arange(50, dtype=np.int64)
+    b = a.copy()
+    b[7] = 999
+    out = ew(a, b)
+    assert out["comparable"] and out["n_differing"] == 1 and not out["exact"]
+    assert "max_ulp" not in out
+    assert ew(a, a.copy())["exact"]
+
+
+def test_two_nans_in_the_same_place_are_not_a_difference():
+    """NaN != NaN, so a naive comparison calls two identical arrays different."""
+    import numpy as np
+    ew = _ew()
+    a = np.array([1.0, np.nan, 3.0])
+    out = ew(a, a.copy())
+    assert out["exact"], out
+    assert out["n_nan_both"] == 1
+
+
+def test_the_record_carries_the_element_wise_counts_when_both_sides_are_dumped(tmp_path):
+    """End to end, on the smoke graph: the magnitudes have to reach the RECORD, because a number
+    measured by hand from two scratch directories is not traceable to anything (VERIFY 032
+    note 2). Compared against its own dump, so every array must come back bit-identical -- which
+    also pins that the element-wise pass runs for agreeing arrays and not only for mismatches."""
+    import json
+    dump = tmp_path / "dump"
+    first = _parity("--label", "a", "--dump-arrays", str(dump), root=tmp_path)
+    assert first.returncode == 0, first.stderr[-3000:]
+    ref = _record(tmp_path, "a-smoke")
+    assert ref.is_file()
+    second = _parity("--label", "b", "--reference", str(ref),
+                     "--reference-arrays", str(dump), root=tmp_path)
+    assert second.returncode == 0, second.stderr[-3000:]
+    rec = json.loads(_record(tmp_path, "b-smoke").read_text())
+    comp = rec["extra"]["comparison"]
+    assert comp["digest_and_elementwise_agree"] is True
+    ew = comp["elementwise"]
+    assert len(ew) == rec["metrics"]["n_arrays"] == 12, sorted(ew)
+    assert comp["n_bit_identical_arrays"] == 12
+    for name, e in ew.items():
+        assert e["comparable"] is True, (name, e)
+        assert e["exact"] is True, (name, e)
+        assert e["n"] > 0
+        assert e["n_differing"] == 0
+
+
+def test_a_reference_dump_that_is_missing_arrays_is_refused_not_partly_compared(tmp_path):
+    """A directory with three of the twelve arrays would otherwise produce a record describing
+    three, and `n_bit_identical_arrays: 3` reads as a weaker claim than it is."""
+    dump = tmp_path / "dump"
+    first = _parity("--label", "a", "--dump-arrays", str(dump), root=tmp_path)
+    assert first.returncode == 0, first.stderr[-3000:]
+    (dump / "pool.npy").unlink()
+    ref = _record(tmp_path, "a-smoke")
+    out = _parity("--label", "c", "--reference", str(ref),
+                  "--reference-arrays", str(dump), root=tmp_path)
+    assert out.returncode == 2, (out.returncode, out.stderr[-2000:])
+    assert "has no pool" in out.stderr
+
+
+def test_without_the_reference_arrays_the_record_does_not_claim_a_magnitude(tmp_path):
+    """The flag is opt-in, so the no-flag path has to be honest about what it does not know."""
+    import json
+    first = _parity("--label", "a", root=tmp_path)
+    assert first.returncode == 0, first.stderr[-3000:]
+    ref = _record(tmp_path, "a-smoke")
+    second = _parity("--label", "d", "--reference", str(ref), root=tmp_path)
+    assert second.returncode == 0, second.stderr[-3000:]
+    comp = json.loads(_record(tmp_path, "d-smoke").read_text())["extra"]["comparison"]
+    assert "elementwise" not in comp
+    assert "n_bit_identical_arrays" not in comp
