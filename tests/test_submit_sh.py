@@ -910,3 +910,37 @@ def test_a_lumi_submit_that_cannot_load_the_bindings_refuses(tmp_path):
     assert res.returncode != 0
     assert "STUB-SBATCH" not in res.stdout
     assert "bindings" in res.stderr
+
+
+@pytest.mark.parametrize("name",
+                         sorted(q.name for q in (REPO / "slurm").glob("*.sbatch")))
+def test_no_template_reads_a_variable_before_the_line_that_defaults_it(name):
+    """A template that resolves `VAR="${VAR:-...}"` must not use `$VAR` on an earlier line.
+
+    Twice now. `slurm/lumi_gpu_probe.sbatch` read `$METHOD` with no default and `set -u` killed
+    jobs 24493264-24493266 eight seconds in, with the reason twenty lines below a rocm-smi dump.
+    Then `slurm/lumi_gpu.sbatch` built `$STATE` from `$SEED` eleven lines ABOVE the line that
+    resolves SEED from the array task id -- which works for a single run, where SEED arrives
+    exported from `sbatch --export`, and kills every task of an array. All ten tasks of job
+    24507423 died in four seconds that way.
+
+    Both failures look identical from outside: a job that is allocated a GCD, prints a hardware
+    dump, and exits non-zero before anything of the run has happened. Parametrised over the whole
+    directory, Fir included, because the next one will be in a template nobody is thinking about.
+    """
+    import re as _re
+    lines = (REPO / "slurm" / name).read_text().splitlines()
+    code = [(i, ln) for i, ln in enumerate(lines) if not ln.lstrip().startswith("#")]
+    # Every variable the template resolves for itself, in order of resolution.
+    defaults = {}
+    for i, ln in code:
+        m = _re.match(r'^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=.*\$\{\1(:[-?])', ln)
+        if m and m.group(1) not in defaults:
+            defaults[m.group(1)] = i
+    for var, def_line in defaults.items():
+        use = _re.compile(rf'\$\{{?{var}\b')
+        earlier = [(i, ln) for i, ln in code if i < def_line and use.search(ln)]
+        assert not earlier, (
+            f"{name} reads ${var} on line {earlier[0][0] + 1} but only resolves it on line "
+            f"{def_line + 1}:\n    {earlier[0][1].strip()}\n  Under `set -u` that aborts the job "
+            f"before anything of the run has happened.")
