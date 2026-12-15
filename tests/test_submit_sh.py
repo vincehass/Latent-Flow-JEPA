@@ -536,17 +536,47 @@ def test_the_lumi_seed_array_is_the_ten_seeds(tmp_path):
 
 
 def test_a_kind_with_no_lumi_template_fails_loudly_and_names_the_file(tmp_path):
-    """`tune` and `cpu1` have no LUMI template yet. The failure that matters is the quiet one:
-    falling back to `fir_tune_array.sbatch` would submit a sweep that loads Fir's modules on a LUMI
-    node, or -- worse, if it ran -- charge the wrong allocation. So the lookup refuses, and says
-    which file it wanted, which is also the to-do list for instruction 017 s4's sweeps."""
+    """`cpu1` has no LUMI template. The failure that matters is the quiet one: falling back to
+    `fir_cpu_one.sbatch` would submit a job that loads Fir's modules on a LUMI node, or -- worse,
+    if it ran -- charge the wrong allocation. So the lookup refuses, and says which file it wanted.
+
+    `tune` was on this list until `slurm/lumi_tune_array.sbatch` was written for instruction 017
+    s7's sweeps; it is covered by the test below instead. `cpu1` stays missing on purpose: LUMI's
+    `small` partition is inside the `csc_security_response` reservation and has no usable nodes, so
+    a single-CPU LUMI job has nowhere to run and should refuse rather than queue forever."""
     root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
-    for kind, args in (("tune", ("main1", "grn500", "lf_gfn")),
-                       ("cpu1", ("python scripts/count_admissible.py",))):
-        res = run(root, env, "--cluster", "lumi", kind, *args)
-        assert res.returncode != 0, (kind, res.stdout)
-        assert "STUB-SBATCH" not in res.stdout, kind
-        assert f"slurm/lumi_{'tune_array' if kind == 'tune' else 'cpu_one'}.sbatch" in res.stderr
+    res = run(root, env, "--cluster", "lumi", "cpu1", "python scripts/count_admissible.py")
+    assert res.returncode != 0, res.stdout
+    assert "STUB-SBATCH" not in res.stdout
+    assert "slurm/lumi_cpu_one.sbatch" in res.stderr
+
+
+def test_a_lumi_tuning_sweep_is_submitted_with_its_own_template(tmp_path):
+    """Not `fir_tune_array.sbatch` and not `lumi_gpu.sbatch`. A ten-seed array differs from one run
+    only in the seed, which is why `tpl` maps `lumi:seeds_array` onto the single-run template; a
+    tuning task differs in the seed AND the configuration index AND the budget, so reusing that
+    template would run 20 full-budget final runs on seeds 0-19 and call them a sweep."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "slurm/lumi_tune_array.sbatch" in line
+    assert f"--account={DUMMY_PROJECT}" in line
+    # sized from the method's own configuration count, like Fir's
+    assert "--array=0-6" in line
+    assert "METHOD=lf_gfn" in line and "PHASE1=0" in line
+
+
+def test_the_lumi_world_model_sweep_passes_phase1_through(tmp_path):
+    """PHASE1=1 is what makes one sweep serve all five LF methods (D-42/DEV-008). Dropped on the
+    way to the template, the sweep would train 20 world models AND 20 planners, and the planner
+    sweeps would then have nothing selected to load."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, dict(env, PHASE1="1"), "--cluster", "lumi",
+              "tune", "main1", "grn500", "world_model")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "PHASE1=1" in line and "slurm/lumi_tune_array.sbatch" in line
 
 
 def test_an_unknown_cluster_is_refused_before_anything_is_submitted(tmp_path):
@@ -566,13 +596,21 @@ def test_a_missing_lumi_env_local_is_refused_and_names_that_file(tmp_path):
     assert "STUB-SBATCH" not in res.stdout
 
 
-def test_the_lumi_templates_bill_one_eighth_of_a_node(tmp_path):
+def test_the_lumi_templates_bill_one_eighth_of_a_node():
     """LUMI-G bills a job for the largest share of a node it ties up, over cores, memory and GCDs
     alike. A node is 8 GCDs, 56 allocatable cores and 480 GB, so one GCD's share is 7 cores and
     60 GB; an eighth core or one extra gigabyte doubles what the same run costs the allocation.
-    These are ceilings set by the billing rule, which is why they are pinned rather than tuned."""
-    for name in ("lumi_gpu.sbatch", "lumi_gpu_pack.sbatch"):
-        text = (REPO / "slurm" / name).read_text()
+    These are ceilings set by the billing rule, which is why they are pinned rather than tuned.
+
+    Found by asking the directory which templates request a GCD, not from a list of the two anyone
+    had thought about -- the same reason the exec test below is parametrised. A template added
+    later must not be able to miss this, and `lumi_tune_array.sbatch` was added later.
+    """
+    gpu_templates = [q for q in sorted((REPO / "slurm").glob("lumi_*.sbatch"))
+                     if "--gpus-per-node" in q.read_text()]
+    assert len(gpu_templates) >= 4, [q.name for q in gpu_templates]
+    for q in gpu_templates:
+        text, name = q.read_text(), q.name
         assert "#SBATCH --partition=small-g" in text, name
         assert "#SBATCH --gpus-per-node=1" in text, name
         assert "#SBATCH --cpus-per-task=7" in text, name
