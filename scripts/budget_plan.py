@@ -34,24 +34,58 @@ LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
 BASELINES = ("hwm", "sigreg_wm", "pldm", "latdiff")
 
 
+RATE_FIELDS = {"s_wm": "seconds_per_world_model_step", "s_tb": "seconds_per_planner_step",
+               "s_ep": "seconds_per_eval_episode", "overhead": "fixed_overhead_seconds"}
+
+
+def probe_records(probe_experiment: str, task: str, method: str, results_root: Path) -> list:
+    """Every probe record for one (method, task), the base run and any repeats.
+
+    A repeat is `<probe_experiment>-r<n>`, which is how the LF-GFN probe was repeated when its
+    first two runs disagreed by nearly a factor of two on the phase-1 step. Repeats are found
+    rather than named so that running another one changes the projection without changing this
+    script -- a measurement that only counts if someone remembers to list it is not a measurement.
+    """
+    paths = [results_root / probe_experiment / task / method / "seed_0.json"]
+    paths += sorted(results_root.glob(f"{probe_experiment}-r*/{task}/{method}/seed_0.json"))
+    return [p for p in paths if p.is_file()]
+
+
 def rates(probe_experiment: str, task: str, method: str, results_root: Path) -> dict:
-    """The measured rate for one method, straight out of its probe record."""
-    path = results_root / probe_experiment / task / method / "seed_0.json"
-    if not path.is_file():
+    """The measured rate for one method: the MAXIMUM of each term over its probe records.
+
+    Not the first record and not the mean. Four LF-GFN probes put the phase-1 step between
+    0.01777 and 0.03203 s -- a 1.8x spread on a GCD shared with whatever else is on the node --
+    while the eval rate and the fixed overhead agree to within 1%. A plan built on the fast end of
+    that spread is a plan that asks for an allocation it can exceed, so each term is taken at its
+    worst observed value and the projection is read as an upper bound (VERIFY report 032 note 3).
+
+    Each term is maximised independently, not the slowest record taken whole: `run_hours` is
+    increasing in all four, so the term-wise maximum bounds every record, and nothing here claims
+    the four maxima were ever observed together -- only that no run went above them.
+    """
+    paths = probe_records(probe_experiment, task, method, results_root)
+    if not paths:
         raise SystemExit(
-            f"no probe record for {method} on {task} at {path}. A rate is per (method, task, "
-            f"platform) and this script will not substitute another method's or another task's: "
-            f"run slurm/lumi_gpu_probe.sbatch with METHOD={method}.")
-    record = json.loads(path.read_text())
-    if record.get("git_dirty"):
-        raise SystemExit(f"{path} has git_dirty: true. Re-run the probe from a clean tree; a "
-                         f"budget that the whole GPU plan rests on should not carry the caveat.")
-    m = record["metrics"]
-    return {"method": method, "git_sha": record["git_sha"], "device": record.get("device"),
-            "s_wm": float(m["seconds_per_world_model_step"]),
-            "s_tb": float(m["seconds_per_planner_step"]),
-            "s_ep": float(m["seconds_per_eval_episode"]),
-            "overhead": float(m["fixed_overhead_seconds"])}
+            f"no probe record for {method} on {task} at "
+            f"{results_root / probe_experiment / task / method / 'seed_0.json'}. A rate is per "
+            f"(method, task, platform) and this script will not substitute another method's or "
+            f"another task's: run slurm/lumi_gpu_probe.sbatch with METHOD={method}.")
+    records = []
+    for path in paths:
+        record = json.loads(path.read_text())
+        if record.get("git_dirty"):
+            raise SystemExit(f"{path} has git_dirty: true. Re-run the probe from a clean tree; a "
+                             f"budget that the whole GPU plan rests on should not carry the "
+                             f"caveat.")
+        records.append((path, record))
+    out = {"method": method, "n_records": len(records),
+           "git_sha": sorted({r["git_sha"] for _, r in records}),
+           "device": records[0][1].get("device"),
+           "probe_records": [str(p.relative_to(results_root)) for p, _ in records]}
+    for key, metric in RATE_FIELDS.items():
+        out[key] = max(float(r["metrics"][metric]) for _, r in records)
+    return out
 
 
 def run_hours(r: dict, *, wm_steps: int, tb_steps: int, episodes: int) -> float:
@@ -135,7 +169,11 @@ def main() -> int:
                                  "one_tuning_config": round(
                                      run_hours(R[m], **({**tune, "wm_steps": 0}
                                                         if m in LF_METHODS else tune)), 5),
-                                 "n_tuning_configs": counts[m]} for m in (*LF_METHODS, *BASELINES)},
+                                 "n_tuning_configs": counts[m],
+                                 "n_probe_records": R[m]["n_records"],
+                                 "probe_records": R[m]["probe_records"],
+                                 "rates": {k: R[m][k] for k in RATE_FIELDS}}
+                            for m in (*LF_METHODS, *BASELINES)},
         "final_runs": {"n_runs": seeds * (len(LF_METHODS) + len(BASELINES)),
                        "n_world_models": seeds + seeds * len(BASELINES),
                        "lf_gpu_h": round(final_lf, 4), "baseline_gpu_h": round(final_base, 4),

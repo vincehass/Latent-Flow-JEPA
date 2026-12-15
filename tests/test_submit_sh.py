@@ -73,14 +73,46 @@ def sandbox(tmp_path: Path, account: str | None,
     # It answers `--count` with 7 and `--world-model-sha` with whatever `WM_SHA_ANSWER` holds
     # (empty by default, which is "no selection yet" -- the normal state before a world-model
     # sweep has been selected, and the state in which `tune` must submit as usual).
+    # `WM_SHA_RC` makes that answer FAIL, which is how a traceback out of tuning_plan.py looks
+    # from submit.sh: empty output and a non-zero status. Those two cases have to be told apart
+    # (VERIFY report 032 note 4), so a test needs to be able to produce each one.
     for name in ("python3", "python"):
         p = stub / name
         p.write_text('#!/bin/bash\n'
                      'case "$*" in\n'
-                     '  *--world-model-sha*) printf "%s\\n" "${WM_SHA_ANSWER:-}" ;;\n'
+                     '  *--world-model-sha*) printf "%s\\n" "${WM_SHA_ANSWER:-}"\n'
+                     '     [ -n "${WM_SHA_STDERR:-}" ] && printf "%s\\n" "$WM_SHA_STDERR" >&2\n'
+                     '     exit "${WM_SHA_RC:-0}" ;;\n'
                      '  *) echo 7 ;;\n'
                      'esac\n')
         p.chmod(0o755)
+    # `singularity`, because on LUMI submit.sh runs this repo's Python helpers INSIDE the
+    # container: the venv's interpreter does not work outside it and a LUMI login node's
+    # /usr/bin/python3 is 3.6.15, which cannot even parse `from __future__ import annotations`.
+    # The stub drops everything up to the `_` placeholder -- i.e. `exec <sif> bash -c <script> _`
+    # -- and runs the stub `python` on what follows, which is what the real call does by a longer
+    # road. Without it the LUMI tuning tests exercise a code path the cluster never takes.
+    # `module`, because the LUMI container is useless without the LAIF bind mounts: with no
+    # `lumi-aif-singularity-bindings` loaded it cannot see /project, and the first thing it fails
+    # on is `$VENV/bin/activate: No such file or directory` -- which reads as a missing venv
+    # rather than a missing mount. On a real LUMI login node `module` is a shell function exported
+    # into non-interactive shells; here it is an executable that records what it was asked for.
+    mod = stub / "module"
+    mod.write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/.module_calls"\n')
+    mod.chmod(0o755)
+    sing = stub / "singularity"
+    sing.write_text(
+        '#!/bin/bash\n'
+        # Recorded in a file, not on stderr: submit.sh now sends the helper's stderr to a temp
+        # file and shows it only on failure, so a marker printed there would be invisible to a
+        # passing test -- and on stdout it would be read as the answer.
+        'echo "$*" >> "$(dirname "$0")/.singularity_calls"\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "_" ]; then shift; break; fi\n'
+        '  shift\n'
+        'done\n'
+        'exec python "$@"\n')
+    sing.chmod(0o755)
     # Every variable `slurm/fir.env` and `slurm/lumi.env` would set is REMOVED from the child's
     # environment. Both files use `${VAR:-<placeholder>}`, so a variable already exported in the
     # shell wins over the sandbox's .env.local -- and on a cluster login node that is exactly the
@@ -532,17 +564,47 @@ def test_the_lumi_seed_array_is_the_ten_seeds(tmp_path):
 
 
 def test_a_kind_with_no_lumi_template_fails_loudly_and_names_the_file(tmp_path):
-    """`tune` and `cpu1` have no LUMI template yet. The failure that matters is the quiet one:
-    falling back to `fir_tune_array.sbatch` would submit a sweep that loads Fir's modules on a LUMI
-    node, or -- worse, if it ran -- charge the wrong allocation. So the lookup refuses, and says
-    which file it wanted, which is also the to-do list for instruction 017 s4's sweeps."""
+    """`cpu1` has no LUMI template. The failure that matters is the quiet one: falling back to
+    `fir_cpu_one.sbatch` would submit a job that loads Fir's modules on a LUMI node, or -- worse,
+    if it ran -- charge the wrong allocation. So the lookup refuses, and says which file it wanted.
+
+    `tune` was on this list until `slurm/lumi_tune_array.sbatch` was written for instruction 017
+    s7's sweeps; it is covered by the test below instead. `cpu1` stays missing on purpose: LUMI's
+    `small` partition is inside the `csc_security_response` reservation and has no usable nodes, so
+    a single-CPU LUMI job has nowhere to run and should refuse rather than queue forever."""
     root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
-    for kind, args in (("tune", ("main1", "grn500", "lf_gfn")),
-                       ("cpu1", ("python scripts/count_admissible.py",))):
-        res = run(root, env, "--cluster", "lumi", kind, *args)
-        assert res.returncode != 0, (kind, res.stdout)
-        assert "STUB-SBATCH" not in res.stdout, kind
-        assert f"slurm/lumi_{'tune_array' if kind == 'tune' else 'cpu_one'}.sbatch" in res.stderr
+    res = run(root, env, "--cluster", "lumi", "cpu1", "python scripts/count_admissible.py")
+    assert res.returncode != 0, res.stdout
+    assert "STUB-SBATCH" not in res.stdout
+    assert "slurm/lumi_cpu_one.sbatch" in res.stderr
+
+
+def test_a_lumi_tuning_sweep_is_submitted_with_its_own_template(tmp_path):
+    """Not `fir_tune_array.sbatch` and not `lumi_gpu.sbatch`. A ten-seed array differs from one run
+    only in the seed, which is why `tpl` maps `lumi:seeds_array` onto the single-run template; a
+    tuning task differs in the seed AND the configuration index AND the budget, so reusing that
+    template would run 20 full-budget final runs on seeds 0-19 and call them a sweep."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "slurm/lumi_tune_array.sbatch" in line
+    assert f"--account={DUMMY_PROJECT}" in line
+    # sized from the method's own configuration count, like Fir's
+    assert "--array=0-6" in line
+    assert "METHOD=lf_gfn" in line and "PHASE1=0" in line
+
+
+def test_the_lumi_world_model_sweep_passes_phase1_through(tmp_path):
+    """PHASE1=1 is what makes one sweep serve all five LF methods (D-42/DEV-008). Dropped on the
+    way to the template, the sweep would train 20 world models AND 20 planners, and the planner
+    sweeps would then have nothing selected to load."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, dict(env, PHASE1="1"), "--cluster", "lumi",
+              "tune", "main1", "grn500", "world_model")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "PHASE1=1" in line and "slurm/lumi_tune_array.sbatch" in line
 
 
 def test_an_unknown_cluster_is_refused_before_anything_is_submitted(tmp_path):
@@ -562,13 +624,21 @@ def test_a_missing_lumi_env_local_is_refused_and_names_that_file(tmp_path):
     assert "STUB-SBATCH" not in res.stdout
 
 
-def test_the_lumi_templates_bill_one_eighth_of_a_node(tmp_path):
+def test_the_lumi_templates_bill_one_eighth_of_a_node():
     """LUMI-G bills a job for the largest share of a node it ties up, over cores, memory and GCDs
     alike. A node is 8 GCDs, 56 allocatable cores and 480 GB, so one GCD's share is 7 cores and
     60 GB; an eighth core or one extra gigabyte doubles what the same run costs the allocation.
-    These are ceilings set by the billing rule, which is why they are pinned rather than tuned."""
-    for name in ("lumi_gpu.sbatch", "lumi_gpu_pack.sbatch"):
-        text = (REPO / "slurm" / name).read_text()
+    These are ceilings set by the billing rule, which is why they are pinned rather than tuned.
+
+    Found by asking the directory which templates request a GCD, not from a list of the two anyone
+    had thought about -- the same reason the exec test below is parametrised. A template added
+    later must not be able to miss this, and `lumi_tune_array.sbatch` was added later.
+    """
+    gpu_templates = [q for q in sorted((REPO / "slurm").glob("lumi_*.sbatch"))
+                     if "--gpus-per-node" in q.read_text()]
+    assert len(gpu_templates) >= 4, [q.name for q in gpu_templates]
+    for q in gpu_templates:
+        text, name = q.read_text(), q.name
         assert "#SBATCH --partition=small-g" in text, name
         assert "#SBATCH --gpus-per-node=1" in text, name
         assert "#SBATCH --cpus-per-task=7" in text, name
@@ -729,3 +799,148 @@ def test_the_fir_templates_do_not_require_a_prepared_graph():
     """
     for template in ("slurm/fir_gpu_chain.sbatch", "slurm/fir_gpu_pack.sbatch"):
         assert "--require-graph-cache" not in (REPO / template).read_text(), template
+
+
+def test_a_sha_check_that_errors_refuses_the_sweep_instead_of_skipping_itself(tmp_path):
+    """VERIFY report 032 note 4: the check used to run with `|| true`, so a traceback out of
+    `tuning_plan.py` -- a malformed selected.json, an import error, a renamed field -- was
+    indistinguishable from "no selection yet" and submitted the sweep the check exists to refuse.
+
+    A guard that fails open is worse than no guard: it reads as a guarantee in the log. The two
+    quiet outcomes have to be told apart, and only the exit-0-with-no-output one may pass."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, WM_SHA_ANSWER="",
+                         WM_SHA_STDERR="Traceback (most recent call last): KeyError", WM_SHA_RC="1"),
+              "tune", "main1_tune", "grn500", "lf_gfn")
+    assert res.returncode == 7, (res.returncode, res.stdout, res.stderr)
+    assert "STUB-SBATCH" not in res.stdout, "it queued the sweep after the check failed"
+    assert "Traceback" in res.stderr, "the error that caused the refusal is not shown"
+    assert "exited 1" in res.stderr
+
+
+def test_an_erroring_sha_check_still_exempts_the_world_model_sweep(tmp_path):
+    """PHASE1=1 never reaches the check at all, so making the check fail must not block the one
+    sweep that has nothing to reuse -- otherwise a broken selected.json would make the fix for it
+    unsubmittable."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, dict(env, PHASE1="1", WM_SHA_ANSWER="boom", WM_SHA_RC="1"),
+              "tune", "main1_tune", "grn500", "world_model")
+    assert res.returncode == 0, res.stderr
+    assert "STUB-SBATCH" in res.stdout
+
+
+def test_lumi_sizes_its_tuning_array_through_the_container(tmp_path):
+    """The LUMI login node cannot run this package's Python at all. `$VENV/bin/python` exists and
+    is broken -- the venv was built inside the container against its 3.12, so outside it the shim
+    falls through to /usr/bin/python3, which is 3.6.15 and fails on `from __future__ import
+    annotations` in `latentflow/utils/device.py`. The symptom is a SyntaxError in a file with
+    nothing to do with tuning, so it reads as a broken repository rather than the wrong
+    interpreter; it is what the first real `submit.sh tune` on LUMI hit.
+
+    Pinned by watching for the stub's marker on stderr: the sizing call must go through
+    `singularity`, not through whatever `python3` the login node happens to have."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    calls = tmp_path / "bin" / ".singularity_calls"
+    assert calls.is_file(), "the sizing call did not go through the container"
+    assert "tuning_plan.py" in calls.read_text()
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "--array=0-6" in line, "the container call did not produce a usable count"
+
+
+def test_fir_does_not_go_through_a_container_to_size_its_array(tmp_path):
+    """The other half. Fir has no container; routing it through one would break every Fir sweep,
+    and a test that only checked LUMI would pass with `lf_python` unconditionally wrapping."""
+    root, env = sandbox(tmp_path, account="test-account")
+    res = run(root, env, "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert not (tmp_path / "bin" / ".singularity_calls").exists()
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "fir_tune_array.sbatch" in line and "--array=0-6" in line
+
+
+def test_container_noise_on_stderr_is_not_mistaken_for_the_selected_commit(tmp_path):
+    """The LUMI container writes `sysfs nodes path '/sys/class/kfd/...' does not exist` to stderr
+    every time it starts. The check used to capture the helper with `2>&1`, so that warning became
+    the value compared against HEAD: every planner sweep on this cluster would have been refused
+    with a message naming a ROCm warning as the commit the world models were trained at.
+
+    The quiet half matters as much: with a selection present and matching, noise on stderr must
+    not turn an agreeing check into a mismatch."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    noise = "W20261215 03:41:58 agent.cpp:608] sysfs nodes path does not exist"
+    # no selection yet, plus noise: still submits
+    res = run(root, dict(env, WM_SHA_ANSWER="", WM_SHA_STDERR=noise),
+              "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert "STUB-SBATCH" in res.stdout, "noise on stderr blocked a sweep with nothing to match"
+    # a selection that agrees with HEAD, plus noise: still submits
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=WM_SHA, WM_SHA_STDERR=noise),
+              "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    assert "STUB-SBATCH" in res.stdout
+    # and a real mismatch is still caught with the noise present
+    res = run(root, dict(env, WM_SHA_ANSWER=WM_SHA, HEAD_SHA_ANSWER=OTHER_SHA, WM_SHA_STDERR=noise),
+              "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 6, (res.returncode, res.stderr)
+    assert noise not in res.stderr.split("world models trained at:")[-1].splitlines()[0]
+
+
+def test_lumi_loads_the_container_bindings_before_using_the_container(tmp_path):
+    """Without `lumi-aif-singularity-bindings` the container cannot see /project, and the error it
+    produces is `$VENV/bin/activate: No such file or directory` -- a missing venv, apparently, and
+    not a missing mount. `-B /project` is not a substitute: /project is a symlink to /projappl, so
+    binding it binds a symlink whose target is still outside the container. Both were tried on the
+    cluster before this line was written."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    calls = (tmp_path / "bin" / ".module_calls").read_text()
+    assert "lumi-aif-singularity-bindings" in calls, calls
+
+
+def test_a_lumi_submit_that_cannot_load_the_bindings_refuses(tmp_path):
+    """And says what is wrong. Left to itself the next error is about a venv that is in fact
+    there, on a cluster where the repository is fine and the mount is not."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    (tmp_path / "bin" / "module").write_text('#!/bin/bash\nexit 1\n')
+    (tmp_path / "bin" / "module").chmod(0o755)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode != 0
+    assert "STUB-SBATCH" not in res.stdout
+    assert "bindings" in res.stderr
+
+
+@pytest.mark.parametrize("name",
+                         sorted(q.name for q in (REPO / "slurm").glob("*.sbatch")))
+def test_no_template_reads_a_variable_before_the_line_that_defaults_it(name):
+    """A template that resolves `VAR="${VAR:-...}"` must not use `$VAR` on an earlier line.
+
+    Twice now. `slurm/lumi_gpu_probe.sbatch` read `$METHOD` with no default and `set -u` killed
+    jobs 24493264-24493266 eight seconds in, with the reason twenty lines below a rocm-smi dump.
+    Then `slurm/lumi_gpu.sbatch` built `$STATE` from `$SEED` eleven lines ABOVE the line that
+    resolves SEED from the array task id -- which works for a single run, where SEED arrives
+    exported from `sbatch --export`, and kills every task of an array. All ten tasks of job
+    24507423 died in four seconds that way.
+
+    Both failures look identical from outside: a job that is allocated a GCD, prints a hardware
+    dump, and exits non-zero before anything of the run has happened. Parametrised over the whole
+    directory, Fir included, because the next one will be in a template nobody is thinking about.
+    """
+    import re as _re
+    lines = (REPO / "slurm" / name).read_text().splitlines()
+    code = [(i, ln) for i, ln in enumerate(lines) if not ln.lstrip().startswith("#")]
+    # Every variable the template resolves for itself, in order of resolution.
+    defaults = {}
+    for i, ln in code:
+        m = _re.match(r'^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=.*\$\{\1(:[-?])', ln)
+        if m and m.group(1) not in defaults:
+            defaults[m.group(1)] = i
+    for var, def_line in defaults.items():
+        use = _re.compile(rf'\$\{{?{var}\b')
+        earlier = [(i, ln) for i, ln in code if i < def_line and use.search(ln)]
+        assert not earlier, (
+            f"{name} reads ${var} on line {earlier[0][0] + 1} but only resolves it on line "
+            f"{def_line + 1}:\n    {earlier[0][1].strip()}\n  Under `set -u` that aborts the job "
+            f"before anything of the run has happened.")
