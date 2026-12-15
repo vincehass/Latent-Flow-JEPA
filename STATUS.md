@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-15_018_instruction.md (ESC-014 diagnostics; ESC-013 option c; Main-2 WM runs go)
+Latest instruction: reports/orchestrator/2026-12-15_019_instruction.md (VERIFY 034/035 fixes: rank PDS on #28, per-agent SR on #29)
