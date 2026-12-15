@@ -12,6 +12,7 @@ is the one check against the live tree, and it asserts the current true state ra
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ from latentflow.utils.seed import EVAL_SEEDS
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from make_tables import (
     ABSENT,
+    METRIC_SOURCES,
     TABLES,
     TBD,
     Table,
@@ -423,3 +425,61 @@ def test_the_committed_tables_are_all_tbd_today():
         _, stats = build(table, ROOT / "results", verify_ledger(ROOT / "reports/verify"), False)
         total_values += stats["n_values"]
     assert total_values == 0
+
+
+# --------------------------------------------------------------------------------------------
+# where each column's number comes from
+#
+# A column whose metric name does not match the key a runner writes is the worst failure this
+# generator can have: it prints `\TBD` for ever, looks exactly like "not run yet", and no VERIFY
+# pass will ever fill it. Two of these were real -- the generator asked for `time_per_step` and
+# `optimality_gap` where the records carry `plan_seconds_median` and `optimality_gap_log`.
+# --------------------------------------------------------------------------------------------
+
+METRIC_WRITERS = ("scripts/run.py", "latentflow/eval/episodes.py")
+
+
+def test_every_column_declares_where_its_number_comes_from():
+    """A new column cannot be added without saying which item produces its metric."""
+    undeclared = {c.metric for t in TABLES.values() for c in t.columns} - set(METRIC_SOURCES)
+    assert not undeclared, f"add these to METRIC_SOURCES: {sorted(undeclared)}"
+
+
+def test_metric_sources_declares_nothing_that_no_table_uses():
+    """The other direction, so the map cannot rot into a list of names that left the tables."""
+    used = {c.metric for t in TABLES.values() for c in t.columns}
+    assert not set(METRIC_SOURCES) - used, f"stale: {sorted(set(METRIC_SOURCES) - used)}"
+
+
+@pytest.mark.parametrize("metric",
+                         sorted(m for m, owner in METRIC_SOURCES.items() if owner == "runner"))
+def test_a_metric_claimed_to_come_from_the_runner_is_one_the_runner_writes(metric):
+    """`runner` is a claim about `scripts/run.py` and `episodes.py`, so it is checked against them.
+
+    Matched as a dict key or a `metrics[...]` assignment rather than anywhere in the file, so that
+    a name appearing only in a comment or a docstring does not satisfy the claim.
+    """
+    patterns = (f'"{metric}":', f'metrics["{metric}"]')
+    hits = [w for w in METRIC_WRITERS
+            if any(pat in (ROOT / w).read_text() for pat in patterns)]
+    assert hits, (f"METRIC_SOURCES calls {metric!r} a runner metric, but none of {METRIC_WRITERS} "
+                  f"writes it; the column would stay \\TBD for ever")
+
+
+@pytest.mark.parametrize("metric",
+                         sorted(m for m, owner in METRIC_SOURCES.items() if owner != "runner"))
+def test_a_pending_metric_names_a_real_item(metric):
+    """The owner string has to start with an item id, since it is what the report chases."""
+    owner = METRIC_SOURCES[metric]
+    assert re.match(r"^M[0-9]+\.[0-9]+[a-z]? ", owner), f"{metric}: {owner!r} names no item"
+
+
+def test_the_pending_columns_are_reported_rather_than_left_silent():
+    """Running the generator must say which columns no runner fills; a blank column is otherwise
+    indistinguishable from an experiment that has not run."""
+    proc = subprocess.run([sys.executable, str(ROOT / "scripts/make_tables.py"),
+                           "--out", str(ROOT / "paper/tables")],
+                          cwd=ROOT, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert "columns no runner writes yet" in proc.stdout
+    assert "tab:grn:cjas" in proc.stdout

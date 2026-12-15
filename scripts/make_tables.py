@@ -57,6 +57,35 @@ CROSS_CHECK_TOL = 1e-9
 
 PASSING_VERDICTS = ("PASS", "PASS-WITH-NOTES")
 
+# Where each column's number has to come from, so that a column which can never be filled says so
+# instead of printing \TBD for ever. Checked two ways: `tests/test_make_tables.py` asserts the
+# partition covers every column, and `main` prints the pending ones on every run.
+#
+# "runner" means a key `scripts/run.py` or `latentflow/eval/episodes.py` writes into
+# `metrics` today -- grep-verified, not assumed. Everything else names the item that has to wire
+# it up; until then the column is structurally blank and no amount of VERIFY passes will fill it.
+METRIC_SOURCES = {
+    "success_rate": "runner",
+    "optimality_gap_log": "runner",
+    "plan_seconds_median": "runner",
+    # Pre-registered columns whose eval function exists in `latentflow/eval/` but which no runner
+    # puts into a result record yet.
+    "cjas": "M2.2 (eval.cjas exists; run.py does not record it)",
+    "cipe": "M2.3 (eval.cipe exists; run.py does not record it)",
+    "trajectory_diversity": "M3.4 (eval.trajectory_diversity exists; run.py does not record it)",
+    "de_gene_f1": "M2.3 (eval.de_gene_f1 exists; run.py does not record it)",
+    "nashconv": "M3.1 (eval.nashconv exists; run.py does not record it)",
+    # Columns of experiments that have not been built at all.
+    "unseen_success_rate": "M2.3 (Main-2's held-out split)",
+    "seen_unseen_gap": "M2.3 (Main-2's held-out split)",
+    "success_rate_demos1": "M4.1 (Main-4's demonstration-count sweep)",
+    "success_rate_demos5": "M4.1 (Main-4's demonstration-count sweep)",
+    "success_rate_demos500": "M4.1 (Main-4's demonstration-count sweep)",
+    "success_rate_sigma0.0": "M4.1 (Main-4's action-noise sweep)",
+    "success_rate_sigma0.1": "M4.1 (Main-4's action-noise sweep)",
+    "success_rate_sigma0.5": "M4.1 (Main-4's action-noise sweep)",
+}
+
 
 # --------------------------------------------------------------------------------------------
 # the table specifications
@@ -114,8 +143,8 @@ TAB_GRN = Table(
     columns=(
         Column("Success", "success_rate", "up"),
         Column("CJAS", "cjas", "up"),
-        Column("Time/step (s)", "time_per_step", "down"),
-        Column("Opt.\\ gap", "optimality_gap", "down"),
+        Column("Time/step (s)", "plan_seconds_median", "down"),
+        Column("Opt.\\ gap", "optimality_gap_log", "down"),
     ),
     rows=(
         Row("LF-GFN, rule B", "lf_gfn_b"),
@@ -167,11 +196,11 @@ TAB_TWOAGENT = Table(
     columns=(
         Column("Success", "success_rate", "up", task="Maze2D-2"),
         Column("NashConv", "nashconv", "down", task="Maze2D-2"),
-        Column("Opt.\\ gap", "optimality_gap", "down", task="Maze2D-2"),
-        Column("Time (s)", "time_per_step", "down", task="Maze2D-2"),
+        Column("Opt.\\ gap", "optimality_gap_log", "down", task="Maze2D-2"),
+        Column("Time (s)", "plan_seconds_median", "down", task="Maze2D-2"),
         Column("Success", "success_rate", "up", task="PushT-2"),
         Column("NashConv", "nashconv", "down", task="PushT-2"),
-        Column("Opt.\\ gap", "optimality_gap", "down", task="PushT-2"),
+        Column("Opt.\\ gap", "optimality_gap_log", "down", task="PushT-2"),
     ),
     rows=(
         Row("LF-GFN", "lf_gfn"),
@@ -513,6 +542,19 @@ def main() -> int:
 
     print(f"[tables] {total['n_values']}/{total['n_cells']} cells have a VERIFY-passed value; "
           f"{total['n_tbd']} are \\TBD and {total['n_absent']} do not exist.")
+
+    # A column whose metric no runner writes stays blank however many VERIFY reports pass, so say
+    # which ones those are rather than leaving a reader to wonder why the column never fills.
+    pending = {}
+    for label in wanted:
+        for col in TABLES[label].columns:
+            owner = METRIC_SOURCES[col.metric]
+            if owner != "runner":
+                pending.setdefault(owner, set()).add(f"{label}:{col.metric}")
+    if pending:
+        print("[tables] columns no runner writes yet:")
+        for owner in sorted(pending):
+            print(f"[tables]   {owner} -- {', '.join(sorted(pending[owner]))}")
     return 0
 
 
