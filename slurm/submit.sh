@@ -106,9 +106,19 @@ tpl() {
 #            package, so the helper is run inside it.
 #
 # `singularity` is on a LUMI login node's PATH without any module, which is what makes this cheap
-# enough to do for a one-second helper call.
+# enough to do for a one-second helper call -- but the BIND MOUNTS are not. Without
+# `lumi-aif-singularity-bindings` the container cannot see `/project` at all, so the first thing it
+# fails on is `$VENV/bin/activate: No such file or directory`, which reads as a missing venv rather
+# than a missing mount. `-B /project` does not substitute for the module: `/project` is a symlink
+# to `/projappl`, so binding it binds a symlink whose target is still outside. Output goes to
+# stderr because this function's stdout is a value the caller parses.
 lf_python() {
   if [ "$CLUSTER" = "lumi" ]; then
+    module load Local-LAIF lumi-aif-singularity-bindings 1>&2 || {
+      echo "could not load the LUMI container bindings; without them the container cannot" >&2
+      echo "see \$PROJECT_DIR and nothing in this repository is importable inside it." >&2
+      return 4
+    }
     singularity exec "$LUMI_SIF" bash -c '
       set -eu
       source "$VENV/bin/activate"

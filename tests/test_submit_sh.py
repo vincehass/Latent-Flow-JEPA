@@ -92,6 +92,14 @@ def sandbox(tmp_path: Path, account: str | None,
     # The stub drops everything up to the `_` placeholder -- i.e. `exec <sif> bash -c <script> _`
     # -- and runs the stub `python` on what follows, which is what the real call does by a longer
     # road. Without it the LUMI tuning tests exercise a code path the cluster never takes.
+    # `module`, because the LUMI container is useless without the LAIF bind mounts: with no
+    # `lumi-aif-singularity-bindings` loaded it cannot see /project, and the first thing it fails
+    # on is `$VENV/bin/activate: No such file or directory` -- which reads as a missing venv
+    # rather than a missing mount. On a real LUMI login node `module` is a shell function exported
+    # into non-interactive shells; here it is an executable that records what it was asked for.
+    mod = stub / "module"
+    mod.write_text('#!/bin/bash\necho "$*" >> "$(dirname "$0")/.module_calls"\n')
+    mod.chmod(0o755)
     sing = stub / "singularity"
     sing.write_text(
         '#!/bin/bash\n'
@@ -877,3 +885,28 @@ def test_container_noise_on_stderr_is_not_mistaken_for_the_selected_commit(tmp_p
               "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
     assert res.returncode == 6, (res.returncode, res.stderr)
     assert noise not in res.stderr.split("world models trained at:")[-1].splitlines()[0]
+
+
+def test_lumi_loads_the_container_bindings_before_using_the_container(tmp_path):
+    """Without `lumi-aif-singularity-bindings` the container cannot see /project, and the error it
+    produces is `$VENV/bin/activate: No such file or directory` -- a missing venv, apparently, and
+    not a missing mount. `-B /project` is not a substitute: /project is a symlink to /projappl, so
+    binding it binds a symlink whose target is still outside the container. Both were tried on the
+    cluster before this line was written."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode == 0, res.stderr
+    calls = (tmp_path / "bin" / ".module_calls").read_text()
+    assert "lumi-aif-singularity-bindings" in calls, calls
+
+
+def test_a_lumi_submit_that_cannot_load_the_bindings_refuses(tmp_path):
+    """And says what is wrong. Left to itself the next error is about a venv that is in fact
+    there, on a cluster where the repository is fine and the mount is not."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    (tmp_path / "bin" / "module").write_text('#!/bin/bash\nexit 1\n')
+    (tmp_path / "bin" / "module").chmod(0o755)
+    res = run(root, env, "--cluster", "lumi", "tune", "main1", "grn500", "lf_gfn")
+    assert res.returncode != 0
+    assert "STUB-SBATCH" not in res.stdout
+    assert "bindings" in res.stderr
