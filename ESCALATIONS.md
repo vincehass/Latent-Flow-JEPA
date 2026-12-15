@@ -69,8 +69,12 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   quoted above were measured by hand from two scratch dumps and are not traceable to any committed
   record, because `gaps()` compares the two records' *summaries* and those agree to the last bit
   while a third of `pool`'s elements differ. `scripts/check_sergio_parity.py --reference-arrays`
-  now puts the per-array counts and maximum gaps **into** the record. No cross-cluster claim goes
-  in the paper until that record is committed. The ruling above does not depend on it.
+  now puts the per-array counts and maximum gaps **into** the record. **Done 2026-12-15:** Fir job
+  10718066 against LUMI job 24506598, both at `6635608` from a clean tree, records committed at
+  `results/_smoke/sergio-parity/grn500/{fir,lumi}/seed_0.json`. The clean re-run reproduces the
+  hand measurement to every digit — 37/500, 87/1,920 and 169,750/512,000 elements differing, 5 / 5
+  / 3,584 ULP, 9 of 12 arrays bit-identical, `digest_and_elementwise_agree: true`. The earlier
+  numbers were right and were still not quotable, because nothing a reader could open said so.
 
 ## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`
