@@ -95,7 +95,7 @@ LF-Joint's 9.12), so projecting nine rows from LF-GFN's rate would have been wro
 
 | method | GPU-h, own world model | GPU-h, cached | GPU-h, one tuning config | tuning configs |
 |---|---|---|---|---|
-| `lf_gfn` | 0.4561 | 0.2985 | 0.1600 | 4 |
+| `lf_gfn` | 0.4784 | 0.3004 | 0.1609 | 4 |
 | `lf_gfn_product` | 0.4324 | 0.2920 | 0.1564 | 4 |
 | `lf_joint` | 0.3921 | 0.2933 | 0.1567 | 4 |
 | `lf_cem` | 0.3925 | 0.2774 | 0.1489 | 4 |
@@ -112,21 +112,31 @@ has no probe for, and refuses a `git_dirty` record, rather than substituting a n
 
 ```
 $ python scripts/budget_plan.py --task grn500
-[budget] final runs: 90 runs, 50 world models -> 31.6995 GPU-h (LF 16.2504, baselines 15.449)
-[budget] tuning: 105 runs (20 world-model + 85 per-method) -> 18.5127 GPU-h
-[budget] TOTAL 50.2122 GPU-h
+[budget] final runs: 90 runs, 50 world models -> 31.9225 GPU-h (LF 16.4735, baselines 15.449)
+[budget] tuning: 105 runs (20 world-model + 85 per-method) -> 18.7205 GPU-h
+[budget] TOTAL 50.643 GPU-h
 ```
+
+LF-GFN's row is its **worst** probe of four, not its first: each term is the maximum over
+`lumi-gpu-cost-probe` and `-r3`/`-r4`/`-r5`, which is what makes "planning uses the maximum" above
+true of the arithmetic and not only of the prose (VERIFY report 032 note 3). That is +0.43 GPU-h on
+the total. The note estimated +1.2; it charged all 50 world models at LF-GFN's step time, but only
+the 10 LF ones and the 20-model sweep are LF-GFN's -- the other 40 are baselines with measured
+rates of their own, and those rates did not move.
 
 | Main-1 on one MI250X GCD | runs | world models trained | GPU-h |
 |---|---|---|---|
-| final runs, 5 LF methods (one shared world model a seed, D-42) | 50 | 10 | 16.25 |
+| final runs, 5 LF methods (one shared world model a seed, D-42) | 50 | 10 | 16.47 |
 | final runs, 4 external baselines (each trains its own) | 40 | 40 | 15.45 |
-| the world-model sweep, `--phase1-only` (DEV-008) | 20 | 20 | 2.00 |
+| the world-model sweep, `--phase1-only` (DEV-008) | 20 | 20 | 2.21 |
 | the five LF planner sweeps, world model frozen | 17 | 0 | 2.65 |
 | the four baselines' sweeps, half budget | 68 | 68 | 13.86 |
-| **Main-1 total** | **195** | **138** | **50.21** |
+| **Main-1 total** | **195** | **138** | **50.64** |
 
-**Against the appendix's 900 GPU-h for Main-1, the measured projection is 50.2 — 17.9× under.** The
+**Against the appendix's 900 GPU-h for Main-1, the measured projection is 50.6 — 17.8× under.**
+**This figure is GRN-500 Main-1 only** (VERIFY report 032 note 5): Main-3, Main-4, Main-5 and
+E5-E9 run on tasks that have no probe on this hardware, and `scripts/budget_plan.py` refuses to
+project them rather than reuse a GRN-500 rate. See "What is NOT projected" below. The
 90 final runs and 50 world models are `scripts/wm_cache_plan.py`'s numbers, and they reconcile with
 the appendix from the other direction: 450 GPU-h ÷ the appendix's 5 h per GRN-500 run = 90 runs, and
 450 ÷ 2.5 h at half budget = 180 tuning runs. The run counts agree; the per-run cost is what moved.
@@ -167,7 +177,7 @@ stand-in for a task with a different simulator.
 
 | Exp | Stated upper bound | Derived (not in paper) | Planned on the GCD (measured) | Used | Status |
 |---|---|---|---|---|---|
-| Main-1 | 900 | 450 ÷ 5 h = 90 final runs; 450 ÷ 2.5 h = 180 tuning (the sampler gives 105) | **50.21** (`scripts/budget_plan.py`; 31.70 final + 18.51 tuning) | 0 | **projected, 17.9× under the bound** |
+| Main-1 | 900 | 450 ÷ 5 h = 90 final runs; 450 ÷ 2.5 h = 180 tuning (the sampler gives 105) | **50.64** (`scripts/budget_plan.py`; 31.92 final + 18.72 tuning) | 0 | **projected, 17.8× under the bound** |
 | Main-2 | 200 | world models only; run count from `app:design`, not yet counted here | GRN-500 rates apply; `\TBD` pending the run count | 0 | rates ready, count needed |
 | Main-3 | 900 + tuning | tuning by Main-1 rule: 10 methods × 3 tasks × 20 × 1.5 h = 900 | `\TBD` — needs Maze2D-2 / PushT-2 / GRN-500-2A probes (M2.4) | 0 | blocked on the tasks, not the probe |
 | Main-4 | TODO (paper) | measure in pilot | `\TBD` — needs a pixel Push-T probe (M3.5) | 0 | blocked on M3.5 |
@@ -180,7 +190,7 @@ stand-in for a task with a different simulator.
 | E7, E8, E9 | not stated | | `\TBD` — pixel Push-T / Maze2D-2 / PushT-2 | 0 | |
 | E10 | not stated | ≈ world-model share of Main-1 + Main-3 | its GRN-500 half reuses the rates above | 0 | |
 | Ablations | 500 | — | GRN-500 rates apply; `\TBD` pending the run count | 0 | rates ready, count needed |
-| **Stated subtotal** | **≥ 3,240** (+ unstated items) | | **50.21 measured so far**, of a 100,000 GPU-h allocation | **0** | |
+| **Stated subtotal** | **≥ 3,240** (+ unstated items) | | **50.64 projected for GRN-500 Main-1**, of a 100,000 GPU-h allocation | **0** | |
 
 ## CPU-hours (separate account; the appendix budgets no CPU time at all)
 

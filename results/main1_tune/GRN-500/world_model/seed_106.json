@@ -1,0 +1,264 @@
+{
+  "config": {
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "name": "world_model"
+    },
+    "planner": {
+      "log_reward_per_gene": true
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20,
+      "validation_episodes": 50,
+      "validation_seed": 54321
+    },
+    "results_root": "results",
+    "search_space": {
+      "world_model.decoder_weight_eta": [
+        0.1,
+        1.0
+      ],
+      "world_model.ema": [
+        0.99,
+        0.996,
+        0.999
+      ],
+      "world_model.info_lambda": [
+        0.001,
+        0.01,
+        0.1,
+        1.0
+      ],
+      "world_model.info_sigma": [
+        0.01,
+        0.1
+      ],
+      "world_model.vc_gamma": [
+        0.1,
+        1.0,
+        10.0
+      ]
+    },
+    "seed": 106,
+    "task": {
+      "compositional_holdout_pairs": 1650,
+      "expert_fraction": 0.5,
+      "hill_range": [
+        2,
+        4
+      ],
+      "horizon": 5,
+      "mean_in_degree": 4,
+      "micro_steps": 1000,
+      "n_cells": 32,
+      "n_genes": 500,
+      "n_train_plans": 30000,
+      "n_val_plans": 5000,
+      "name": "grn500",
+      "split_file": "data/splits/grn500_compositional.npz"
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": 6,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "info_k": 64,
+      "info_lambda": 1.0,
+      "info_sigma": 0.1,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "variance_head": false,
+      "vc_gamma": 10.0
+    }
+  },
+  "config_hash": "74ff20b04e38",
+  "created": "2026-12-15T04:16:38+0200",
+  "device": "cuda:AMD Instinct MI250X",
+  "experiment": "main1_tune",
+  "extra": {
+    "device_report": {
+      "components": {
+        "world_model": "cuda:0"
+      },
+      "cuda_available": true,
+      "cuda_capability": [
+        9,
+        0
+      ],
+      "cuda_device_name": "AMD Instinct MI250X",
+      "cuda_version": null,
+      "mps_available": false,
+      "platform": "Linux-6.4.0-150600.23.73_15.0.14-cray_shasta_c-x86_64-with-glibc2.39",
+      "torch": "2.13.0+rocm7.2.lumi.aif.20261203164655"
+    },
+    "graph_cache": {
+      "hit": true,
+      "key": "0e4d960fee214aee42903851a8ca9e24",
+      "spec": {
+        "decay": 0.8,
+        "dt": 0.01,
+        "format": 1,
+        "git": [
+          "300be3342db0738d439157e3955ea5f871d3f7b3",
+          false
+        ],
+        "hill_range": [
+          2.0,
+          4.0
+        ],
+        "mean_in_degree": 4,
+        "micro_steps": 1000,
+        "n_genes": 500,
+        "n_mr": 20,
+        "n_pool": 1024,
+        "noise_params": 1.0,
+        "sampling_state": 5,
+        "seed": 100,
+        "sergio_cells": 10
+      }
+    },
+    "phase1_only": true,
+    "tune": {
+      "budget_fraction": 0.5,
+      "chosen": {
+        "world_model.decoder_weight_eta": 1.0,
+        "world_model.ema": 0.996,
+        "world_model.info_lambda": 1.0,
+        "world_model.info_sigma": 0.1,
+        "world_model.vc_gamma": 10.0
+      },
+      "config_index": 6,
+      "data_seed": 100,
+      "grid_size": 144,
+      "n_configs": 20,
+      "requested_configs": 20,
+      "run_seed": 106,
+      "sampler_seed": 9294836690507494556,
+      "selection_maximise": false,
+      "selection_metric": "val_end_point_relative",
+      "selection_tiebreak": null,
+      "tb_steps": 1000,
+      "wm_steps": 10000
+    },
+    "wm_history_tail": [
+      {
+        "decoder": 488.32318115234375,
+        "end_point": 79.06989288330078,
+        "grad_norm": 662.120361328125,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 4.0516486167907715,
+        "lr": 1.8505504447152597e-10,
+        "step": 9995,
+        "total": 569.7720336914062,
+        "vc": 0.643061637878418
+      },
+      {
+        "decoder": 492.68389892578125,
+        "end_point": 78.22415161132812,
+        "grad_norm": 695.12060546875,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 4.045354843139648,
+        "lr": 1.1843523723409283e-10,
+        "step": 9996,
+        "total": 573.2940063476562,
+        "vc": 0.6431291103363037
+      },
+      {
+        "decoder": 478.233642578125,
+        "end_point": 77.18605041503906,
+        "grad_norm": 666.3475341796875,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 4.073250770568848,
+        "lr": 6.661982477340582e-11,
+        "step": 9997,
+        "total": 557.7942504882812,
+        "vc": 0.6447830200195312
+      },
+      {
+        "decoder": 476.9290771484375,
+        "end_point": 76.81735229492188,
+        "grad_norm": 641.1088256835938,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 4.0244340896606445,
+        "lr": 2.960881223534866e-11,
+        "step": 9998,
+        "total": 556.1465454101562,
+        "vc": 0.6424480676651001
+      },
+      {
+        "decoder": 477.91717529296875,
+        "end_point": 75.86909484863281,
+        "grad_norm": 664.9017333984375,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 4.014569282531738,
+        "lr": 7.402203233697292e-12,
+        "step": 9999,
+        "total": 556.2009887695312,
+        "vc": 0.6429315209388733
+      }
+    ],
+    "world_model_cache": {
+      "enabled": true,
+      "hit": false,
+      "key": "d402f13fba7f1a6c8e70055c3a7c7f47",
+      "root": "$FLASH_DIR/wm_cache",
+      "trained_by": "world_model"
+    }
+  },
+  "git_dirty": false,
+  "git_sha": "300be3342db0738d439157e3955ea5f871d3f7b3",
+  "host": "nid007885",
+  "index_kind": "seed",
+  "method": "world_model",
+  "metrics": {
+    "n_train_examples": 30000,
+    "n_val_examples": 5000,
+    "train_end_point": 77.5997257232666,
+    "train_end_point_relative": 0.0015151204134456375,
+    "val_end_point": 77.8468193359375,
+    "val_end_point_relative": 0.001520015715709448,
+    "wm_steps": 10000,
+    "wm_train_seconds": 131.4405541419983
+  },
+  "seed": 106,
+  "slurm_array_task_id": "6",
+  "slurm_job_id": "24507229",
+  "task": "GRN-500",
+  "wall_time_s": 136.04394912719727
+}

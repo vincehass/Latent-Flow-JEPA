@@ -2,7 +2,143 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-012 — SERGIO gives a different start-state pool on LUMI than on Fir, by 5e-13, and a tolerance is not BUILD's to pick  [OPEN]
+## ESC-014 — Every LF planner configuration scores a validation success rate of 0, so the pre-registered selection rule distinguishes none of them  [OPEN]
+- Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`
+- Trigger: E-2 (a pre-registered quantity cannot be produced as specified).
+- What is blocked: the **selection** of LF-GFN, LF-GFN-⊗, LF-Joint and LF-CEM, and therefore their
+  Main-1 final runs — 40 of the 50 LF runs in `tab:grn`. LF-Shoot has a single configuration, so its
+  selection is well defined whatever the metric says; its ten final runs are running (job 24507423).
+- What is needed, exactly: **a selection rule for a planner sweep in which no configuration
+  succeeds.** D-44 reserved this to ORCHESTRATOR in writing ("Fallback if τ is not on main by G2:
+  select on mean final distance, with ORCHESTRATOR confirming in writing first"), and the condition
+  it names has not occurred — τ *is* on main — so the fallback does not fire on its own terms. The
+  situation it protects against has occurred anyway.
+
+  **Measured, all 17 configurations, commit `300be33`, clean tree.** The sweeps ran exactly as D-45
+  requires: `phase 1: loaded from the world-model cache, key a1df3f6cc3a7 (10000 steps trained
+  elsewhere)`, `phase 1 done in 1.0s`, no retraining anywhere. `scripts/select_config.py` then
+  refused four of the five methods, in its own words: "all 4 configurations have the identical
+  val_episode_success_rate (0.0), so this sweep distinguishes none of them and selecting would
+  return whichever sorts first."
+
+  | method | configurations | `val_episode_success_rate` |
+  |---|---|---|
+  | `lf_gfn`, `lf_gfn_product`, `lf_joint`, `lf_cem` | 4 each | 0.0 for every one |
+  | `lf_shoot` | 1 | 0.0 |
+
+- **The second measurement, which matters more than the selection and is a RESULT, not a bug.** On
+  the validation episode set the planners end **farther from the target than the start state**:
+
+  | method | start distance | final distance | ratio | τ |
+  |---|---|---|---|---|
+  | `lf_gfn` | 25.561 | 32.336 | **1.265** | 18.658 |
+  | `lf_cem` | 25.561 | 33.041 | **1.293** | 18.658 |
+  | `lf_shoot` | 25.561 | 31.794 | **1.244** | 18.658 |
+
+  The greedy oracle reaches 18.658 and the no-op start state sits at 25.561, so the task is
+  achievable and the planners are losing to doing nothing. The world model is not the suspect: the
+  selected configuration's `val_end_point_relative` is 6.3e-05. This is **not** new with these runs
+  — GRN-40 smoke records from M2.x show the same shape (LF-GFN ratios 1.31 and 1.39, baselines
+  0.92–1.08), so it has been visible in committed records for some time without being stated.
+
+  **BUILD is not re-tuning, widening a grid or changing the metric to move this number**
+  (`prompts/BUILD.md` rule 5). It is reported as measured. What it means for the paper is not
+  BUILD's to decide either: if it survives the full budget it bears directly on **P1**, and on
+  whether `tab:grn`'s LF rows support anything at all.
+- **The full budget answers the obvious objection: it is not the tuning budget.** LF-Shoot's ten
+  Main-1 final runs are complete (job 24507628, commit `e9102fce`, `git_dirty: false` on all ten,
+  `results/main1/GRN-500/lf_shoot/seed_0.json` … `seed_9.json`). Final runs get **double** the tuning
+  budget — 20,000 phase-1 and 2,000 planner steps, 100 test episodes — and the result does not move:
+
+  | seed | start | final | ratio | SR | `optimality_gap_log` |
+  |---|---|---|---|---|---|
+  | 0 | 25.330 | 31.968 | 1.262 | 0.00 | 746.12 |
+  | 1 | 26.249 | 32.383 | 1.234 | 0.00 | 772.71 |
+  | 2 | 27.539 | 33.478 | 1.216 | 0.00 | 845.27 |
+  | 3 | 26.100 | 32.292 | 1.237 | 0.00 | 767.32 |
+  | 4 | 23.738 | 30.640 | 1.291 | 0.00 | 663.55 |
+  | 5 | 25.991 | 31.883 | 1.227 | 0.00 | 741.55 |
+  | 6 | 26.726 | 32.772 | 1.226 | 0.00 | 798.05 |
+  | 7 | 26.527 | 32.648 | 1.231 | 0.00 | 791.08 |
+  | 8 | 25.996 | 33.538 | 1.290 | 0.00 | 850.69 |
+  | 9 | 27.191 | 33.325 | 1.226 | 0.00 | 835.20 |
+
+  **Success rate 0 on every one of the ten paired seeds, and the planner ends 22–29 % farther from
+  the target than the start state on every one of them.** The consistency is itself informative:
+  this is not variance, and it is not a seed that went wrong. τ = 18.6575 throughout.
+
+  So the selection question (above) is the smaller half. The larger one is for ORCHESTRATOR and
+  Vincent: **a GRN-500 row of `tab:grn` is now measurable and reads SR = 0.00 with a planner that
+  loses to doing nothing.** BUILD is not touching it. The things it could be — a defect in the
+  planner or the reward wiring, a target distribution the latent planner cannot reach, or a real
+  negative result about the method on this task — are not distinguishable from the records alone,
+  and choosing which to investigate is choosing what the paper will say.
+- Work continuing meanwhile:
+  - The world-model sweep is complete and selected (config 3, seed 103).
+  - The baselines are blocked separately by **ESC-013**.
+  - M3.5 and the rest of M4.4a are M1 work and do not wait on any of this.
+
+## ESC-013 — The four external baselines cannot be tuned: the shared world-model selection both breaks them and, applied, would give them our intervention-information term  [OPEN]
+- Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`
+- Trigger: E-2 (a pre-registered quantity cannot be produced as specified) and, if answered the
+  obvious way, E-5 (a pre-registered element would change).
+- What is blocked: **68 of Main-1's 105 tuning runs** — every configuration of HWM, SIGReg-WM,
+  PLDM and LatDiff — and therefore the four baseline rows of `tab:grn`. The Main-1 world-model
+  sweep and the five LF planner sweeps are **not** blocked and are running.
+- What is needed, exactly: a ruling on **which world-model hyperparameters the four external
+  baselines are trained with.** BUILD is not choosing, because both available answers change
+  something pre-registered and they change different things.
+
+  **Measured, not inferred.** With a `selected.json` in place, `scripts/run.py` resolves a tuning
+  configuration of each method as follows (`--dry-run`, commit `300be33`):
+
+  | method | resolves? |
+  |---|---|
+  | `lf_gfn`, `lf_cem` (and the other three LF methods) | yes |
+  | `hwm`, `sigreg_wm`, `pldm`, `latdiff` | **crash**: `override 'world_model.info_sigma' names a key no config file declares` |
+
+  The cause is D-45's branch in `scripts/run.py`: `if not args.phase1_only:` applies the
+  `--phase1-only` sweep's selection to **every** tuning run that is not the sweep itself.
+  `latentflow/utils/selected_wm.py`'s own docstring scopes that to "each LF method's sweep", so
+  the baselines are an unhandled case rather than a ruled design. The world-model sweep varies five
+  keys — `decoder_weight_eta`, `ema`, `info_lambda`, `info_sigma`, `vc_gamma` — and the baselines'
+  `world_model` blocks declare four of them. `info_sigma` is the one they do not, which is why they
+  stop.
+
+  **The obvious fix is the wrong one, which is why this is here.** Declaring `info_sigma` in the
+  four configs makes them run — and the overrides are applied in order, so `info_lambda` is already
+  set to the selected value *before* the crash. All four configs set `info_lambda: 0.0`
+  deliberately; `configs/methods/sigreg_wm.yaml` carries the comment
+  "no intervention-information term: that is ours". Making them run therefore hands every external
+  baseline the term that distinguishes our method from them, in the four rows `tab:grn` uses to
+  argue that it matters. A crash is the better of the two failures.
+
+  **Option (a): the baselines inherit the selected world-model block, including `info_lambda`.**
+  Equal treatment in the most literal sense — every method's shared block is tuned once, each
+  method's own grid tunes its own part. It is also the end of the baselines as the appendix defines
+  them.
+
+  **Option (b): the baselines keep their own `world_model` defaults and tune only their
+  `baseline.*` grids.** This is what `scripts/budget_plan.py` already assumes ("each baseline
+  trains its own") and what `latentflow/utils/selected_wm.py` describes. The cost is real and
+  should not be glossed: the five LF methods would then be evaluated with *tuned* world-model
+  hyperparameters and the four baselines with *untuned* ones, which is unequal treatment in our
+  favour and would have to be stated in the paper.
+
+  **Option (c): the selection applies to the baselines except where their own config sets a key
+  explicitly.** HWM keeps `info_lambda: 0.0` and gains the tuned `ema`, `decoder_weight_eta` and
+  `vc_gamma`; `info_sigma` is inert at `info_lambda = 0` and need not be set at all. This is
+  BUILD's recommendation — it is the only one of the three that tunes the shared block for every
+  method *and* leaves each baseline the thing that defines it — but it is a rule about what a
+  pre-registered baseline is, so it is not BUILD's to adopt.
+- Work continuing meanwhile:
+  - The **world-model sweep** is running on LUMI (20 configurations, jobs 24507168 and 24507223).
+  - The **five LF planner sweeps** (17 configurations) are unaffected and go in as soon as the
+    sweep is selected.
+  - The baselines' **final** runs are a separate question from their tuning and are blocked only
+    by this one: with no selected configuration there is nothing to run them at.
+
+## ESC-012 — SERGIO gives a different start-state pool on LUMI than on Fir, by 5e-13, and a tolerance is not BUILD's to pick  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_028_instruction-017.md`
 - Trigger: E-2 (a pre-registered quantity cannot be produced as specified on the platform the work
   has moved to), raised the way instruction 017 §2 directs: "check that the pinned SERGIO commit
@@ -53,6 +189,28 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
     ordinary commit produces. "LUMI only consumes" was a convention; it is now enforced.
   * The Fir templates deliberately do **not** pass it -- Fir is where graphs are prepared.
 - Answer (Vincent, date):
+
+- **Answer: ORCHESTRATOR, 2026-12-14 (instruction 017 §6) — BUILD's recommendation, with a
+  fallback.** Fir prepares, LUMI consumes: every GRN-500 graph, start-state pool and dataset is
+  generated on Fir, LUMI only reads the copied cache, and `--require-graph-cache` stays fatal
+  there. This holds for the paired seeds and for any later top-up. **No tolerance is set**, which
+  is the half of the answer that matters: the protocol's comparison is paired across seeds, so a
+  pool built on the other cluster is a different instance rather than a noisier measurement of the
+  same one, and no threshold makes it the instance the other nine seeds are paired against.
+  **Fallback, only if Fir CPU is unavailable for more than 24 h:** LUMI-prepared arrays are
+  accepted when every array is within 1e-9 relative of a Fir reference on a seed checked on both
+  clusters, each use recorded in `docs/DEVIATIONS.md`. Recorded as **D-51**. Closed by BUILD
+  2026-12-15 as instruction 017 §6 directs ("Record the answer as a D-entry and close ESC-012").
+- **Still open as engineering, not as an escalation** (VERIFY report 032 note 2): the magnitudes
+  quoted above were measured by hand from two scratch dumps and are not traceable to any committed
+  record, because `gaps()` compares the two records' *summaries* and those agree to the last bit
+  while a third of `pool`'s elements differ. `scripts/check_sergio_parity.py --reference-arrays`
+  now puts the per-array counts and maximum gaps **into** the record. **Done 2026-12-15:** Fir job
+  10718066 against LUMI job 24506598, both at `6635608` from a clean tree, records committed at
+  `results/_smoke/sergio-parity/grn500/{fir,lumi}/seed_0.json`. The clean re-run reproduces the
+  hand measurement to every digit — 37/500, 87/1,920 and 169,750/512,000 elements differing, 5 / 5
+  / 3,584 ULP, 9 of 12 arrays bit-identical, `digest_and_elementwise_agree: true`. The earlier
+  numbers were right and were still not quotable, because nothing a reader could open said so.
 
 ## ESC-011 — one GPU job has run in twelve days, for 75 seconds: the allocation's GPU FairShare is 0.107 and 1,459 pending jobs outrank ours, so G1's GPU items cannot be scheduled  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_026_instruction-015-s5.md`

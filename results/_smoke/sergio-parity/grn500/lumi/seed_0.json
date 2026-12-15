@@ -4,7 +4,7 @@
     "task": "grn500"
   },
   "config_hash": "8ea82277b61a",
-  "created": "2026-12-14T19:39:58+0200",
+  "created": "2026-12-15T03:35:44+0200",
   "device": "cpu",
   "experiment": "sergio-parity",
   "extra": {
@@ -14,6 +14,131 @@
         "pool",
         "steady_state"
       ],
+      "digest_and_elementwise_agree": true,
+      "elementwise": {
+        "basal": {
+          "comparable": true,
+          "exact": true,
+          "fraction_differing": 0.0,
+          "max_abs": 0.0,
+          "max_rel": 0.0,
+          "max_ulp": 0,
+          "n": 500,
+          "n_differing": 0,
+          "n_nan_both": 0
+        },
+        "decay": {
+          "comparable": true,
+          "exact": true,
+          "fraction_differing": 0.0,
+          "max_abs": 0.0,
+          "max_rel": 0.0,
+          "max_ulp": 0,
+          "n": 500,
+          "n_differing": 0,
+          "n_nan_both": 0
+        },
+        "edge_half": {
+          "comparable": true,
+          "exact": false,
+          "fraction_differing": 0.0453125,
+          "max_abs": 4.440892098500626e-15,
+          "max_rel": 6.096054831987459e-16,
+          "max_ulp": 5,
+          "mean_abs_over_differing": 1.8274015761646255e-15,
+          "n": 1920,
+          "n_differing": 87,
+          "n_nan_both": 0,
+          "n_non_finite": 0
+        },
+        "edge_hill": {
+          "comparable": true,
+          "exact": true,
+          "fraction_differing": 0.0,
+          "max_abs": 0.0,
+          "max_rel": 0.0,
+          "max_ulp": 0,
+          "n": 1920,
+          "n_differing": 0,
+          "n_nan_both": 0
+        },
+        "edge_k_abs": {
+          "comparable": true,
+          "exact": true,
+          "fraction_differing": 0.0,
+          "max_abs": 0.0,
+          "max_rel": 0.0,
+          "max_ulp": 0,
+          "n": 1920,
+          "n_differing": 0,
+          "n_nan_both": 0
+        },
+        "edge_reg": {
+          "comparable": true,
+          "exact": true,
+          "max_abs": 0.0,
+          "n": 1920,
+          "n_differing": 0
+        },
+        "edge_repressive": {
+          "comparable": true,
+          "exact": true,
+          "max_abs": 0.0,
+          "n": 1920,
+          "n_differing": 0
+        },
+        "edge_target": {
+          "comparable": true,
+          "exact": true,
+          "max_abs": 0.0,
+          "n": 1920,
+          "n_differing": 0
+        },
+        "is_mr": {
+          "comparable": true,
+          "exact": true,
+          "max_abs": 0.0,
+          "n": 500,
+          "n_differing": 0
+        },
+        "noise_q": {
+          "comparable": true,
+          "exact": true,
+          "fraction_differing": 0.0,
+          "max_abs": 0.0,
+          "max_rel": 0.0,
+          "max_ulp": 0,
+          "n": 500,
+          "n_differing": 0,
+          "n_nan_both": 0
+        },
+        "pool": {
+          "comparable": true,
+          "exact": false,
+          "fraction_differing": 0.33154296875,
+          "max_abs": 2.4868995751603507e-14,
+          "max_rel": 4.87652238282663e-13,
+          "max_ulp": 3584,
+          "mean_abs_over_differing": 2.339016263852676e-15,
+          "n": 512000,
+          "n_differing": 169750,
+          "n_nan_both": 0,
+          "n_non_finite": 0
+        },
+        "steady_state": {
+          "comparable": true,
+          "exact": false,
+          "fraction_differing": 0.074,
+          "max_abs": 4.440892098500626e-15,
+          "max_rel": 6.096054831987459e-16,
+          "max_ulp": 5,
+          "mean_abs_over_differing": 1.7763568394002505e-15,
+          "n": 500,
+          "n_differing": 37,
+          "n_nan_both": 0,
+          "n_non_finite": 0
+        }
+      },
       "gaps": {
         "edge_half": {
           "equal_once_signed_zero_is_normalised": false,
@@ -112,8 +237,10 @@
           }
         }
       },
+      "n_bit_identical_arrays": 9,
       "only_signed_zero": false,
-      "reference": "results/_smoke/sergio-parity/grn500/fir/seed_0.json",
+      "reference": "$SCRATCH_DIR/parity_ref/fir_seed_0.json",
+      "reference_arrays": "$SCRATCH_DIR/parity_dump_fir_6635608",
       "reference_env": {
         "numpy": "2.4.2",
         "platform": "Linux-5.14.0-741.22.1.el9_9.x86_64-x86_64-AMD_EPYC_9655_96-Core_Processor-with-glibc2.37",
@@ -452,8 +579,8 @@
     "spec": null,
     "verdict": "differs"
   },
-  "git_dirty": true,
-  "git_sha": "7e42746c39bef4158971ea2df640a1f7e1ce5506",
+  "git_dirty": false,
+  "git_sha": "6635608a486faa76619f0ed4f4d761eddbabe67d",
   "host": "nid005028",
   "index_kind": "seed",
   "method": "lumi",
@@ -465,7 +592,7 @@
   },
   "seed": 0,
   "slurm_array_task_id": null,
-  "slurm_job_id": "24493548",
+  "slurm_job_id": "24506598",
   "task": "grn500",
-  "wall_time_s": 78.5262234210968
+  "wall_time_s": 78.16087889671326
 }

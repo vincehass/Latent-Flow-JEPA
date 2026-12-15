@@ -1,0 +1,18 @@
+{
+  "chosen": {},
+  "config_hash_of_winner": "74e3c24d8835",
+  "expected_records": 1,
+  "experiment": "main1_tune",
+  "git_shas_in_sweep": [
+    "300be3342db0738d439157e3955ea5f871d3f7b3"
+  ],
+  "method": "lf_shoot",
+  "metric": "val_episode_success_rate",
+  "n_records": 1,
+  "overrides": [],
+  "selected_config_index": 0,
+  "selected_seed": 100,
+  "selected_value": 0.0,
+  "task": "grn500",
+  "world_model_git_sha": "300be3342db0738d439157e3955ea5f871d3f7b3"
+}
