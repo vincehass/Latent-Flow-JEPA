@@ -604,6 +604,106 @@ def test_the_predicted_population_is_the_mean_plus_the_controls_own_residuals():
         predicted_population_from_mean(np.zeros(3), control)
 
 
+# ------------------------------------------------------------- D-62, the matched subsample
+def test_the_default_is_d38_unchanged_so_grn500_s_published_definition_does_not_move():
+    """D-62 (instruction 022 §3) applies to Perturb-seq only. The GRN-500 path must be **identical**,
+    not merely similar: its numbers are already measured and a drift would silently restate them."""
+    rng = np.random.default_rng(11)
+    control = rng.normal(loc=5.0, scale=2.0, size=(32, 7))
+    mean = np.arange(7, dtype=float)
+    explicit_all = predicted_population_from_mean(mean, control, n_cells=None, rng=None)
+    assert np.array_equal(predicted_population_from_mean(mean, control), explicit_all)
+    assert explicit_all.shape == control.shape
+
+
+def test_the_subsample_has_the_size_it_was_asked_for():
+    rng = np.random.default_rng(12)
+    control = rng.normal(size=(500, 6))
+    pred = predicted_population_from_mean(np.zeros(6), control, n_cells=37,
+                                          rng=np.random.default_rng(0))
+    assert pred.shape == (37, 6)
+
+
+def test_the_subsample_still_has_exactly_the_predicted_mean():
+    """The reason the residuals are centred on the DRAWN sample rather than the full control set:
+    centring on the full mean would add `subsample_mean - full_mean` to the very point prediction
+    the column is testing."""
+    rng = np.random.default_rng(13)
+    control = rng.normal(loc=5.0, scale=2.0, size=(1_000, 6))
+    mean = np.arange(6, dtype=float)
+    for seed in range(4):
+        pred = predicted_population_from_mean(mean, control, n_cells=50,
+                                              rng=np.random.default_rng(seed))
+        assert np.allclose(pred.mean(axis=0), mean), seed
+
+
+def test_the_subsample_is_a_real_draw_and_two_streams_differ():
+    rng = np.random.default_rng(14)
+    control = rng.normal(size=(1_000, 5))
+    a = predicted_population_from_mean(np.zeros(5), control, n_cells=20,
+                                        rng=np.random.default_rng(0))
+    b = predicted_population_from_mean(np.zeros(5), control, n_cells=20,
+                                        rng=np.random.default_rng(1))
+    assert not np.allclose(np.sort(a, axis=0), np.sort(b, axis=0))
+
+
+def test_the_same_stream_draws_the_same_subsample():
+    rng = np.random.default_rng(15)
+    control = rng.normal(size=(1_000, 5))
+    a = predicted_population_from_mean(np.zeros(5), control, n_cells=20,
+                                        rng=np.random.default_rng(7))
+    b = predicted_population_from_mean(np.zeros(5), control, n_cells=20,
+                                        rng=np.random.default_rng(7))
+    assert np.array_equal(a, b)
+
+
+def test_an_unseeded_subsample_is_refused():
+    """The column has to be reproducible from the record."""
+    control = np.random.default_rng(16).normal(size=(100, 4))
+    with pytest.raises(ValueError, match="must be drawn from the seed's own stream"):
+        predicted_population_from_mean(np.zeros(4), control, n_cells=10)
+
+
+def test_an_empty_predicted_population_is_refused():
+    control = np.random.default_rng(17).normal(size=(100, 4))
+    with pytest.raises(ValueError, match="at least one cell"):
+        predicted_population_from_mean(np.zeros(4), control, n_cells=0,
+                                        rng=np.random.default_rng(0))
+
+
+def test_a_true_population_larger_than_the_controls_draws_with_replacement():
+    """Norman 2019's doubles run to 1,219 cells against 11,855 controls, so this does not arise
+    there -- but a dataset where it did must not crash in the middle of an evaluation."""
+    control = np.random.default_rng(18).normal(size=(10, 4))
+    pred = predicted_population_from_mean(np.zeros(4), control, n_cells=25,
+                                          rng=np.random.default_rng(0))
+    assert pred.shape == (25, 4)
+
+
+def test_match_population_takes_its_size_from_the_true_population():
+    """D-62's `n` is `len(true_cells)`, and it is computed inside rather than passed in, so the two
+    populations cannot be matched to different numbers by a caller."""
+    rng = np.random.default_rng(19)
+    control = rng.normal(size=(2_000, 12))
+    truth = control[:137] + 3.0
+    mean = control.mean(axis=0) + 3.0
+    matched = de_gene_f1_from_mean(mean, truth, control, match_population=True,
+                                   rng=np.random.default_rng(0))
+    direct = de_gene_f1(
+        predicted_population_from_mean(mean, control, n_cells=len(truth),
+                                       rng=np.random.default_rng(0)), truth, control)
+    assert matched == direct
+
+
+def test_match_population_off_is_byte_identical_to_the_d38_call():
+    rng = np.random.default_rng(20)
+    control = rng.normal(size=(32, 30))
+    truth = control + np.concatenate([np.full(10, 3.0), np.zeros(20)])
+    mean = control.mean(axis=0) + np.concatenate([np.full(8, 3.0), np.zeros(22)])
+    assert de_gene_f1_from_mean(mean, truth, control, match_population=False) == \
+        de_gene_f1_from_mean(mean, truth, control)
+
+
 def test_a_predicted_mean_equal_to_the_control_mean_calls_no_de_genes():
     """The degenerate case that says the construction is not inventing signal.
 

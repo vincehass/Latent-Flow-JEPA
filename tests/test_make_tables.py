@@ -103,8 +103,11 @@ def build_one(tmp_path: Path, *, verdict="PASS", commit=SHA[:7], item="M9.9",
 # --------------------------------------------------------------------------------------------
 
 
-def test_the_five_pre_registered_tables_are_the_whole_set():
-    assert set(TABLES) == {"tab:grn", "tab:cipe", "tab:twoagent", "tab:robust", "tab:ablation"}
+def test_the_pre_registered_tables_are_the_whole_set():
+    # Six since tab:perturbseq (Main-5) was added with its runner; it was five while M4.4a's list
+    # from instruction 017 section 10 was the whole set.
+    assert set(TABLES) == {"tab:grn", "tab:cipe", "tab:twoagent", "tab:robust", "tab:ablation",
+                           "tab:perturbseq"}
 
 
 @pytest.mark.parametrize("label", sorted(TABLES))
@@ -389,7 +392,8 @@ def test_the_cli_writes_one_file_per_table(tmp_path):
         cwd=ROOT, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     written = sorted(p.name for p in out.glob("*.tex"))
-    assert written == ["tab_ablation.tex", "tab_cipe.tex", "tab_grn.tex", "tab_robust.tex",
+    assert written == ["tab_ablation.tex", "tab_cipe.tex", "tab_grn.tex", "tab_perturbseq.tex",
+                       "tab_robust.tex",
                        "tab_twoagent.tex"]
     assert "0/" in proc.stdout
 
@@ -436,7 +440,10 @@ def test_the_committed_tables_are_all_tbd_today():
 # `optimality_gap` where the records carry `plan_seconds_median` and `optimality_gap_log`.
 # --------------------------------------------------------------------------------------------
 
-METRIC_WRITERS = ("scripts/run.py", "latentflow/eval/episodes.py")
+METRIC_WRITERS = ("scripts/run.py", "latentflow/eval/episodes.py",
+                  # Main-5's runner is a third writer: `scripts/run_perturbseq_prediction.py` puts
+                  # the keys `latentflow/eval/perturbseq.RECORD_KEYS` names into its record.
+                  "latentflow/eval/perturbseq.py")
 
 
 def test_every_column_declares_where_its_number_comes_from():
