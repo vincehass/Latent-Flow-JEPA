@@ -181,7 +181,7 @@ stand-in for a task with a different simulator.
 | Main-1 | 900 | 450 ÷ 5 h = 90 final runs; 450 ÷ 2.5 h = 180 tuning (the sampler gives 105) | **50.64** (`scripts/budget_plan.py`; 31.92 final + 18.72 tuning) | 0 | **projected, 17.8× under the bound** |
 | Main-2 | 200 | world models only; run count from `app:design`, not yet counted here | GRN-500 rates apply; `\TBD` pending the run count | 0 | rates ready, count needed |
 | Main-3 | 900 + tuning | tuning by Main-1 rule: 10 methods × 3 tasks × 20 × 1.5 h = 900 | `\TBD` — needs Maze2D-2 / PushT-2 / GRN-500-2A probes (M2.4) | 0 | blocked on the tasks, not the probe |
-| Main-4 | TODO (paper) | measure in pilot | `\TBD` — needs a pixel Push-T probe (M3.5) | 0 | blocked on M3.5 |
+| Main-4 | TODO (paper) | measure in pilot | `\TBD` — the GPU side still needs a probe; the CPU side is measured: **14 ms per episode**, so all 50 (σ, seed) demonstration sets are ≈ 18 CPU-minutes (report 036) | 0 | M3.5 unblocked it; now blocked on ESC-017 |
 | Main-5 | TODO (paper) | measure in pilot | `\TBD` — needs a Perturb-seq probe (M3.5) | 0 | blocked on M3.5 |
 | E1, E2, E11 | not stated | CPU / < 10 | E11 reuses the GRN-500 rates; E1 and E2 are M1 work | 0 | |
 | E3 | not stated | blocked on D-3 | `\TBD` | 0 | blocked on D-3 |
