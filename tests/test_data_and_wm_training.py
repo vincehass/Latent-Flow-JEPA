@@ -289,8 +289,11 @@ def test_the_full_objective_falls_and_the_relative_metric_is_the_comparable_one(
     assert out["val_end_point"] > before["end_point"] * 0.5       # not required to fall
     # the plan is still what the prediction keys on
     assert end_point_loss(model, _shuffle_plans(val), 32, 10) > 5 * out["val_end_point"]
+    # The relative metric divides by the target's VARIANCE, not by its second moment. This
+    # assertion read `val_target_sq_norm` until instruction 018 section 4 withdrew that form:
+    # dividing by the second moment let a configuration win by pushing its latent off the origin.
     assert out["val_end_point_relative"] == pytest.approx(
-        out["val_end_point"] / out["val_target_sq_norm"], rel=1e-6)
+        out["val_end_point"] / out["val_target_var"], rel=1e-6)
 
 
 def test_the_info_nce_term_is_logged_with_its_ceiling(tmp_path):

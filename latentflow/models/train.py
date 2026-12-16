@@ -20,6 +20,7 @@ scale-free and leaves the ordering within a configuration unchanged.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -64,28 +65,64 @@ class WMTrainConfig:
         return cls(**kwargs)
 
 
+# The fraction of the target's second moment its variance has to reach before the relative metric
+# is a ratio at all. Below this the target is constant to floating-point precision and the score is
+# `inf`: see `end_point_metrics`.
+DEGENERATE_VAR_FRACTION = 1e-9
+
+
 @torch.no_grad()
 def end_point_metrics(model: WorldModel, data: GRNEndPointDataset, batch_size: int = 256,
                       n_batches: int = 20, device=None) -> dict:
     """End-point loss on `data`, absolute and relative, over up to `n_batches` batches.
 
-    `end_point` is the mean `||g(f(o_0), a) - sg[f_target(o_T)]||^2`; `end_point_relative`
-    divides it by the mean `||sg[f_target(o_T)]||^2` on the same examples, which is the
-    scale-free form tuning compares (D-18). Batches are taken unshuffled from the front, so
-    the same `n_batches` always means the same examples.
+    `end_point` is the mean `||g(f(o_0), a) - sg[f_target(o_T)]||^2`. `end_point_relative`
+    divides the summed error by the target's summed **variance** about its own mean,
+    `sum ||y - ybar||^2`, which is the scale-free form tuning compares (D-18, as amended by
+    ORCHESTRATOR instruction 018 section 4). Batches are taken unshuffled from the front, so the
+    same `n_batches` always means the same examples.
+
+    **It divides by the variance and not by the second moment `sum ||y||^2`, and the difference
+    decided a selection.** Dividing by the second moment rewards a latent with a large constant
+    offset: the offset inflates the denominator without making the prediction any better, so a
+    configuration can win the sweep by pushing its target encoder away from the origin. That is
+    what happened on Main-1's 20-configuration sweep -- configuration 3 had `E||y||^2` about
+    86,485 against roughly 35 for the others, ranked 9th of 20 on absolute error and 2nd-worst on
+    the decoder loss, and still won. Its selection was withdrawn (VERIFY report 033). Subtracting
+    the mean makes the score invariant to a constant offset in the latent, so the denominator can
+    only grow by the target actually varying, and a constant encoder scores 1 or worse instead of
+    winning.
+
+    `target_sq_norm` (the second moment) stays in the record, because it is what makes an offset
+    visible after the fact; `target_var` is the denominator now used.
     """
     device = device or next(model.parameters()).device
     was_training = model.training
     model.eval()
     sq_err, sq_target, seen = 0.0, 0.0, 0
+    sum_y = None
     for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False)):
         if i >= n_batches:
             break
         b = batch.to(device)
         z_hat = model.rollout(model.encode(b.o0), b.plan)
         y = model.prediction_target(b.oT)
-        sq_err += float(((z_hat - y) ** 2).sum(dim=-1).sum())
-        sq_target += float((y ** 2).sum(dim=-1).sum())
+        # **Accumulated in float64, deliberately.** The variance is taken as
+        # sum||y - ybar||^2 = sum||y||^2 - n*||ybar||^2, one pass, and that identity is the
+        # textbook unstable one: when the latent sits far from the origin the two terms nearly
+        # cancel. A collapsed configuration is exactly that case -- Main-1's config 3 had
+        # E||y||^2 near 86,485 against a variance that may be a thousandth -- so in float32 the
+        # cancellation would eat every significant digit of the denominator the selection divides
+        # by. Measured: with a constant offset of 50 on a latent of variance 0.12, float32
+        # accumulation moved the variance by 1.2 %, which is a selection metric that moves when
+        # nothing about the model does.
+        # On CPU, because MPS has no float64 at all and this is the one place that needs it. The
+        # copy is (batch x d) per batch, so it costs nothing next to the rollout that produced it.
+        yd = y.detach().cpu().double()
+        sq_err += float(((z_hat.detach().cpu().double() - yd) ** 2).sum(dim=-1).sum())
+        sq_target += float((yd ** 2).sum(dim=-1).sum())
+        batch_sum = yd.sum(dim=0)
+        sum_y = batch_sum if sum_y is None else sum_y + batch_sum
         seen += b.o0.shape[0]
     model.train(was_training)
     if seen == 0:
@@ -93,8 +130,96 @@ def end_point_metrics(model: WorldModel, data: GRNEndPointDataset, batch_size: i
         # `val_end_point_relative`, and a zero would read as a perfect fit, so an empty
         # evaluation set has to stop the run rather than win the search.
         raise ValueError("end_point_metrics saw no examples: the dataset passed to it is empty")
-    return {"end_point": sq_err / seen, "end_point_relative": sq_err / max(sq_target, 1e-12),
-            "target_sq_norm": sq_target / seen, "n": seen}
+    mean_y = sum_y / seen
+    # Clamped at 0: the identity above is exact in real arithmetic but can go slightly negative in
+    # floating point when the target is almost constant, which is the collapsed case.
+    var_target = max(sq_target - seen * float((mean_y ** 2).sum()), 0.0)
+
+    # A target with no variance is **infinitely** bad, not zero. If `f_target` maps everything to
+    # one point there is nothing to predict, and a model that predicts that point has error 0 over
+    # variance 0. Dividing by a small floor would hand that configuration a score of 0.0 -- the best
+    # in the sweep -- which is the withdrawn selection in a worse form: not merely rewarded for an
+    # offset but rewarded for collapsing completely. So a degenerate denominator returns `inf`, and
+    # `select_best` already ranks a non-finite score last. Judged relative to the second moment,
+    # because "constant" is scale-free: a target of 1e-8 +- 1e-20 is as constant as one of 30 +- 0.
+    degenerate = var_target <= DEGENERATE_VAR_FRACTION * max(sq_target, 1e-30)
+    return {"end_point": sq_err / seen,
+            "end_point_relative": math.inf if degenerate else sq_err / var_target,
+            "target_sq_norm": sq_target / seen,
+            "target_var": var_target / seen,
+            "target_mean_sq_norm": float((mean_y ** 2).sum()),
+            "target_var_fraction": var_target / max(sq_target, 1e-30),
+            "n": seen}
+
+
+@torch.no_grad()
+def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int = 256,
+                  n_batches: int = 20, device=None) -> dict:
+    """The collapse diagnostics the validity floor is applied to (instruction 018 section 4, item 2).
+
+    A small `val_end_point_relative` is also what a **collapsed** encoder scores: if `f_target`
+    maps every observation to nearly the same point, the prediction is easy and carries no
+    information about which plan was taken. The relative metric alone cannot tell that apart from a
+    good fit, so three quantities are recorded next to it and a configuration has to clear a floor
+    on two of them before it is eligible to be selected at all:
+
+    * `effective_rank` -- the M1.4 metric, `exp` of the entropy of the normalised singular values
+      of the rolled-out `z_T`. It is `d` when the batch spreads over every dimension and 1 when it
+      is rank one.
+    * `decoder_r2` -- the linear decoder's R-squared in **gene space**, `D z_T` against `x_T`,
+      against the variance of `x_T` about its own mean. A latent can have full effective rank and
+      still decode to nothing; this is the check that `D z_T` is a prediction of the measurement
+      and not just a well-spread code.
+    * `per_dim_std` -- the per-dimension standard deviation of `z_T`, summarised as min, median and
+      max. Not part of the floor, but it is what shows *how* a collapse happened: a few live
+      dimensions and the rest flat.
+
+    Measured on the rolled-out `z_T` -- the quantity the planner ranks and the reward reads --
+    rather than on `f_target(o_T)`, with the target encoder's effective rank reported beside it so
+    that a collapse can be attributed to the encoder or to the rollout.
+    """
+    import numpy as np
+
+    from ..eval.metrics import effective_rank
+
+    device = device or next(model.parameters()).device
+    was_training = model.training
+    model.eval()
+    zs, targets, x_hats, xs = [], [], [], []
+    for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False)):
+        if i >= n_batches:
+            break
+        b = batch.to(device)
+        z_hat = model.rollout(model.encode(b.o0), b.plan)
+        zs.append(z_hat.detach().cpu().numpy())
+        targets.append(model.prediction_target(b.oT).detach().cpu().numpy())
+        x_hats.append(model.decode(z_hat).detach().cpu().numpy())
+        xs.append(b.xT.detach().cpu().numpy())
+    model.train(was_training)
+    if not zs:
+        raise ValueError("latent_health saw no examples: the dataset passed to it is empty")
+
+    z = np.concatenate(zs, axis=0)
+    y = np.concatenate(targets, axis=0)
+    x_hat = np.concatenate(x_hats, axis=0)
+    x = np.concatenate(xs, axis=0)
+
+    # R^2 against the variance of x about its own mean, so a decoder that predicts the mean
+    # measurement scores 0 and one that predicts nothing scores negative.
+    ss_res = float(((x - x_hat) ** 2).sum())
+    ss_tot = float(((x - x.mean(axis=0, keepdims=True)) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else float("-inf")
+
+    std = z.std(axis=0)
+    return {"effective_rank": effective_rank(z),
+            "target_effective_rank": effective_rank(y),
+            "decoder_r2": float(r2),
+            "latent_dim": int(z.shape[1]),
+            "per_dim_std_min": float(std.min()),
+            "per_dim_std_median": float(np.median(std)),
+            "per_dim_std_max": float(std.max()),
+            "per_dim_std": [float(v) for v in std],
+            "n": int(z.shape[0])}
 
 
 def end_point_loss(model: WorldModel, data: GRNEndPointDataset, batch_size: int = 256,
@@ -235,4 +360,9 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
         out["val_end_point"] = val["end_point"]
         out["val_end_point_relative"] = val["end_point_relative"]
         out["val_target_sq_norm"] = val["target_sq_norm"]
+        # The denominator the selection metric actually uses (instruction 018 section 4). Carried
+        # beside the second moment so that the two can be compared in a record: a configuration
+        # whose `target_sq_norm` dwarfs its `target_var` is one that moved its latent away from the
+        # origin rather than making it informative.
+        out["val_target_var"] = val["target_var"]
     return out

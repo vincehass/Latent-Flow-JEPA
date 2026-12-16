@@ -1,0 +1,284 @@
+"""ORCHESTRATOR instruction 018 section 4: the amended selection metric and the validity floor.
+
+VERIFY report 033 found that `val_end_point_relative` divided the error by the target's **second
+moment** `sum ||y||^2`, which rewards a latent with a large constant offset: the offset inflates
+the denominator without improving the prediction. On Main-1's 20-configuration sweep that let
+configuration 3 win with `E||y||^2` near 86,485 against roughly 35 for the others, 9th of 20 on
+absolute error and 2nd-worst on the decoder loss. The selection was withdrawn.
+
+Two changes are tested here, and both are about a selection that *looked* right:
+
+1. the metric divides by the target's variance about its own mean, so a constant offset cannot
+   buy a better score and a constant encoder cannot win;
+2. a configuration must clear a floor on effective rank and decoder R-squared **before** it is
+   ranked at all, because a collapsed encoder also scores a low relative error.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+import torch
+from test_data_and_wm_training import _tiny_model, learnable
+
+from latentflow.models import end_point_metrics, latent_health
+from latentflow.utils.tuning import (
+    DECODER_R2_FLOOR,
+    LATENT_RANK_FRACTION,
+    NoEligibleConfiguration,
+    latent_floor_violations,
+    partition_by_latent_floor,
+    select_world_model,
+)
+
+# --------------------------------------------------------------------------------------------
+# item 1 -- the metric
+# --------------------------------------------------------------------------------------------
+
+
+class _ConstantTarget(torch.nn.Module):
+    """A target encoder that maps every observation to the same point: the collapsed case."""
+
+    def __init__(self, dim: int, value: float = 3.0):
+        super().__init__()
+        self.dim, self.value = dim, value
+
+    def forward(self, obs):
+        return torch.full((obs.shape[0], self.dim), self.value, dtype=torch.float32)
+
+
+def _constant_target_model(value: float = 3.0):
+    model = _tiny_model()
+    dim = model.cfg.dim_static + model.cfg.dim_int
+    model.target_encoder = _ConstantTarget(dim, value)
+    return model
+
+
+def test_a_constant_encoder_scores_at_least_one():
+    """Instruction 018 section 4 item 1, first test.
+
+    With a constant target the variance is zero, so there is nothing to predict and no predictor
+    can do better than the trivial one. The score must not come out small and win the sweep.
+    """
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    m = end_point_metrics(_constant_target_model(), val, 32, 10)
+    assert m["target_var"] == pytest.approx(0.0, abs=1e-6)
+    assert m["end_point_relative"] >= 1.0
+
+
+def _perfectly_collapsed(value: float = 30.0):
+    """A model that predicts its own constant target exactly: error 0 over variance 0."""
+    model = _constant_target_model(value)
+    dim = model.cfg.dim_static + model.cfg.dim_int
+    model.rollout = lambda z, plan: torch.full((z.shape[0], dim), value)
+    return model
+
+
+def test_the_worst_possible_model_scored_best_under_the_withdrawn_metric():
+    """Non-vacuity, and the reason a floor on the denominator is not enough.
+
+    A model whose target encoder is constant and whose rollout predicts that constant has zero
+    error and zero variance. Under the withdrawn metric -- error over the **second moment** -- it
+    scores exactly 0.0, the best score obtainable, while predicting nothing whatsoever. The
+    amended metric has to rank it last, which means `inf` rather than a ratio against a small
+    floor: dividing 0 by a floor of 1e-12 would also give 0.0 and reward the same model.
+    """
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    m = end_point_metrics(_perfectly_collapsed(), val, 32, 10)
+    assert m["end_point"] == pytest.approx(0.0, abs=1e-9)
+    assert m["end_point"] / m["target_sq_norm"] == pytest.approx(0.0, abs=1e-12)  # withdrawn: best
+    assert m["end_point_relative"] == math.inf                                    # amended: last
+
+
+def test_a_degenerate_score_ranks_last_in_an_actual_selection():
+    """`inf` is only the right answer if the selection then puts it last, so that is checked too."""
+    collapsed = _record(3, math.inf)
+    honest = _record(7, 0.9)
+    assert select_world_model([collapsed, honest])["extra"]["tune"]["config_index"] == 7
+
+
+def test_the_degeneracy_test_is_scale_free():
+    """A target of 1e-8 +- 1e-20 is as constant as one of 30 +- 0, so the test is relative."""
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    for value in (1e-8, 1.0, 30.0, 1e4):
+        assert end_point_metrics(_perfectly_collapsed(value), val, 32, 10)[
+            "end_point_relative"] == math.inf
+
+
+def test_a_constant_offset_in_the_latent_leaves_the_score_unchanged():
+    """Instruction 018 section 4 item 1, second test.
+
+    Shifting the target encoder's output by a constant shifts the prediction target and the
+    rollout alike, so neither the error nor the variance moves. Under the withdrawn metric the
+    same shift changed the score by orders of magnitude, which is what it was being gamed with.
+    """
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    model = _tiny_model()
+    base = end_point_metrics(model, val, 32, 10)
+
+    class _Shifted(torch.nn.Module):
+        def __init__(self, inner, shift):
+            super().__init__()
+            self.inner, self.shift = inner, shift
+
+        def forward(self, obs):
+            return self.inner(obs) + self.shift
+
+    plain_target = model.target_encoder
+    plain_rollout = model.rollout
+    model.target_encoder = _Shifted(plain_target, 50.0)
+    model.rollout = lambda z, plan: plain_rollout(z, plan) + 50.0
+    shifted = end_point_metrics(model, val, 32, 10)
+
+    assert shifted["end_point"] == pytest.approx(base["end_point"], rel=1e-5)
+    assert shifted["target_var"] == pytest.approx(base["target_var"], rel=1e-4)
+    assert shifted["end_point_relative"] == pytest.approx(base["end_point_relative"], rel=1e-4)
+    # the withdrawn denominator moved by orders of magnitude on the very same model
+    assert shifted["target_sq_norm"] > 50 * base["target_sq_norm"]
+
+
+def test_the_variance_denominator_is_the_one_in_the_record():
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    m = end_point_metrics(_tiny_model(), val, 32, 10)
+    assert m["end_point_relative"] == pytest.approx(
+        m["end_point"] / m["target_var"], rel=1e-9)
+    assert m["target_var"] <= m["target_sq_norm"] + 1e-9      # variance never exceeds the moment
+
+
+# --------------------------------------------------------------------------------------------
+# item 2 -- the validity floor
+# --------------------------------------------------------------------------------------------
+
+
+def _record(index: int, relative: float, rank: float | None = 40.0,
+            r2: float | None = 0.8, dim: int = 128) -> dict:
+    metrics = {"val_end_point_relative": relative, "n_val_examples": 64}
+    if rank is not None:
+        metrics |= {"val_effective_rank": rank, "val_decoder_r2": r2, "val_latent_dim": dim}
+    return {"seed": 100 + index, "metrics": metrics,
+            "extra": {"tune": {"config_index": index}}}
+
+
+def test_a_healthy_record_clears_the_floor():
+    assert latent_floor_violations(_record(0, 0.2)) == []
+
+
+def test_a_collapsed_latent_is_not_eligible():
+    why = latent_floor_violations(_record(0, 0.001, rank=5.0))
+    assert len(why) == 1
+    assert "effective rank" in why[0]
+
+
+def test_the_rank_floor_is_a_tenth_of_the_latent_dimension():
+    """>= 13 at d = 128, and it scales with d rather than being a hard-coded 13."""
+    assert latent_floor_violations(_record(0, 0.2, rank=12.7, dim=128))
+    assert latent_floor_violations(_record(0, 0.2, rank=12.9, dim=128)) == []
+    assert latent_floor_violations(_record(0, 0.2, rank=12.9, dim=256))     # floor is 25.6 here
+    assert LATENT_RANK_FRACTION == 0.1
+
+
+def test_a_latent_that_decodes_to_nothing_is_not_eligible():
+    why = latent_floor_violations(_record(0, 0.001, r2=0.49))
+    assert len(why) == 1
+    assert "R^2" in why[0]
+    assert DECODER_R2_FLOOR == 0.5
+
+
+def test_a_record_without_the_diagnostics_is_not_eligible():
+    """"Not measured" must not read as "fine": that is how the withdrawn selection happened."""
+    why = latent_floor_violations(_record(0, 0.001, rank=None))
+    assert len(why) == 1
+    assert "predates" in why[0]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("-inf")])
+def test_a_non_finite_diagnostic_is_not_eligible(bad):
+    assert latent_floor_violations(_record(0, 0.2, rank=bad))
+    assert latent_floor_violations(_record(0, 0.2, r2=bad))
+
+
+def test_the_floor_is_applied_before_ranking_so_a_collapsed_winner_loses():
+    """The withdrawn selection in one test: the best score belongs to the collapsed configuration.
+
+    Config 3 scores ten times better than config 7 and is collapsed; the floor must hand back
+    config 7 rather than the better number.
+    """
+    collapsed = _record(3, 0.001, rank=2.0)
+    honest = _record(7, 0.01)
+    best = select_world_model([collapsed, honest])
+    assert best["extra"]["tune"]["config_index"] == 7
+
+
+def test_nothing_eligible_refuses_to_select_rather_than_taking_the_least_collapsed():
+    """Instruction 018 section 4 item 2: do not lower the floors -- escalate."""
+    rows = [_record(i, 0.001 * (i + 1), rank=2.0 + i) for i in range(3)]
+    with pytest.raises(NoEligibleConfiguration, match="do not lower the floors"):
+        select_world_model(rows)
+
+
+def test_the_rejected_configurations_come_back_with_their_reasons():
+    rows = [_record(0, 0.2), _record(1, 0.001, rank=1.0), _record(2, 0.001, r2=0.1)]
+    eligible, rejected = partition_by_latent_floor(rows)
+    assert [r["extra"]["tune"]["config_index"] for r in eligible] == [0]
+    assert {r["extra"]["tune"]["config_index"] for r, _ in rejected} == {1, 2}
+    assert all(why for _, why in rejected)
+
+
+def test_the_floor_does_not_change_the_ranking_among_eligible_configurations():
+    """It is a filter, not a second metric: the survivors are still ranked on the metric alone."""
+    rows = [_record(0, 0.5), _record(1, 0.2), _record(2, 0.3)]
+    assert select_world_model(rows)["extra"]["tune"]["config_index"] == 1
+
+
+# --------------------------------------------------------------------------------------------
+# the diagnostics themselves
+# --------------------------------------------------------------------------------------------
+
+
+def test_latent_health_reports_the_three_quantities_the_floor_needs():
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    model = _tiny_model()
+    h = latent_health(model, val, 32, 10)
+    assert h["latent_dim"] == model.cfg.dim_static + model.cfg.dim_int
+    assert 1.0 <= h["effective_rank"] <= h["latent_dim"] + 1e-9
+    assert math.isfinite(h["decoder_r2"])
+    assert len(h["per_dim_std"]) == h["latent_dim"]
+    assert h["per_dim_std_min"] <= h["per_dim_std_median"] <= h["per_dim_std_max"]
+    assert h["n"] == len(val)
+
+
+def test_effective_rank_falls_when_the_rollout_collapses():
+    """Non-vacuity for the rank floor: a rank-one latent must score near 1, not near d."""
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    model = _tiny_model()
+    dim = model.cfg.dim_static + model.cfg.dim_int
+    healthy = latent_health(model, val, 32, 10)["effective_rank"]
+    model.rollout = lambda z, plan: torch.ones(z.shape[0], dim) * 2.0
+    collapsed = latent_health(model, val, 32, 10)["effective_rank"]
+    assert collapsed == pytest.approx(1.0, abs=1e-6)
+    assert healthy > collapsed
+
+
+def test_the_decoder_r2_is_negative_when_the_decoding_is_worse_than_the_mean():
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    model = _tiny_model()
+    model.decode = lambda z: torch.full((z.shape[0], model.cfg.x_dim), 1e3)
+    assert latent_health(model, val, 32, 10)["decoder_r2"] < 0.0
+
+
+def test_latent_health_refuses_an_empty_split():
+    from latentflow.data import GRNEndPointDataset
+    empty = GRNEndPointDataset(np.zeros((0, 6), dtype=np.float32),
+                               np.zeros((0, 5, 1), dtype=np.int64),
+                               np.zeros((0, 6), dtype=np.float32), np.arange(0))
+    with pytest.raises(ValueError, match="no examples"):
+        latent_health(_tiny_model(), empty, 32, 10)

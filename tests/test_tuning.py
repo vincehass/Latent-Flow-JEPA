@@ -87,9 +87,19 @@ def test_half_budget_halves_both_phases_and_never_reaches_zero():
     assert scale_budget(1, 0.5) == 1              # a smoke budget must still run one step
 
 
-def _record(index, value, seed=None, metric=SELECTION_METRIC):
+def _record(index, value, seed=None, metric=SELECTION_METRIC, healthy=True):
+    """A tuning record. `healthy` adds the latent diagnostics the validity floor screens on.
+
+    Default True so that these tests stay about what they are about -- ranking, partial arrays,
+    commit straddling -- rather than about the floor, which has its own file
+    (`tests/test_wm_selection_floor.py`). A record written without them is **ineligible** under
+    instruction 018 section 4, so a fixture that omitted them would make every selection refuse.
+    """
+    metrics = {metric: value}
+    if healthy:
+        metrics |= {"val_effective_rank": 40.0, "val_decoder_r2": 0.8, "val_latent_dim": 128}
     return {"seed": tuning_seed(index) if seed is None else seed,
-            "metrics": {metric: value},
+            "metrics": metrics,
             "extra": {"tune": {"config_index": index}}}
 
 
@@ -206,7 +216,11 @@ def test_run_py_applies_the_configuration_halves_the_budget_and_checks_the_seed(
     chosen.write_text(json.dumps({
         "experiment": "t", "task": "grn500", "method": "world_model",
         "metric": "val_end_point_relative", "selected_config_index": 0, "selected_seed": 100,
-        "selected_value": 0.0, "overrides": []}) + "\n")
+        "selected_value": 0.0, "overrides": [],
+        # Instruction 018 section 4: a selection with no validity-floor block is refused.
+        "validity_floor": {"rank_fraction": 0.1, "r2_floor": 0.5, "winner_effective_rank": 40.0,
+                           "winner_decoder_r2": 0.8, "winner_latent_dim": 128,
+                           "n_eligible": 20, "n_rejected": 0, "rejected": []}}) + "\n")
 
     short = run("lf_gfn", "--seed", "103", "--dry-run", "tune.config_index=3")
     assert short.returncode == 0, short.stderr
