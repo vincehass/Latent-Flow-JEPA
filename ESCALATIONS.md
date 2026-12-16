@@ -2,6 +2,116 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-015 — pixel Push-T is unsolvable as pre-registered: "a single pusher" contradicts PushT-2's calibration, and every cell of `tab:robust` is 0.00  [CLOSED]
+- Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_030_m3.5.md`
+- Numbered 015 and not 013: ESC-013 and ESC-014 were raised the same day on branch
+  `build/main1-main2-lumi` (Main-1's baseline tuning and the all-zero LF validation success rates)
+  and are not on this branch. The gap is deliberate, so the two branches do not collide on merge.
+- Trigger: E-5 (a pre-registered element cannot stand as written) and E-2 (a pre-registered quantity
+  cannot be produced as specified). Raised rather than resolved because the only fixes available are
+  changes to a pre-registered task definition, and "Dropping or changing a pre-registered element is
+  escalation E-5" is not BUILD's call.
+- What is blocked: **Main-4 entirely** (`tab:robust`, item M4.1) — all 7 methods x 5 noise levels x 7
+  demo counts — and **E7** (P6, plan-dependent noise on pixel Push-T), which is the other half of
+  M4.1. Item M3.5's pixel half is otherwise delivered: the environment, the 64x64 renderer, the
+  action-noise sweep, the end-point-only demonstration sets and their tests are all in and passing.
+  What is blocked is running it, because as specified it measures nothing.
+
+- What is needed, exactly: **two pre-registered sentences contradict each other, and one must give.**
+
+  1. `app:tasks`, pixel Push-T: "As PushT-2 with a single pusher and 64x64 RGB observations."
+  2. `app:tasks`, PushT-2: "block mass 1.8 (**one pusher cannot succeed in the step budget**)" —
+     which D-27 then calibrated into the model deliberately, with `block_frictionloss = 4.3` against
+     a single pusher's `pusher_force = 4.0`, so that one pusher cannot move the block *at all*
+     rather than merely move it slowly. DEV-001's note and `scripts/diagnose_pusht.py` record that
+     this was the intent.
+
+  Pixel Push-T has one pusher. So the task is, by the appendix's own construction, impossible.
+
+- The measurements, not an argument (20 episodes, the scripted `reference_plan` demonstrator,
+  sigma = 0, seed 0, `PixelPushT` exactly as `app:tasks` specifies):
+
+  | configuration | SR | mean final distance | mean start-to-goal |
+  |---|---|---|---|
+  | **1 pusher, as specified** | **0.00** | 0.1460 | 0.1551 |
+  | 2 pushers (PushT-2, for contrast) | 0.25 | 0.0754 | 0.1465 |
+
+  The block closes **0.009 of a 0.155 gap** over a whole episode. Driving a single pusher straight
+  into the stem at full command for all 16 sub-actions moves the block **0.00554** normalised units
+  and rotates it by 0.0 (`single_pusher_can_move_block()`), against the **0.08** it would have to
+  travel for the nearest goal in the band (`goal_min = 0.13`, `success_radius = 0.05`). The pusher
+  itself only travels 0.0156 in those 16 steps: it stalls against the block rather than pushing it.
+  This is not a marginal failure to be fixed by a better planner — no plan over this action space
+  moves the block to any goal, so **every cell of `tab:robust` is 0.00 for every method**, and the
+  table's own metric ("the smallest demo count at which a method's SR CI overlaps LF-GFN's 5-demo
+  SR") is undefined when every CI is [0, 0].
+
+- The options, with the cost of each measured where it can be:
+
+  **(a) Give pixel Push-T its own friction calibration.** Measured sweep over `block_frictionloss`,
+  one pusher, same 20 episodes:
+
+  | `block_frictionloss` | 4.3 (as specified) | 3.9 | 3.0 | 2.0 | 1.0 | 0.5 |
+  |---|---|---|---|---|---|---|
+  | SR | **0.00** | 0.00 | 0.00 | **0.35** | 0.20 | 0.05 |
+  | mean final distance | 0.1460 | 0.1404 | 0.0990 | 0.0648 | 0.0781 | 0.0959 |
+
+  So ~2.0 is where one pusher becomes capable, and the curve is single-peaked — below it the block
+  slides too freely and the scripted pusher overshoots. Cost: "As PushT-2" stops being true, and the
+  pixel task is no longer the state task with a camera, so a reader cannot attribute a gap between
+  PushT-2 and pixel Push-T to observations alone. That attribution is not something any table in the
+  paper currently makes, which is why BUILD recommends this one.
+
+  **(b) Two pushers on the pixel task.** Keeps the calibration and the "one pusher cannot succeed"
+  sentence, contradicts "a single pusher", and changes what `tab:robust` is a table of.
+
+  **(c) Lengthen the pixel task's horizon.** Does not work and is ruled out by measurement, not
+  taste: at `frictionloss = 4.3` the block moves 0.00554 in 16 steps while the pusher stalls, so the
+  displacement is not horizon-limited — it is force-limited. A longer horizon multiplies a number
+  that is already essentially zero and costs GPU-hours linearly.
+
+  **(d) Reduce the block mass for the pixel task.** Not measured, because `block_mass = 1.8` is
+  *stated* in `app:tasks` while `block_frictionloss` is a BUILD calibration (D-27) — so (a) changes
+  a number BUILD chose and (d) changes a number the appendix states. (a) is the smaller departure.
+
+- Recommended answer: **(a)**, with `block_frictionloss` re-calibrated for the single-pusher task by
+  the same measured procedure D-27 used for two pushers — pick the value that makes the scripted
+  demonstrator succeed on a stated fraction of validation episodes, rather than the SR-maximising
+  2.0, so the threshold is not tuned on the quantity the table reports. BUILD has **not** adopted
+  this: the sweep above is a measurement of the problem, not a calibration, and no results exist at
+  any frictionloss but 4.3.
+- Work continuing meanwhile: item M3.5's Perturb-seq half is complete (DEV-011, 105 genes / 236
+  perturbations measured), and the pixel environment, renderer, action-noise sweep and
+  end-point-only demonstration sets are delivered and tested at the pre-registered calibration — so
+  whichever way this is ruled, only one constant changes and nothing is rebuilt. Item M4.4a
+  (`make_tables.py` and the E5/E6/E8 figure scripts) follows next and does not depend on this.
+- Status: instruction 019 §4 says "mark ESC-015 RESOLVED"; this file's own convention is `[CLOSED]`
+  and that is what the header is set to, so the word matches every other answered entry. BUILD set it
+  because §4 directs BUILD to, not on its own authority.
+- **Answer (Vincent, 2026-12-16 13:42 UTC, relayed as ORCHESTRATOR instruction 019 §4): option (a).**
+  Pixel Push-T keeps one pusher and 64x64 RGB observations; its block friction is recalibrated so
+  that one pusher can succeed. PushT-2 is unchanged — its D-27 constants and
+  `test_one_pusher_cannot_succeed_but_two_can` stay as they are.
+
+  Carried out by BUILD on 2026-12-16, by the procedure §4 specifies (D-27's own, one knob moved,
+  every other D-27 constant held fixed and `check_held_fixed` refusing the run if one has moved):
+  `block_frictionloss` over {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5}, 60 episodes of best-of-96 at each
+  plus the scripted demonstrator alone on 20 episodes at σ=0, choosing the **largest** value whose
+  one-pusher SR reaches 0.5.
+
+  | `block_frictionloss` | 0.5 | 1.0 | 1.5 | **2.0** | 2.5 | 3.0 | 3.5 |
+  |---|---|---|---|---|---|---|---|
+  | one-pusher best-of-96 SR | 0.867 | 0.733 | 0.683 | **0.567** | 0.200 | 0.000 | 0.000 |
+  | demonstrator SR (σ=0) | 0.200 | 0.250 | 0.450 | **0.500** | 0.250 | 0.000 | 0.000 |
+
+  **Chosen: 2.0.** The floor is reached, so §4's fallback ("if no value reaches 0.5, take the
+  highest and say so") did not fire. The demonstrator's rate peaks at the same value, which is what
+  the recommendation above asked to select on, so the two rules agree and nothing hangs on which
+  was used. Records: `results/_smoke/pusht-calibration/PixelPushT/` at commit `c871ab9`, clean
+  tree; `scripts/calibrate_pusht_pixel.py`; recorded as **D-52** and **DEV-013**, with the paper
+  sentence in PAPER_TODO 48. `tests/test_pusht_pixel.py`'s two tests that asserted the blocker are
+  now their mirror image and pin both values. **Main-4 (M4.1) and E7 are unblocked.**
+
 ## ESC-014 — Every LF planner configuration scores a validation success rate of 0, so the pre-registered selection rule distinguishes none of them  [OPEN]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`
 - Trigger: E-2 (a pre-registered quantity cannot be produced as specified).
