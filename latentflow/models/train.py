@@ -322,7 +322,13 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             b = batch.to(device)
             payload = b.as_dict()
             if model.cfg.info_lambda != 0.0:
-                idx = torch.arange(b.o0.shape[0])            # rho samples for this batch
+                # THIS BATCH's rows, not `arange(batch_size)`. `rho_samples` returns the positive
+                # action for the rows it is given, and `info_nce` applies that action to this
+                # batch's `z0`. Handed the first rows of the dataset instead, the positive came
+                # from a fixed slice -- the same <=256 actions at every step of every run -- while
+                # the negatives were uniform over the whole table, so a critic could separate them
+                # by WHICH action it was with no use of z_tilde at all. See report 037.
+                idx = batch.rows if batch.rows is not None else torch.arange(b.o0.shape[0])
                 rho = train_data.rho_samples(idx, n_actions, model.cfg.info_k,
                                              generator=generator)
                 payload.update({k: v.to(device) for k, v in rho.items()})
