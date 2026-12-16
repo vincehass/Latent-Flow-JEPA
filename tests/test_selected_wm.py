@@ -128,13 +128,19 @@ def test_every_planner_configuration_shares_one_key_when_it_uses_the_selected_se
 
 
 def test_a_selection_written_before_the_validity_floor_is_refused(tmp_path):
-    """The withdrawn Main-1 selection is a real file on main, and `run.py` would have used it.
+    """The withdrawn Main-1 selection was a real file on main, and `run.py` would have used it.
 
-    `results/main1_tune/GRN-500/world_model/selected.json` names configuration 3 at
-    6.30e-05, chosen on the second-moment metric that instruction 018 section 4 withdrew. It is
-    well-formed: right task, right method, seed consistent with its index. Nothing already in this
-    module would stop a planner sweep from reading it, which is why the absence of the floor block
-    is itself a refusal.
+    `results/main1_tune/GRN-500/world_model/selected.json` named configuration 3 at 6.30e-05,
+    chosen on the second-moment metric that instruction 018 section 4 withdrew. It was well-formed:
+    right task, right method, seed consistent with its index. Nothing else in this module would
+    have stopped a planner sweep from reading it, which is why the absence of the floor block is
+    itself a refusal.
+
+    The file was **deleted** on 2026-12-16 (report 032, ESC-016): the re-run sweep found no
+    eligible configuration, so there is no selection to replace it with, and an absent file is what
+    the gate in `slurm/submit.sh` and `scripts/run.py` reads as "not selected yet". This test keeps
+    the guard honest anyway -- the refusal must not depend on nobody ever restoring such a file,
+    from a backup, a revert, or the next sweep that is interrupted mid-write.
     """
     write_selected(tmp_path, drop=("validity_floor",))
     with pytest.raises(ValueError, match="before the validity floor"):
