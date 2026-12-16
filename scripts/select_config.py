@@ -109,7 +109,7 @@ def main() -> None:
         tb = (r.get("metrics") or {}).get(rule.tiebreak) if rule.tiebreak else None
         rows.append((tune.get("config_index"), r.get("seed"),
                      (r.get("metrics") or {}).get(metric), r.get("git_dirty"),
-                     tune.get("chosen", {}), tb))
+                     tune.get("chosen", {}), tb, r.get("metrics") or {}))
     # The printed order must be the order the selection actually uses, tie-break included: a table
     # that disagreed with the winner on a tie would read as a bug in the selection rather than in
     # the printing, and SR over 50 episodes takes only 51 values, so ties are ordinary.
@@ -127,12 +127,27 @@ def main() -> None:
     print(f"{args.method} on {args.task}: {len(records)} record(s), ranked by {metric} "
           f"({'highest' if rule.maximise else 'lowest'} wins"
           + (f", tie-break {rule.tiebreak}" if rule.tiebreak else "") + ")")
-    for idx, seed, value, dirty, _, _tb in rows:
+    # Instruction 021 section 2: the three floored quantities are printed BESIDE the metric, not
+    # only in the rejection list. A reader of this table has to be able to see that the leader is
+    # collapsed; report 032's leader scored 0.2964 on the metric with an effective rank of 4.50 and
+    # a decoder R^2 of -0.0365, and nothing in the old table said so until the floor removed it.
+    floored = rule.metric == WORLD_MODEL_SELECTION_METRIC
+
+    def _num(m: dict, key: str) -> str:
+        v = m.get(key)
+        return "     n/a" if v is None else f"{float(v):8.3f}"
+
+    for idx, seed, value, dirty, _, _tb, m in rows:
         flag = "  DIRTY TREE" if dirty else ""
         shown = "missing" if value is None else f"{value:.6f}"
         if value is not None and not math.isfinite(value):
             flag += "  DIVERGED (ranked last)"
-        print(f"  config {idx!s:>3}  seed {seed!s:>4}  {metric} = {shown}{flag}")
+        diag = ""
+        if floored:
+            diag = (f"  rank(z_T) ={_num(m, 'val_effective_rank')}"
+                    f"  R^2 ={_num(m, 'val_decoder_r2')}"
+                    f"  rank(target) ={_num(m, 'val_target_effective_rank')}")
+        print(f"  config {idx!s:>3}  seed {seed!s:>4}  {metric} = {shown}{diag}{flag}")
 
     # VERIFY report 017 / instruction 010 1: `select_best` ranks a non-finite metric last rather
     # than refusing, so a cell where most configurations diverged still selects. Say so out loud:
@@ -169,7 +184,8 @@ def main() -> None:
         eligible, rejected = partition_by_latent_floor(records)
         if rejected:
             print(f"\nvalidity floor: {len(rejected)} of {len(records)} configurations are not "
-                  f"eligible (effective rank >= {LATENT_RANK_FRACTION} x d and decoder gene-space "
+                  f"eligible (effective rank of z_T and of the EMA target both "
+                  f">= {LATENT_RANK_FRACTION} x d, and decoder gene-space "
                   f"R^2 >= {DECODER_R2_FLOOR}):")
             for r, why in sorted(rejected, key=lambda t: (
                     ((t[0].get("extra") or {}).get("tune") or {}).get("config_index") or -1)):
@@ -225,6 +241,7 @@ def main() -> None:
             "winner_effective_rank": bw.get("val_effective_rank"),
             "winner_decoder_r2": bw.get("val_decoder_r2"),
             "winner_latent_dim": bw.get("val_latent_dim"),
+            "winner_target_effective_rank": bw.get("val_target_effective_rank"),
             "n_eligible": len(records), "n_rejected": len(rejected),
             "rejected": [
                 {"config_index": ((r.get("extra") or {}).get("tune") or {}).get("config_index"),

@@ -33,6 +33,7 @@ import hashlib
 import inspect
 import json
 import os
+import subprocess
 from dataclasses import fields
 from pathlib import Path
 
@@ -68,6 +69,7 @@ _POOL = inspect.signature(start_state_pool).parameters
 
 
 def graph_spec(seed: int, *, n_genes: int, mean_in_degree: int, micro_steps: int,
+               key_mode: str = "git", repo_root: str | Path | None = None,
                n_pool: int = _POOL["n_pool"].default,
                dt: float = _SAMPLE["dt"].default,
                n_mr: int = _SAMPLE["n_mr"].default,
@@ -76,19 +78,106 @@ def graph_spec(seed: int, *, n_genes: int, mean_in_degree: int, micro_steps: int
                decay: float = _SAMPLE["decay"].default,
                noise_params: float = _SAMPLE["noise_params"].default,
                sergio_cells: int = _SAMPLE["n_cells"].default) -> dict:
-    """Every argument that reaches `sample_graph` or `start_state_pool`, plus the commit.
+    """Every argument that reaches `sample_graph` or `start_state_pool`, plus its provenance.
 
     Not a summary. `sergio_cells` is `sample_graph`'s `n_cells`, which is the number of cells
     SERGIO simulates to calibrate the half-responses -- a different quantity from the task's
     `n_cells`, and one that changes the network it hands back.
+
+    `key_mode` selects the provenance half, and **`"git"` is still the default** (ORCHESTRATOR
+    instruction 021 §9: propose, do not switch; VERIFY rules on it). `"content"` replaces the
+    commit sha with `source_digest()`. The two give different keys by construction and `format` is
+    bumped with them, so a graph prepared under one **misses** under the other rather than being
+    mistaken for a hit -- §9.1 criterion 4, and what makes the switch safe whenever it is ruled.
     """
-    sha, dirty = git_state_at_import()
+    if key_mode == "content":
+        d = source_digest(repo_root)
+        provenance = {"content": d["digest"], "hashed": sorted(d["sources"]),
+                      "sergio": d["sergio"], "format": 2}
+    elif key_mode == "git":
+        sha, dirty = git_state_at_import()
+        provenance = {"git": [sha, bool(dirty)], "format": 1}
+    else:
+        raise ValueError(f"key_mode {key_mode!r} is not 'git' or 'content'")
     return {"seed": int(seed), "n_genes": int(n_genes), "mean_in_degree": int(mean_in_degree),
             "micro_steps": int(micro_steps), "n_pool": int(n_pool), "dt": float(dt),
             "n_mr": int(n_mr), "hill_range": [float(h) for h in hill_range],
             "sampling_state": int(sampling_state), "decay": float(decay),
             "noise_params": float(noise_params), "sergio_cells": int(sergio_cells),
-            "git": [sha, bool(dirty)], "format": 1}
+            **provenance}
+
+
+# --------------------------------------------------------------------------------------------
+# ORCHESTRATOR instruction 021 §9: a key computed from the graph's own determinants
+# --------------------------------------------------------------------------------------------
+# The `git` field makes EVERY commit invalidate EVERY prepared graph (D-48(b)), and only Fir may
+# prepare one (D-51), so a loop that commits often needs a live Fir connection often -- and that
+# connection needs Vincent in person. ESC-FIR-SSH has been open three times for this.
+#
+# A prepared graph depends on the SERGIO specification and on the code that builds it, not on the
+# whole repository. `source_digest()` is that dependency, named explicitly. **It is a proposal and
+# not the default.**
+#
+# What is hashed, and why each (instruction 021 §9.1 criterion 2):
+#
+#   latentflow/envs/grn.py        `sample_graph` and `start_state_pool`, which ARE the graph
+#   latentflow/envs/grn_cache.py  what `graph_spec` puts in the key and what `save`/`load` store
+#   third_party/SERGIO @ commit   `simulate()` produces `steady_state` and the start pool, so a
+#                                 key that ignored it would reuse a graph across a SERGIO bump --
+#                                 worse than the sha key, which at least moves when a submodule
+#                                 bump touches the repository.
+#
+# The SERGIO revision is READ, never assumed. If it cannot be determined the digest refuses rather
+# than hashing the two Python files alone and producing a key that looks content-addressed and is
+# not.
+HASHED_SOURCES = ("latentflow/envs/grn.py", "latentflow/envs/grn_cache.py")
+SERGIO_DIR = "third_party/SERGIO"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class SergioRevisionUnknown(RuntimeError):
+    """The SERGIO checkout's commit could not be read, so a content key cannot be computed."""
+
+
+def sergio_revision(repo_root: str | Path | None = None) -> str:
+    """The pinned SERGIO commit, read from the checkout itself.
+
+    Not from `scripts/setup_third_party.sh`'s constant: the constant says what SHOULD be checked
+    out and the checkout says what IS, and the graph was built by the latter.
+    """
+    path = (Path(repo_root) if repo_root else REPO_ROOT) / SERGIO_DIR
+    try:
+        out = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True,
+                                      stderr=subprocess.DEVNULL).strip()
+    except (subprocess.CalledProcessError, FileNotFoundError, NotADirectoryError) as exc:
+        raise SergioRevisionUnknown(
+            f"cannot read the SERGIO revision at {path}: {exc}. A content-addressed graph key "
+            f"without the simulator's revision would be reused across a SERGIO bump, which is "
+            f"worse than the commit-sha key it replaces. Run scripts/setup_third_party.sh."
+        ) from exc
+    if not out:
+        raise SergioRevisionUnknown(f"{path} reports an empty HEAD")
+    return out
+
+
+def source_digest(repo_root: str | Path | None = None) -> dict:
+    """What a prepared graph actually depends on: a digest, and the list it was taken over.
+
+    The list travels beside the digest and goes into the spec, so a stored record says for itself
+    what was hashed rather than leaving a reader to infer it from the code of the day.
+    """
+    root = Path(repo_root) if repo_root else REPO_ROOT
+    sources = {}
+    for rel in HASHED_SOURCES:
+        path = root / rel
+        if not path.is_file():
+            raise FileNotFoundError(f"{path} is named in HASHED_SOURCES and is not there")
+        sources[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    rev = sergio_revision(root)
+    payload = json.dumps({"sources": sources, "sergio": rev}, sort_keys=True,
+                         separators=(",", ":"))
+    return {"sources": sources, "sergio": rev,
+            "digest": hashlib.blake2b(payload.encode(), digest_size=16).hexdigest()}
 
 
 def canonical(spec: dict) -> str:

@@ -45,7 +45,7 @@ None of this changes a projection in the table above: 1.373 GPU-h a seed is the 
 
 **D-1 moved the timing GPU** from Fir's H100 to **one AMD MI250X GCD on LUMI**, so this is the rate
 the budget is planned against and the H100 section above is the cross-check D-1 keeps. Allocation:
-`project_<id>` (git-ignored `slurm/lumi.env.local`), **100,000 GPU-h, 166 used (0.2 %)** as of 2026-12-16 18:41 (`lumi-allocations`). It was 0 used on 2026-12-14; the 166 is the LF-Shoot finals, the Main-1/Main-2 world-model work and the four world-model tuning arrays of report 032. Storage 3 of 300,000 TB-h.
+`project_<id>` (git-ignored `slurm/lumi.env.local`), **100,000 GPU-h, 166 used (0.2 %)** as of 2026-12-16 19:42 (`lumi-allocations`). It was 0 used on 2026-12-14; the 166 is the LF-Shoot finals, the Main-1/Main-2 world-model work and the four world-model tuning arrays of report 032. The three full-budget probes of report 035 add **0.118 GPU-h**, which lands after that snapshot and does not move the rounded figure. Storage 4 of 300,000 TB-h.
 
 Four clean LF-GFN records at `9480c43`: `results/_smoke/lumi-gpu-cost-probe/grn500/lf_gfn/seed_0.json`
 and `…-probe-r3/-r4/-r5/…`. Four and not one because the first two disagreed by half on the phase-1
@@ -181,7 +181,7 @@ stand-in for a task with a different simulator.
 | Main-1 | 900 | 450 ÷ 5 h = 90 final runs; 450 ÷ 2.5 h = 180 tuning (the sampler gives 105) | **50.64** (`scripts/budget_plan.py`; 31.92 final + 18.72 tuning) | 0 | **projected, 17.8× under the bound** |
 | Main-2 | 200 | world models only; run count from `app:design`, not yet counted here | GRN-500 rates apply; `\TBD` pending the run count | 0 | rates ready, count needed |
 | Main-3 | 900 + tuning | tuning by Main-1 rule: 10 methods × 3 tasks × 20 × 1.5 h = 900 | `\TBD` — needs Maze2D-2 / PushT-2 / GRN-500-2A probes (M2.4) | 0 | blocked on the tasks, not the probe |
-| Main-4 | TODO (paper) | measure in pilot | `\TBD` — needs a pixel Push-T probe (M3.5) | 0 | blocked on M3.5 |
+| Main-4 | TODO (paper) | measure in pilot | `\TBD` — the GPU side still needs a probe; the CPU side is measured: **14 ms per episode**, so all 50 (σ, seed) demonstration sets are ≈ 18 CPU-minutes (report 036) | 0 | M3.5 unblocked it; now blocked on ESC-017 |
 | Main-5 | TODO (paper) | measure in pilot | `\TBD` — needs a Perturb-seq probe (M3.5) | 0 | blocked on M3.5 |
 | E1, E2, E11 | not stated | CPU / < 10 | E11 reuses the GRN-500 rates; E1 and E2 are M1 work | 0 | |
 | E3 | not stated | blocked on D-3 | `\TBD` | 0 | blocked on D-3 |
@@ -291,6 +291,16 @@ Two rate notes for anyone re-planning from `sacct`:
   **13–29 s** when the cache serves it. The full 20,000-step phase 1 a final run needs is therefore
   about **4.2 GCD-min**, so re-running this sweep at full budget would cost **≈ 1.4 GCD-h** — the
   figure ESC-016 quotes for option 1.
+
+### The full-budget probe that answered it (instruction 021 §1, report 035)
+
+Three configurations (7, 16, 19) at 20,000 steps, LUMI jobs 24566384/85/86, **4:37–4:42 each** —
+**0.235 GCD-h = 0.118 GPU-h** in total, plus two ~85-second CPU graph preparations (24566369 seed 0,
+24566383 seed 100), which are core-hours and not GPU-hours. The estimate above is now measured
+rather than extrapolated: a full-budget phase-1 task is **4.7 GCD-min**, against the 4.2 predicted
+from the half-budget timings, so the 1.4 GCD-h figure for a 20-configuration full-budget sweep
+should read **≈ 1.6 GCD-h**. That sweep was **not** run — none of the three probes cleared the
+decoder floor, so D-55 step 3 applies and ESC-016 went back to Vincent instead.
 
 ## D-57's achievable-ceiling measurement (report 041)
 

@@ -2,6 +2,86 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-017 — `tab:robust` cannot be run as pre-registered: the appendix fixes pixel Push-T's two sweeps and nothing else the table needs  [OPEN]
+- Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_036_instruction-020-8.md`
+- Trigger: **E-5** — every answer below sets what a pre-registered table's cells mean, and three of
+  the four are quantities `app:tasks` does not state at all. BUILD is **not** choosing them quietly:
+  each cell of `tab:robust` would be well-formed under any of the readings and a reader could not
+  tell which was used.
+- What is blocked: **instruction 020 item 8** (M4.1 Main-4 and E7) past its environment, which
+  instruction 019 §4 and D-52 already unblocked. Not blocked, and is what BUILD is building
+  meanwhile: `latentflow/envs/pusht_pixel.py` is complete and tested, and the dataset and run-path
+  work below is needed under every reading.
+
+### What `app:tasks` actually says
+> **Pixel Push-T.** As PushT-2 with a single pusher and 64×64 RGB observations. Action noise
+> σ ∈ {0, 0.1, 0.2, 0.3, 0.5}. End-point-only training sets of {1, 5, 10, 20, 50, 100, 500}
+> demonstrations.
+
+Three sentences. PushT-2's own entry gives block mass, friction, the action box, the 5×5
+discretisation and the mirror variant, and `tab:robust`'s caption gives the two halves. Together
+they leave four things undetermined, and each one changes every cell.
+
+### 1. What `x*` is, i.e. what the reward is measured on
+`R̂ = exp(-‖D ẑ_T − x*‖²)` needs a measurement space, and PushT-2's is the **state** — "block pose
+and velocities and pusher positions". Pixel Push-T replaces the *observation* with an image and says
+nothing about the measurement. Two readings:
+
+- **(a) `x` stays PushT-2's state.** "As PushT-2 … with 64×64 RGB observations" changes the
+  observation and nothing else, so the reward, `success_pusht` and every number stay exactly
+  PushT-2's and only the encoder's input changes. `WorldModelConfig.measure_dim` exists for this: the
+  conv encoder reads the image, the linear read-out `D` predicts the state. **BUILD recommends (a).**
+- **(b) `x` becomes the end image**, i.e. a goal image, which is how DINO-WM and PLDM are usually
+  run. It makes the task genuinely observation-only but it is a *different reward*, 12,288-dimensional
+  against PushT-2's handful, so no cell of `tab:robust` would be comparable with `tab:grn`'s or with
+  PushT-2's own, and the decoder floor D-53(b) screens on would be measured in pixels.
+
+The consequence of getting this wrong is not a bug but an incomparable table, which is why it is
+here and not in `docs/DECISIONS.md`.
+
+### 2. What each half of the table holds fixed
+The caption is "Left: success under action noise σ. Right: success against the number of
+end-point-only demonstrations." Each half varies one axis and **neither says what the other axis
+is** while it does. The left half needs a demonstration count and the right half needs a σ.
+
+**BUILD proposes: left half at 500 demonstrations, right half at σ = 0.** The reasoning is that each
+half should isolate its own axis, so the other is set to the value that interferes least — the most
+data for the noise sweep, and no noise for the data sweep. The alternative that reads as natural,
+σ = 0 and demos = 1 as a "hardest" corner, makes the two halves share no cell and gives the table no
+internal consistency check; under BUILD's proposal the left half's σ = 0 column and the right half's
+500 column are the same configuration and **must agree**, which is worth having.
+
+### 3. Whether the demonstrations are drawn at the σ the row is evaluated at
+`latentflow/envs/pusht_pixel.py` already draws them under the configured `action_sigma` and says why:
+a noiseless demonstration set paired with a noisy evaluation confounds the two halves. That is
+BUILD's reading of "action noise", not the appendix's words, so it is listed here to be confirmed
+rather than discovered later. Under proposal 2 it only bites on the left half.
+
+### 4. The validation data the protocol needs but the task has none of
+`app:common` selects on a validation split and D-18 selects the world model on
+`val_end_point_relative`. GRN-500 has 30,000/5,000 plans and Maze2D-N has 5,000/1,000 episodes;
+**pixel Push-T's only stated data is the demonstration counts themselves**, and at 1 demonstration
+there is nothing to hold out. **BUILD proposes a validation set of 1,000 held-out demonstrations,
+fixed across all twelve columns and never counted in the demo count**, so the demo axis means
+training data alone and the selection metric is computed on the same validation set in every cell.
+Drawn at the column's own σ, by item 3.
+
+### What is needed, exactly
+A ruling on 1 and 2, and a yes/no on 3 and 4. Items 2–4 are quantities the appendix does not state,
+so they are `docs/DECISIONS.md` entries with a DEVIATIONS note rather than changes to a
+pre-registered element; **item 1 is a reading of a pre-registered sentence** and is the one that
+genuinely needs an answer rather than a proposal. If ORCHESTRATOR takes all four of BUILD's
+proposals as written, item 8 proceeds tonight and nothing else is needed.
+
+**What BUILD is doing so that this does not idle.** The two readings of item 1 differ in which
+array the reward reads, not in what the simulator produces, so the demonstration files store **both**
+— the 64×64×3 end image and PushT-2's own end state — and the run path reads whichever the ruling
+names. Generation is the expensive half (MuJoCo contact at 16 sub-actions × 50 steps an episode) and
+it is now done once whatever the answer. So nothing is regenerated either way, and BUILD still
+implements **neither reward** until item 1 is answered: a cell written under the wrong reading is a
+well-formed number in the wrong units, which is the failure this entry exists to prevent.
+- Answer (Vincent/ORCHESTRATOR, date):
+
 ## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [OPEN]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_032_instruction-018-4.md`
 - Trigger: **E-5** — resolving this changes a pre-registered decision rule (where the validity floor
@@ -89,6 +169,50 @@ One of:
 Until one of these lands, `tab:grn`'s 50 LF cells and `tab:cipe` stay `\TBD`. G2 is Sun 3 Jan and
 instruction 020 item 11 (E10) is the largest single item behind this one, so the date matters.
 
+### Option 1 is answered, and it does not resolve this — the full-budget probe, 2026-12-16
+**ORCHESTRATOR answered option 1 in instruction 021 §1 (D-55): the floor applies at the FULL budget**,
+because it is a property of a trained world model; the half-budget sweep is screened by it but not
+disqualified by it. D-53 is ORCHESTRATOR's own ruling and not a pre-registered element, so that part
+needed no answer from Vincent. Instruction 021 §2 (D-56) additionally extends the floor to the EMA
+target, which §8 of report 032 asked about — **14 of the 20 half-budget records also fail that**, and
+the eligible count stays **0**.
+
+Instruction 021 §1 then asks for a full-budget probe of the three highest-R² configurations and
+splits on its outcome. **It was run, and none of the three clears the floor**, which is step 3: "the
+reading is a specification problem, not a budget artefact. Then it is E-5 and Vincent's."
+
+LUMI jobs 24566384/85/86, 4:37–4:42 each, commit `274ddb1`, `git_dirty=false`, phase 1 at 20,000
+steps (`protocol.tuning_budget_fraction=1.0`), records under
+`results/_smoke/main1_tune/GRN-500/world_model/seed_{107,116,119}.json`. Doubling the budget is the
+only change.
+
+| config | decoder R² half → full | Δ | rank(`z_T`) half → full | rank(target) half → full | `val_end_point_relative` half → full |
+|---|---|---|---|---|---|
+| 7  | 0.2383 → **0.2800** | +0.0418 | 2.033 → 14.539 | 8.724 → 43.000 | 0.8800 → 0.7186 |
+| 16 | 0.2241 → **0.2248** | +0.0007 | 15.820 → 30.546 | 46.644 → 56.228 | 0.7753 → 0.6407 |
+| 19 | 0.1807 → **0.2504** | +0.0698 | 3.655 → 4.174 | 20.036 → 21.453 | 0.8550 → 0.8129 |
+
+Three things the table says, and they point the same way.
+
+1. **The decoder floor is not a budget artefact.** The best full-budget R² is **0.2800** against a
+   floor of 0.5; the largest gain from doubling the budget is **+0.0698**, and config 16 gained
+   **+0.0007** — it is converged, not under-trained. The gap left is 0.22.
+2. **The two RANK floors are largely a budget artefact**, which is what makes the decoder result
+   clean rather than ambiguous. Config 7's `z_T` rank goes 2.03 → 14.54 and its target 8.72 → 43.0,
+   so at full budget 7 and 16 clear both rank floors and only the decoder floor still bites. The one
+   quantity that does not move is the one that refuses.
+3. **This is not overfitting.** `train_end_point_relative` tracks the validation figure throughout
+   (config 7: 0.6966 train against 0.7186 validation). The model is not memorising the training
+   pairs; it cannot predict the end point at all.
+
+**And one measurement that ties this entry to ESC-014.** `val_decoder_r2_rollout` — the same decoder
+read on the **rolled-out** latent, which is exactly the quantity `model_log_reward` scores plans with
+— is **0.0584, 0.0171 and 0.0431** at full budget (0.0156, 0.0096, 0.0118 at half). The planner's
+reward therefore reads a gene-space prediction that accounts for about 2–6 % of the variance. That is
+measured, not inferred, and it is the same defect seen from the planner's side.
+
+BUILD has **not** selected, has **not** lowered a floor, and has **not** started instruction 020
+items 3–4. Options 2 and 3 above are what remain, and both are Vincent's.
 ### Evidence added 2026-12-16 by BUILD (D-57, report `reports/build/2026-12-16_041_instruction-022-5.md`)
 
 Instruction 022 §1 asked whether the end point is predictable at all on this data, and §5 sharpened
@@ -950,8 +1074,28 @@ interpretation: point 1 bounds the ceiling without it.
   cell selected on it would not be comparable with one selected on SR. **No LF planner sweep can be
   selected until τ is calibrated or ORCHESTRATOR rules otherwise** — see `ESC-009`.
 
-## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [CLOSED]
+## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [OPEN]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_021_M2.2-fix.md`
+- **Reopened by BUILD, 2026-12-16 ~21:10, third cycle**, report
+  `reports/build/2026-12-16_034_instruction-018-1.md`. `slurm/fir_check.sh` reported `master
+  connection alive` at 19:4x and `no master connection` at the next check; a plain
+  `ssh -o BatchMode=yes fir` now answers `connect to host fir.alliancecan.ca port 22: Connection
+  refused`. **Please run `ssh -fN fir` on the Mac.** BUILD has not retried `ssh fir` and will not.
+  - **Two arrays are RUNNING on Fir right now and are unreadable, not lost.** 11165903 (ESC-014 §1
+    item 1: 32 draws, seeds 0/1/2, 50 validation episodes each) was at 33/32/32 episodes at the last
+    reading, about 35 minutes from done; 11170365 (§1 item 2: 256 draws, seed 0, episodes 0–19 in
+    four chunks) was at 2 of 5 episodes per chunk, about an hour out. Both write to the Fir
+    checkout's `results/_smoke/`; the records will be there when the connection returns.
+  - What it blocks: **instruction 020 item 2 only**, and only its last step. The reference table and
+    the ranking-fidelity table both need those records fetched, and the five LUMI world-model runs
+    that score the plans need the pooled 256-draw record as their input, so they cannot start
+    either. The seed-0 graph is already prepared on LUMI at `d275c9e` and waiting.
+  - What it does not block, and is what BUILD is doing instead: instruction 021 (done, pushed), and
+    instruction 020 items 8, 9 and 12, which instruction 021 §4 says run now. Everything in item 2
+    except the two tables is committed and tested.
+  - Fir's CPU partition is where the ESC-014 references run because D-51 makes LUMI consume prepared
+    graphs and never simulate GRN-500 itself (~5 ULP apart from Fir, and the protocol's comparison
+    is paired), so these cannot simply be moved to LUMI.
 - **Closed again by BUILD, 2026-12-14** (second cycle), under the standing direction in
   ORCHESTRATOR instruction 014 §1 that this entry may be closed once the connection is back --
   which is the only reason BUILD is setting a status here. Vincent reopened the master

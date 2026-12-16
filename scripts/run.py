@@ -256,6 +256,89 @@ def _oracle_plan_fn(graph, target, k: int, eval_seed: int, horizon: int, n_genes
     return plan_fn
 
 
+def score_reference_plans(record_path, model, graph, pool, cfg, task, device, stage):
+    """ESC-014 §1 item 2: rank the stored reference plans under this world model.
+
+    `record_path` is a record from `scripts/esc014_references.py`, which stores, per episode, the
+    uniform plans it drew and the distance each one reached in the **true** simulator. The true log
+    reward is exactly `-distance ** 2` (`latentflow/envs/grn.py::log_reward`), so this needs no
+    rollout and compares against the real outcome rather than against a second model.
+
+    The target and the episodes are rebuilt here, from this run's graph and pool and the protocol's
+    `validation_seed`, rather than read out of the record -- the record stores neither. That is not
+    a shortcut: `make_grn_target` and `make_grn_episodes` are deterministic in
+    `(graph, pool, validation_seed)`, so if this run is the same graph seed then they are the same
+    target and the same start states, and the record's stored `distance_start` proves it. The check
+    below is the same one the reference script applies to the greedy oracle, for the same reason: a
+    reference computed on different episodes is not a reference.
+
+    The model's reward is read through `model_log_reward`, the identical callable every planner is
+    given, with the `planner.log_reward_per_gene` the method config sets -- so this measures the
+    ranking the planners actually see and not a reimplementation of it.
+    """
+    from latentflow.eval.rank_fidelity import episode_rank_fidelity, summarise_rank_fidelity
+    from latentflow.planners.interface import encode_profile, model_log_reward, per_gene_reward
+
+    rec = json.loads(Path(record_path).read_text())
+    conf = rec.get("config") or {}
+    per = (rec.get("extra") or {}).get("per_episode") or {}
+    plans, distances, starts = per.get("plans"), per.get("distances"), per.get("distance_start")
+    if not plans or not distances:
+        raise SystemExit(
+            f"{anonymise_path(str(record_path))} carries no stored plans, so there is nothing to "
+            f"score. Re-run scripts/esc014_references.py for this seed.")
+    if int(conf.get("graph_seed", -1)) != int(cfg["seed"]):
+        raise SystemExit(
+            f"{anonymise_path(str(record_path))} is graph seed {conf.get('graph_seed')} and this "
+            f"run is seed {cfg['seed']}. Scoring one seed's plans under another seed's world "
+            f"model compares nothing: episodes, start states and target all differ.")
+
+    protocol = cfg["protocol"]
+    episode_seed = int(conf.get("validation_seed") or protocol["validation_seed"])
+    if episode_seed != int(protocol["validation_seed"]):
+        raise SystemExit(
+            f"the record's validation seed is {episode_seed} and this run's protocol says "
+            f"{protocol['validation_seed']}: a different episode set.")
+    split_file = task.get("split_file")
+    target = make_grn_target(
+        graph, pool, episode_seed, horizon=int(task["horizon"]),
+        n_cells=int(task["n_cells"]), micro_steps=int(task["micro_steps"]),
+        split=CompositionalSplit.load(split_file) if split_file else None)
+    episodes = make_grn_episodes(pool, episode_seed, n_episodes=len(plans),
+                                 n_cells=int(task["n_cells"]))
+    x_star = np.asarray(target.x_star)
+
+    # The proof that these are the record's episodes: the start distances must agree exactly. Both
+    # sides compute ||o_0 - x*|| from the same deterministic construction, so any gap means the
+    # two are not the same episodes and nothing below would mean anything.
+    if starts:
+        here = [float(np.linalg.norm(ep.o_0 - x_star)) for ep in episodes]
+        gap = float(np.max(np.abs(np.asarray(here) - np.asarray(starts[:len(here)]))))
+        if gap > 1e-9:
+            raise SystemExit(
+                f"this run rebuilds the validation episodes with start distances differing from "
+                f"the record's by up to {gap:.6g}. They are not the same episodes -- check the "
+                f"graph seed, the split file and the task config before reading any ranking.")
+        stage(f"rank fidelity: start distances agree with the record to {gap:.3g}")
+
+    log_r = model_log_reward(model, x_star, per_gene=per_gene_reward(cfg), device=device)
+    stage(f"rank fidelity: {len(plans)} episodes x {len(plans[0])} stored plans")
+    out = []
+    for ep, ep_plans, ep_dists in zip(episodes, plans, distances):
+        z0 = encode_profile(model, ep.o_0, device=device)
+        p_t = torch.as_tensor(np.asarray(ep_plans), dtype=torch.long, device=z0.device)
+        predicted = log_r(z0, p_t).cpu().numpy()
+        true_log_r = -(np.asarray(ep_dists, dtype=np.float64) ** 2)
+        out.append(episode_rank_fidelity(predicted, true_log_r))
+
+    summary = summarise_rank_fidelity(out)
+    for k, v in summary.items():
+        stage(f"  rank_{k} = {v}")
+    return {"summary": summary, "per_episode": out,
+            "reference_record": anonymise_path(str(record_path)),
+            "n_episodes_scored": len(out)}
+
+
 def release_checkpoints(chaining) -> None:
     """Clear this run's training state, now that its record is on disk.
 
@@ -301,6 +384,12 @@ def main() -> None:
                     help="diagnostic: also re-execute the task's own target plan from every "
                          "start state, giving the noise floor. Identical for every method by "
                          "construction, so run it once per (task, seed), not once per method")
+    ap.add_argument("--rank-fidelity", default=None, metavar="REFERENCE_RECORD",
+                    help="diagnostic (ESC-014 §1 item 2): after phase 1, score the plans stored "
+                         "in a scripts/esc014_references.py record under this world model and "
+                         "report the Spearman correlation against the TRUE log reward and the "
+                         "top-1 regret. Costs no simulator rollouts -- the truth is already in "
+                         "the record, since log R is exactly -distance**2. Phase-1-only runs.")
     ap.add_argument("--oracle-shoot", type=int, default=0,
                     help="diagnostic: also score K random plans per episode in the TRUE "
                          "environment and report the best. Not a method and never a table row; "
@@ -727,6 +816,10 @@ def main() -> None:
     # planner metric that a selection rule could reach for. It is also most of the saving, since
     # phase 2 and the 100 episodes are skipped for every one of the sweep's configurations.
     if args.phase1_only:
+        rank_fidelity = None
+        if args.rank_fidelity:
+            rank_fidelity = score_reference_plans(args.rank_fidelity, model, graph, pool, cfg,
+                                                  task, device, stage)
         # The validity floor needs these in EVERY phase-1 record, not only in the selected one:
         # `partition_by_latent_floor` screens the whole sweep, and a record without them is
         # ineligible by definition (instruction 018 section 4, item 2).
@@ -748,8 +841,11 @@ def main() -> None:
             "train_end_point_relative": train_ep["end_point_relative"],
             "wm_train_seconds": wm_seconds, "wm_steps": wm_out["steps"],
             "n_train_examples": len(train_data), "n_val_examples": len(val_data),
+            **({f"rank_{k}": v for k, v in rank_fidelity["summary"].items()}
+               if rank_fidelity else {}),
         }
         extra = {"device_report": device_report({"world_model": model}), "phase1_only": True,
+                 **({"rank_fidelity": rank_fidelity} if rank_fidelity else {}),
                  # The full per-dimension std vector, so a collapse can be read dimension by
                  # dimension rather than only through its summary.
                  **({"val_per_dim_std": health["per_dim_std"]} if health else {}),

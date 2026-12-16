@@ -62,7 +62,7 @@ class MazeEndPointDataset:
 
     def batch(self, idx: torch.Tensor) -> EndPointBatch:
         return EndPointBatch(o0=self.o0[idx], plan=self.plans[idx], oT=self.oT[idx],
-                             xT=self.oT[idx])
+                             xT=self.oT[idx], rows=torch.as_tensor(idx, dtype=torch.long))
 
     def iter_batches(self, batch_size: int, generator: torch.Generator | None = None,
                      shuffle: bool = True, drop_last: bool = True,
