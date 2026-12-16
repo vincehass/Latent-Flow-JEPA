@@ -272,7 +272,40 @@ def test_the_decoder_r2_is_negative_when_the_decoding_is_worse_than_the_mean():
     val = learnable(64, 1, start=256)
     model = _tiny_model()
     model.decode = lambda z: torch.full((z.shape[0], model.cfg.x_dim), 1e3)
-    assert latent_health(model, val, 32, 10)["decoder_r2"] < 0.0
+    h = latent_health(model, val, 32, 10)
+    assert h["decoder_r2"] < 0.0
+    assert h["decoder_r2_rollout"] < 0.0
+
+
+def test_the_decoder_r2_scores_the_quantity_the_decoder_is_trained_on():
+    """`world_model.loss` fits `D sg[f_target(o_T)]` to `x_T`, NOT `D z_hat_T`.
+
+    Scoring the rollout and calling it "the decoder's R^2" conflates two different failures: a
+    decoder that cannot read the latent, and a predictor that cannot reach the right latent. This
+    pins `decoder_r2` to the trained read-out by making the two disagree -- the rollout is sent to
+    a constant while the target read-out is left alone.
+    """
+    torch.manual_seed(0)
+    val = learnable(64, 1, start=256)
+    model = _tiny_model()
+    both = latent_health(model, val, 32, 10)
+    plain_rollout = model.rollout
+    model.rollout = lambda z, plan: plain_rollout(z, plan) * 0.0 + 7.0
+    broken = latent_health(model, val, 32, 10)
+    # the decoder's own score is untouched by a broken predictor
+    assert broken["decoder_r2"] == pytest.approx(both["decoder_r2"], rel=1e-9)
+    # while the rollout read-out collapses, which is the number the planner's reward depends on
+    assert broken["decoder_r2_rollout"] < both["decoder_r2_rollout"]
+
+
+def test_the_floor_screens_on_the_trained_read_out_not_the_rollout():
+    """A configuration is not ruled ineligible for a failure that belongs to the predictor.
+
+    `val_end_point_relative` already ranks on how well the rollout reaches the target; the floor
+    asks the separate question of whether the code is readable at all.
+    """
+    assert latent_floor_violations(_record(0, 0.2, r2=0.9)) == []
+    assert "R^2" in latent_floor_violations(_record(0, 0.2, r2=0.1))[0]
 
 
 def test_latent_health_refuses_an_empty_split():
@@ -282,3 +315,25 @@ def test_latent_health_refuses_an_empty_split():
                                np.zeros((0, 6), dtype=np.float32), np.arange(0))
     with pytest.raises(ValueError, match="no examples"):
         latent_health(_tiny_model(), empty, 32, 10)
+
+
+def test_training_raises_the_decoder_r2_so_the_floor_is_reachable():
+    """The positive case, without which the floor could be unreachable and nobody would know.
+
+    Every other test here drives the R-squared **down**. If the measurement were wrong -- the
+    wrong target, the wrong normalisation, a transposed array -- it would sit near zero for a good
+    model too, every configuration would fail the floor, and that would look exactly like a real
+    finding about the objective. So: a model that has actually been trained has to score better
+    than an untrained one, and better than predicting the mean.
+    """
+    from latentflow.models import WMTrainConfig, train_world_model
+
+    torch.manual_seed(0)
+    train, val = learnable(256, 0), learnable(64, 1, start=256)
+    model = _tiny_model()
+    before = latent_health(model, val, 32, 10)["decoder_r2"]
+    train_world_model(model, train, WMTrainConfig(steps=400, batch_size=32, lr=3e-3),
+                      val_data=val, generator=torch.Generator().manual_seed(1))
+    after = latent_health(model, val, 32, 10)["decoder_r2"]
+    assert before < 0.0 < after                       # measured: -1.86 -> 0.45
+    assert after > before + 1.0

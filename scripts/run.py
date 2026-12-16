@@ -739,6 +739,7 @@ def main() -> None:
             **({"val_effective_rank": health["effective_rank"],
                 "val_target_effective_rank": health["target_effective_rank"],
                 "val_decoder_r2": health["decoder_r2"],
+                "val_decoder_r2_rollout": health["decoder_r2_rollout"],
                 "val_latent_dim": health["latent_dim"],
                 "val_per_dim_std_min": health["per_dim_std_min"],
                 "val_per_dim_std_median": health["per_dim_std_median"],

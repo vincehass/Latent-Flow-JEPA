@@ -166,17 +166,26 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     * `effective_rank` -- the M1.4 metric, `exp` of the entropy of the normalised singular values
       of the rolled-out `z_T`. It is `d` when the batch spreads over every dimension and 1 when it
       is rank one.
-    * `decoder_r2` -- the linear decoder's R-squared in **gene space**, `D z_T` against `x_T`,
-      against the variance of `x_T` about its own mean. A latent can have full effective rank and
-      still decode to nothing; this is the check that `D z_T` is a prediction of the measurement
-      and not just a well-spread code.
+    * `decoder_r2` -- the linear decoder's R-squared in **gene space**, against the variance of
+      `x_T` about its own mean. A latent can have full effective rank and still decode to nothing;
+      this is the check that the code is a readable summary of the measurement and not just a
+      well-spread one. Measured on `D sg[f_target(o_T)]`, **the quantity the decoder is trained
+      on** (`world_model.loss`: `eta * E||D sg[f_target(o_T)] - x_T||^2`), so that it scores the
+      decoder's own job and nothing else.
+    * `decoder_r2_rollout` -- the same read-out applied to the **rolled-out** `z_T`, which is what
+      the planner's reward actually reads (`R_hat = exp(-||D z_hat_T - x*||^2)`). The two come
+      apart and the difference is diagnostic: the trained one near 1 with the rollout one near 0
+      means the decoder is fine and the predictor cannot reach the right latent, while both near 0
+      means the code itself is unreadable. The floor is applied to the trained one, because a
+      configuration should not be ruled ineligible for a failure that belongs to the predictor --
+      that is what `val_end_point_relative` already ranks on.
     * `per_dim_std` -- the per-dimension standard deviation of `z_T`, summarised as min, median and
       max. Not part of the floor, but it is what shows *how* a collapse happened: a few live
       dimensions and the rest flat.
 
-    Measured on the rolled-out `z_T` -- the quantity the planner ranks and the reward reads --
-    rather than on `f_target(o_T)`, with the target encoder's effective rank reported beside it so
-    that a collapse can be attributed to the encoder or to the rollout.
+    The effective rank is measured on the rolled-out `z_T` -- the quantity the planner ranks --
+    with the target encoder's reported beside it, so that a collapse can be attributed to the
+    encoder or to the rollout.
     """
     import numpy as np
 
@@ -185,7 +194,7 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     device = device or next(model.parameters()).device
     was_training = model.training
     model.eval()
-    zs, targets, x_hats, xs = [], [], [], []
+    zs, targets, x_hats, x_target_hats, xs = [], [], [], [], []
     for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False)):
         if i >= n_batches:
             break
@@ -194,6 +203,9 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
         zs.append(z_hat.detach().cpu().numpy())
         targets.append(model.prediction_target(b.oT).detach().cpu().numpy())
         x_hats.append(model.decode(z_hat).detach().cpu().numpy())
+        # `D sg[f_target(o_T)]`: the decoder term's own argument, so `decoder_r2` scores the
+        # decoder rather than the predictor that feeds it.
+        x_target_hats.append(model.decode(model.prediction_target(b.oT)).detach().cpu().numpy())
         xs.append(b.xT.detach().cpu().numpy())
     model.train(was_training)
     if not zs:
@@ -202,18 +214,23 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     z = np.concatenate(zs, axis=0)
     y = np.concatenate(targets, axis=0)
     x_hat = np.concatenate(x_hats, axis=0)
+    x_target_hat = np.concatenate(x_target_hats, axis=0)
     x = np.concatenate(xs, axis=0)
 
     # R^2 against the variance of x about its own mean, so a decoder that predicts the mean
     # measurement scores 0 and one that predicts nothing scores negative.
-    ss_res = float(((x - x_hat) ** 2).sum())
     ss_tot = float(((x - x.mean(axis=0, keepdims=True)) ** 2).sum())
-    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else float("-inf")
+
+    def r2_of(pred):
+        if ss_tot <= 0:
+            return float("-inf")
+        return 1.0 - float(((x - pred) ** 2).sum()) / ss_tot
 
     std = z.std(axis=0)
     return {"effective_rank": effective_rank(z),
             "target_effective_rank": effective_rank(y),
-            "decoder_r2": float(r2),
+            "decoder_r2": r2_of(x_target_hat),
+            "decoder_r2_rollout": r2_of(x_hat),
             "latent_dim": int(z.shape[1]),
             "per_dim_std_min": float(std.min()),
             "per_dim_std_median": float(np.median(std)),
