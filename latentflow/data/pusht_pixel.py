@@ -155,7 +155,8 @@ class PixelPushTEndPointDataset:
         o0 = self._as_float(self.start_image[idx]).reshape(len(idx), -1)
         oT = self._as_float(self.end_image[idx]).reshape(len(idx), -1)
         xT = oT if measurement is None else self.measurement(measurement)[idx]
-        return EndPointBatch(o0=o0, plan=self.plan_index[idx], oT=oT, xT=xT)
+        return EndPointBatch(o0=o0, plan=self.plan_index[idx], oT=oT, xT=xT,
+                             rows=torch.as_tensor(idx, dtype=torch.long))
 
     def iter_batches(self, batch_size: int, generator: torch.Generator | None = None,
                      shuffle: bool = True, drop_last: bool = True,
