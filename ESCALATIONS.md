@@ -907,8 +907,28 @@ instruction 020 item 11 (E10) is the largest single item behind this one, so the
   cell selected on it would not be comparable with one selected on SR. **No LF planner sweep can be
   selected until τ is calibrated or ORCHESTRATOR rules otherwise** — see `ESC-009`.
 
-## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [CLOSED]
+## ESC-FIR-SSH — the Fir master connection is down, so nothing can be submitted or synced  [OPEN]
 - Raised by: BUILD, 2026-12-13, report `reports/build/2026-12-13_021_M2.2-fix.md`
+- **Reopened by BUILD, 2026-12-16 ~21:10, third cycle**, report
+  `reports/build/2026-12-16_034_instruction-018-1.md`. `slurm/fir_check.sh` reported `master
+  connection alive` at 19:4x and `no master connection` at the next check; a plain
+  `ssh -o BatchMode=yes fir` now answers `connect to host fir.alliancecan.ca port 22: Connection
+  refused`. **Please run `ssh -fN fir` on the Mac.** BUILD has not retried `ssh fir` and will not.
+  - **Two arrays are RUNNING on Fir right now and are unreadable, not lost.** 11165903 (ESC-014 §1
+    item 1: 32 draws, seeds 0/1/2, 50 validation episodes each) was at 33/32/32 episodes at the last
+    reading, about 35 minutes from done; 11170365 (§1 item 2: 256 draws, seed 0, episodes 0–19 in
+    four chunks) was at 2 of 5 episodes per chunk, about an hour out. Both write to the Fir
+    checkout's `results/_smoke/`; the records will be there when the connection returns.
+  - What it blocks: **instruction 020 item 2 only**, and only its last step. The reference table and
+    the ranking-fidelity table both need those records fetched, and the five LUMI world-model runs
+    that score the plans need the pooled 256-draw record as their input, so they cannot start
+    either. The seed-0 graph is already prepared on LUMI at `d275c9e` and waiting.
+  - What it does not block, and is what BUILD is doing instead: instruction 021 (done, pushed), and
+    instruction 020 items 8, 9 and 12, which instruction 021 §4 says run now. Everything in item 2
+    except the two tables is committed and tested.
+  - Fir's CPU partition is where the ESC-014 references run because D-51 makes LUMI consume prepared
+    graphs and never simulate GRN-500 itself (~5 ULP apart from Fir, and the protocol's comparison
+    is paired), so these cannot simply be moved to LUMI.
 - **Closed again by BUILD, 2026-12-14** (second cycle), under the standing direction in
   ORCHESTRATOR instruction 014 §1 that this entry may be closed once the connection is back --
   which is the only reason BUILD is setting a status here. Vincent reopened the master
