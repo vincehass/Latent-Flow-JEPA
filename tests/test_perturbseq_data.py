@@ -41,7 +41,9 @@ GENE_INDEX = {g: j for j, g in enumerate(PERTURBED)}
 def test_the_horizon_and_the_latent_dim_are_the_appendix_s():
     assert HORIZON == MAX_PERTURBED_GENES == 2
     assert LATENT_DIM == 128          # app:tasks: "128 for Perturb-seq"
-    assert action_sizes(105) == (106, 106)
+    # One table per AGENT, not per step: a plan is (T, n_agents) and both steps of the one agent
+    # index the same table. Two tables would be built and then indexed at i = 1, which raises.
+    assert action_sizes(105) == (106,)
 
 
 def test_a_set_has_exactly_one_encoding_whatever_order_it_is_written_in():
@@ -293,3 +295,28 @@ def test_a_held_out_double_contributes_no_pair():
     for ds in (tr, va):
         for i in range(0, len(ds), max(1, len(ds) // 20)):
             assert ds.condition_of(i) not in held
+
+
+def test_the_action_table_is_the_one_the_world_model_will_index():
+    """The defect this pins: `action_sizes` once returned one entry per step, and
+    `ActionEmbedding` indexes per agent -- so a 1-agent plan would index table 1 and raise."""
+    from latentflow.models.world_model import ActionEmbedding
+    data = make_data(n_per_condition=6)
+    pairs = make_pairs(data, data.conditions(), seed=0)
+    ds = PerturbSeqEndPointDataset(data, pairs)
+    emb = ActionEmbedding(ds.action_sizes, embed_dim=8)
+    plan = ds.batch(torch.arange(4)).plan           # (4, T, 1)
+    assert len(ds.action_sizes) == ds.n_agents == 1
+    assert emb(plan).shape == (4, ds.horizon, 8 * ds.n_agents)
+    assert emb(plan[:, 0, :]).shape == (4, 8)
+
+
+def test_every_action_index_fits_the_table():
+    """An out-of-range index is a silent wrong embedding on some backends, not an error."""
+    data = make_data(n_per_condition=6)
+    pairs = make_pairs(data, data.conditions(), seed=0)
+    ds = PerturbSeqEndPointDataset(data, pairs)
+    plan = ds.batch(torch.arange(len(ds))).plan
+    assert int(plan.min()) >= 0
+    assert int(plan.max()) < ds.action_sizes[0]
+    assert ds.action_sizes[0] == len(data.perturbed_genes) + 1

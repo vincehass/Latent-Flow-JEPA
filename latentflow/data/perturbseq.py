@@ -43,8 +43,14 @@ VAL_CELL_FRACTION = 0.1                # cells held out per training condition, 
 
 
 def action_sizes(n_perturbed_genes: int) -> tuple[int, ...]:
-    """One discrete table per step, NOOP included. Both steps share the same table."""
-    return tuple([int(n_perturbed_genes) + 1] * HORIZON)
+    """One discrete table per **agent**, NOOP included -- so one table, not one per step.
+
+    `models.world_model.ActionEmbedding` indexes `actions[..., i]` over agents and a plan is
+    `(T, n_agents)`: the two steps of a Perturb-seq plan are two *rows* of one agent's plan and
+    share its table, exactly as GRN-500's T knockouts do. Returning `(n+1, n+1)` would build two
+    tables and then index a 1-agent action with `i = 1`.
+    """
+    return (int(n_perturbed_genes) + 1,)
 
 
 def encode_condition(condition, gene_index: dict) -> list[int]:
