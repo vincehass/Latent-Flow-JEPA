@@ -1,0 +1,154 @@
+{
+  "config": {
+    "data_seed": 100,
+    "depth": 2,
+    "n_train": 30000,
+    "n_val": 5000,
+    "seed": 0,
+    "split_file": "data/splits/grn500_compositional.npz",
+    "steps": 20000,
+    "width": 2048
+  },
+  "config_hash": "379c642c2a8b",
+  "created": "2026-12-17T00:03:36+0200",
+  "device": "cuda",
+  "experiment": "esc016_reference",
+  "extra": {
+    "comparison": {
+      "world_model_record": "$SCRATCH_DIR/esc016/wm_seed_107.json",
+      "world_model_seed": 107,
+      "world_model_val_decoder_r2": 0.2800231389927813,
+      "world_model_val_decoder_r2_rollout": 0.05838416081656339
+    },
+    "d57": "ORCHESTRATOR instruction 022 \u00a71 and \u00a75, parts 1 and 2",
+    "lambda_trace": null,
+    "trace": [
+      {
+        "step": 1000,
+        "train_loss": 167.15771484375,
+        "val_r2": 0.5567878687842188
+      },
+      {
+        "step": 2000,
+        "train_loss": 99.314208984375,
+        "val_r2": 0.5688997952732995
+      },
+      {
+        "step": 3000,
+        "train_loss": 79.27494812011719,
+        "val_r2": 0.5309792751226425
+      },
+      {
+        "step": 4000,
+        "train_loss": 68.34616088867188,
+        "val_r2": 0.4949326098928125
+      },
+      {
+        "step": 5000,
+        "train_loss": 59.95360565185547,
+        "val_r2": 0.4636066951017981
+      },
+      {
+        "step": 6000,
+        "train_loss": 57.0395622253418,
+        "val_r2": 0.434607439517929
+      },
+      {
+        "step": 7000,
+        "train_loss": 50.316219329833984,
+        "val_r2": 0.41248453736220614
+      },
+      {
+        "step": 8000,
+        "train_loss": 45.19673156738281,
+        "val_r2": 0.39349621102873067
+      },
+      {
+        "step": 9000,
+        "train_loss": 43.235748291015625,
+        "val_r2": 0.3717725157979398
+      },
+      {
+        "step": 10000,
+        "train_loss": 38.29443359375,
+        "val_r2": 0.3593192100474435
+      },
+      {
+        "step": 11000,
+        "train_loss": 36.214210510253906,
+        "val_r2": 0.3440535187064977
+      },
+      {
+        "step": 12000,
+        "train_loss": 33.105934143066406,
+        "val_r2": 0.33012621041479506
+      },
+      {
+        "step": 13000,
+        "train_loss": 31.89095115661621,
+        "val_r2": 0.3174781164286419
+      },
+      {
+        "step": 14000,
+        "train_loss": 28.830955505371094,
+        "val_r2": 0.30556458382490626
+      },
+      {
+        "step": 15000,
+        "train_loss": 27.558025360107422,
+        "val_r2": 0.29450027836247217
+      },
+      {
+        "step": 16000,
+        "train_loss": 25.4608211517334,
+        "val_r2": 0.28500912416366
+      },
+      {
+        "step": 17000,
+        "train_loss": 25.069046020507812,
+        "val_r2": 0.27786812849088083
+      },
+      {
+        "step": 18000,
+        "train_loss": 23.92844009399414,
+        "val_r2": 0.27389039733108433
+      },
+      {
+        "step": 19000,
+        "train_loss": 23.869277954101562,
+        "val_r2": 0.27228304886345933
+      },
+      {
+        "step": 20000,
+        "train_loss": 23.98746109008789,
+        "val_r2": 0.2720274939363253
+      }
+    ]
+  },
+  "git_dirty": false,
+  "git_sha": "06f3a3bb4999348a092dc9582d7b848a1526c0d9",
+  "host": "nid005045",
+  "index_kind": "seed",
+  "method": "mlp",
+  "metrics": {
+    "best_step": 2000,
+    "decoder_r2_floor": 0.5,
+    "depth": 2,
+    "fit_seconds": 71.69682168960571,
+    "n_features": 3005,
+    "n_params": 11377140,
+    "n_train_examples": 30000,
+    "n_val_examples": 5000,
+    "steps": 20000,
+    "train_gene_space_r2": 0.9547243028919152,
+    "uses_x0": true,
+    "val_gene_space_r2": 0.2720274939363253,
+    "val_gene_space_r2_best": 0.5688997952732995,
+    "width": 2048
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": "24570385",
+  "task": "GRN-500",
+  "wall_time_s": 74.6996545791626
+}

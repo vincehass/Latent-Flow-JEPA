@@ -291,3 +291,28 @@ Two rate notes for anyone re-planning from `sacct`:
   **13–29 s** when the cache serves it. The full 20,000-step phase 1 a final run needs is therefore
   about **4.2 GCD-min**, so re-running this sweep at full budget would cost **≈ 1.4 GCD-h** — the
   figure ESC-016 quotes for option 1.
+
+## D-57's achievable-ceiling measurement (report 041)
+
+Three LUMI jobs on 2026-12-16 and 2026-12-17, on `small-g` through the new `gpu1` kind
+(`slurm/lumi_gpu_one.sbatch`). A diagnostic: it trains no world model and its records live under
+`results/_smoke/`.
+
+| job | what | GCD-h |
+|---|---|---|
+| 24570176 | the two ridge references | 0.013 |
+| 24570177 | the two MLP references, 20,000 steps each | 0.077 |
+| 24570385 | all four re-run at a clean commit, after the path-anonymisation fix | 0.090 |
+| **total** | | **0.180** |
+
+**0.18 GCD-h to answer the question ESC-016 had been blocked on for two days**, against the 1.055
+GCD-h the re-selection sweep itself cost. Both MLP fits took 73 s and 61 s, so the 10 GCD-min D-57
+budgeted was never the binding constraint — overfitting was, and more compute makes that worse.
+
+The third job is the honest cost of a mistake: the first two wrote a shared-cluster path into their
+records, which the pre-push secret scan caught, so all four were regenerated once
+`compare_number` ran the path through `anonymise_path`. 0.09 GCD-h, and worth it — the alternative
+was editing committed records so that they no longer matched the code that wrote them.
+
+Running total on the GPU allocation at 2026-12-16 22:43: **174 / 100,000 GPU-h (0.2 %)**, CPU
+1 / 200,000 core-h, storage 6 / 300,000 TB-h. These three jobs post after that snapshot.
