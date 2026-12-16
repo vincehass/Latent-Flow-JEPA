@@ -801,6 +801,59 @@ def test_rank_fidelity_scores_the_reference_plans_through_the_real_cli(data_root
 
 
 @requires_sergio
+def test_rank_fidelity_scores_a_POOLED_reference_record_through_the_real_cli(data_root, tmp_path):
+    """The path the 256-draw measurement actually takes, which the test above does not cover.
+
+    That measurement is sharded across chunks of episodes -- 256 draws is ~22 CPU-minutes per
+    episode -- so the file `--rank-fidelity` is pointed at is written by `--pool`, not by a single
+    reference run. A pooling that carried the summary rows and dropped the drawn plans produces a
+    record that looks complete and refuses at the far end with "carries no stored plans", hours
+    after the array finished. Two chunks here, reassembled, then scored.
+    """
+    results_root = tmp_path / "rp"
+    for start in (0, 1):
+        refs = subprocess.run(
+            [sys.executable, "scripts/esc014_references.py", "--task", "grn500", "--seed", "0",
+             "--episodes", "2", "--draws", "3", "--episode-start", str(start),
+             "--episode-count", "1", "--results-root", str(results_root),
+             "--experiment", "refsp", *TASK, "protocol.validation_episodes=2"],
+            cwd=ROOT, capture_output=True, text=True, check=False)
+        assert refs.returncode == 0, refs.stdout[-3000:] + refs.stderr[-3000:]
+
+    shards = sorted((results_root / "refsp/GRN-60/references").glob("shard_*.json"))
+    assert len(shards) == 2, [p.name for p in shards]
+
+    pooled_run = subprocess.run(
+        [sys.executable, "scripts/esc014_references.py", "--task", "grn500", "--seed", "0",
+         "--episodes", "2", "--pool", "--results-root", str(results_root),
+         "--experiment", "refsp", *TASK, "protocol.validation_episodes=2"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert pooled_run.returncode == 0, pooled_run.stdout[-3000:] + pooled_run.stderr[-3000:]
+
+    pooled = results_root / "refsp/GRN-60/references/seed_0.json"
+    assert pooled.is_file(), pooled_run.stdout[-2000:]
+    stored = json.loads(pooled.read_text())["extra"]["per_episode"]
+    assert len(stored["plans"]) == 2 and len(stored["plans"][0]) == 3
+    assert len(stored["distances"]) == 2 and len(stored["distances"][0]) == 3
+
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "rankfidp", "--task", "grn500",
+         "--method", "world_model", "--seed", "0", "--smoke", "--wm-steps", "20",
+         "--phase1-only", "--rank-fidelity", str(pooled),
+         "--data-root", str(data_root), "--results-root", str(results_root),
+         *TASK, "protocol.validation_episodes=2"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout[-4000:] + out.stderr[-3000:]
+
+    written = json.loads(
+        (results_root / "_smoke/rankfidp/GRN-60/world_model/seed_0.json").read_text())
+    m = written["metrics"]
+    assert m["rank_n_episodes"] == 2
+    assert m["rank_n_plans_per_episode"] == 3
+    assert "start distances agree" in out.stdout
+
+
+@requires_sergio
 def test_rank_fidelity_refuses_a_record_from_another_seed_through_the_real_cli(data_root, tmp_path):
     """The guard, exercised the way a tired operator would trip it: wrong seed on the command."""
     results_root = tmp_path / "r2"
