@@ -139,9 +139,22 @@ def write_raw(tmp_path: Path, cells=CELLS) -> Path:
 
 
 def run_script(raw: Path, out: Path, *extra: str, min_counts: int = 1000, n_hvg: int = 5):
+    """Run the script. `--results-root` always points into the test's own directory.
+
+    The script writes a provenance record under `<results-root>/_smoke/norman-preprocess`, and its
+    default root is the repository's `results/`. A test run must never land there: these counts
+    are of seven synthetic cells, and a record carrying them would sit in the tree a paper number
+    is read from.
+    """
     cmd = [sys.executable, str(SCRIPT), "--raw", str(raw), "--out", str(out),
-           "--min-counts", str(min_counts), "--n-hvg", str(n_hvg), *extra]
+           "--min-counts", str(min_counts), "--n-hvg", str(n_hvg),
+           "--results-root", str(out.parent / "results"), *extra]
     return subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), check=False)
+
+
+def record_of(out: Path) -> dict:
+    path = out.parent / "results/_smoke/norman-preprocess/Perturb-seq/preprocess/seed_0.json"
+    return json.loads(path.read_text())
 
 
 @pytest.fixture(scope="module")
@@ -299,3 +312,132 @@ def test_provenance_is_json_and_holds_no_absolute_user_path(processed):
         text = str(z["provenance"])
     json.loads(text)
     assert "/Users/" not in text and "/home/" not in text
+
+
+# --------------------------------------------------------------------------------------------
+# The provenance record. DEV-011 corrects the paper's dataset sentence, so its counts have to come
+# from a committed record rather than from a terminal (instruction 019 §1).
+# --------------------------------------------------------------------------------------------
+
+
+def test_the_run_writes_a_smoke_record_with_the_measured_counts(processed):
+    out, _ = processed
+    rec = record_of(out)
+    assert rec["experiment"] == "_smoke/norman-preprocess"
+    assert rec["task"] == "Perturb-seq" and rec["method"] == "preprocess" and rec["seed"] == 0
+    assert rec["metrics"]["n_cells"] == 6
+    assert rec["metrics"]["n_conditions"] == 3
+    assert rec["metrics"]["n_perturbed_genes"] == 3            # AAA, BBB, CCC
+    assert rec["extra"]["provenance"]["n_doubles"] == 1
+
+
+def test_the_record_is_under_smoke_so_it_can_never_be_aggregated(processed):
+    """It is a property of the dataset, not a seeded measurement, so it must stay out of a table.
+
+    `latentflow/stats/aggregate.py` globs an experiment's `seed_*.json`; what keeps this record out
+    of every aggregate is the `_smoke/` prefix on the experiment name, which no table or figure
+    reads. If the prefix were dropped, one record under seed 0 would look like a one-seed result.
+    """
+    out, _ = processed
+    rec = record_of(out)
+    assert rec["experiment"].startswith("_smoke/")
+    assert not list((out.parent / "results").glob("main*"))
+
+
+def test_the_record_names_the_bytes_it_was_computed_from(processed):
+    """A dataset count is only provenance if it says which file produced it."""
+    out, _ = processed
+    digests = record_of(out)["config"]["source_sha256"]
+    assert set(digests) == {"GSE133344_filtered_matrix.mtx.gz", "GSE133344_filtered_genes.tsv.gz",
+                            "GSE133344_filtered_barcodes.tsv.gz",
+                            "GSE133344_filtered_cell_identities.csv.gz"}
+    for name, digest in digests.items():
+        assert len(digest) == 64 and set(digest) <= set("0123456789abcdef"), name
+    # Each file is hashed as itself, not as whatever was hashed last.
+    assert len(set(digests.values())) == 4
+
+
+def test_the_digest_is_the_real_sha256_of_the_file(tmp_path):
+    import hashlib
+
+    from preprocess_norman import sha256_file
+    f = tmp_path / "x.bin"
+    payload = b"norman" * 100_000               # bigger than one 1 MiB read, so chunking is tested
+    f.write_bytes(payload)
+    assert sha256_file(f) == hashlib.sha256(payload).hexdigest()
+
+
+def test_the_record_holds_no_absolute_user_path(processed):
+    out, _ = processed
+    text = json.dumps(record_of(out))
+    assert "/Users/" not in text and "/home/" not in text
+
+
+def test_max_cells_writes_no_record_because_its_counts_are_of_a_subset(tmp_path):
+    raw = write_raw(tmp_path)
+    out = tmp_path / "p.npz"
+    proc = run_script(raw, out, "--max-cells", "4")
+    assert proc.returncode == 0, proc.stderr
+    assert not (out.parent / "results").exists()
+    assert "no results record" in proc.stdout
+
+
+def test_no_record_suppresses_the_record(tmp_path):
+    raw = write_raw(tmp_path)
+    out = tmp_path / "p.npz"
+    proc = run_script(raw, out, "--no-record")
+    assert proc.returncode == 0, proc.stderr
+    assert not (out.parent / "results").exists()
+
+
+# --------------------------------------------------------------------------------------------
+# The label census: the quantities DEV-011 uses to say where the appendix's 287 and 112 came from.
+# --------------------------------------------------------------------------------------------
+
+
+def _census(labels):
+    from preprocess_norman import guide_identity_census
+    return guide_identity_census({f"bc{i}": lab for i, lab in enumerate(labels)})
+
+
+def test_the_census_counts_labels_not_cells():
+    """287 is a count of label strings, which is exactly why it is not a count of conditions."""
+    c = _census(["AAA_NegCtrl0__AAA_NegCtrl0"] * 5 + ["BBB_CCC__BBB_CCC"])
+    assert c["n_guide_identity_strings"] == 2
+    assert c["n_non_control_guide_strings"] == 2
+
+
+def test_the_census_separates_the_pure_control_labels():
+    c = _census(["NegCtrl0_NegCtrl1__NegCtrl0_NegCtrl1", "NegCtrl2_NegCtrl3__NegCtrl2_NegCtrl3",
+                 "AAA_NegCtrl0__AAA_NegCtrl0"])
+    assert c["n_control_guide_identity_strings"] == 2
+    assert c["n_non_control_guide_strings"] == 1
+
+
+def test_the_whole_label_token_count_picks_up_the_replicate_digits():
+    """This is the pair of numbers DEV-011 argues from, and they must differ by the digits.
+
+    One condition written twice, the second with a replicate suffix. Reading only the first half of
+    each label sees two genes; reading the whole label also sees `2` and counts three -- the
+    mechanism by which a gene count comes out too high.
+    """
+    c = _census(["AAA_BBB__AAA_BBB", "AAA_BBB__AAA_BBB_2"])
+    assert c["n_non_control_tokens"] == 2
+    assert c["n_non_control_tokens_whole_label"] == 3
+
+
+def test_the_two_token_counts_agree_when_no_label_carries_a_suffix():
+    c = _census(["AAA_BBB__AAA_BBB", "CCC_NegCtrl0__CCC_NegCtrl0"])
+    assert c["n_non_control_tokens"] == c["n_non_control_tokens_whole_label"] == 3
+
+
+def test_the_action_space_is_the_control_plus_singles_plus_pairs(processed):
+    """The denominator of any "fraction of the action space measured" figure.
+
+    Three perturbed genes give 1 + 3 + 3 = 7 sets, of which the empty set and the three measured
+    conditions are present.
+    """
+    prov = load_norman2019(processed[0]).provenance
+    assert prov["n_perturbed_genes"] == 3
+    assert prov["action_space_size"] == 7
+    assert prov["n_measured_conditions"] == 4          # 3 conditions + the control

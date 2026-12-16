@@ -36,8 +36,9 @@ from latentflow.envs.perturbseq import (
 )
 from latentflow.eval.metrics import (
     mae_pseudobulk,
-    perturbation_direction_score,
+    perturbation_discrimination_score,
     pseudobulk,
+    shift_cosine,
 )
 
 # --------------------------------------------------------------------------------------------
@@ -159,33 +160,33 @@ def test_mae_is_zero_exactly_when_the_prediction_is_the_pseudobulk():
     assert mae_pseudobulk(pseudobulk(cells), cells) == pytest.approx(0.0, abs=1e-12)
 
 
-def test_pds_scores_the_direction_of_the_shift_and_ignores_its_length():
-    """PDS is a cosine on the shift from control, so a 10x-too-small prediction still scores 1."""
+def test_the_shift_cosine_scores_direction_and_ignores_length():
+    """`shift_cosine` is a cosine on the shift, so a 10x-too-small prediction still scores 1."""
     control = np.zeros((3, 4))
     true_cells = np.tile(np.array([1.0, 2.0, 3.0, 4.0]), (3, 1))
     exact = pseudobulk(true_cells)
-    assert perturbation_direction_score(exact, true_cells, control) == pytest.approx(1.0)
-    assert perturbation_direction_score(0.1 * exact, true_cells, control) == pytest.approx(1.0)
-    assert perturbation_direction_score(-exact, true_cells, control) == pytest.approx(-1.0)
+    assert shift_cosine(exact, true_cells, control) == pytest.approx(1.0)
+    assert shift_cosine(0.1 * exact, true_cells, control) == pytest.approx(1.0)
+    assert shift_cosine(-exact, true_cells, control) == pytest.approx(-1.0)
 
 
-def test_pds_is_measured_against_control_not_against_the_origin():
+def test_the_shift_cosine_is_measured_against_control_not_against_the_origin():
     """Two predictions that are close in absolute terms can point opposite ways from control."""
     control = np.tile(np.array([10.0, 10.0]), (3, 1))
     true_cells = np.tile(np.array([11.0, 10.0]), (3, 1))     # shift (+1, 0)
-    assert perturbation_direction_score(np.array([12.0, 10.0]), true_cells, control) == \
+    assert shift_cosine(np.array([12.0, 10.0]), true_cells, control) == \
         pytest.approx(1.0)
-    assert perturbation_direction_score(np.array([9.0, 10.0]), true_cells, control) == \
+    assert shift_cosine(np.array([9.0, 10.0]), true_cells, control) == \
         pytest.approx(-1.0)
     # against the origin these three profiles would all be nearly parallel
     assert np.dot([12.0, 10.0], [11.0, 10.0]) > 0 and np.dot([9.0, 10.0], [11.0, 10.0]) > 0
 
 
-def test_pds_of_a_zero_shift_is_zero_and_not_nan():
+def test_a_zero_shift_cosine_is_zero_and_not_nan():
     """A cosine with a zero vector is undefined; a NaN here would poison an IQM over seeds."""
     control = np.ones((2, 3))
     true_cells = np.ones((2, 3))                 # the perturbation did nothing
-    got = perturbation_direction_score(np.ones(3), true_cells, control)
+    got = shift_cosine(np.ones(3), true_cells, control)
     assert got == 0.0 and not np.isnan(got)
 
 
@@ -471,3 +472,109 @@ def test_the_control_label_is_not_a_gene_name():
     d = make_data()
     assert CONTROL not in d.perturbed_genes
     assert (CONTROL,) not in d.conditions()
+
+
+# --------------------------------------------------------------------------------------------
+# PDS as `app:metrics` defines it: a rank among candidates, not a cosine (VERIFY report 034, B1)
+# --------------------------------------------------------------------------------------------
+
+
+def _candidates():
+    """Three conditions whose true pseudobulks are far apart, so the ranking is unambiguous."""
+    return np.array([[10.0, 0.0, 0.0],
+                     [0.0, 10.0, 0.0],
+                     [0.0, 0.0, 10.0]])
+
+
+def test_pds_is_best_when_the_prediction_equals_the_true_candidate():
+    """VERIFY 034's re-check, first half. Lower is better and 0.0 is the best attainable."""
+    cand = _candidates()
+    for i in range(len(cand)):
+        assert perturbation_discrimination_score(cand[i], cand, i) == 0.0
+
+
+def test_pds_worsens_when_the_prediction_moves_to_another_candidate():
+    """VERIFY 034's re-check, second half: moving the prediction must move the rank."""
+    cand = _candidates()
+    best = perturbation_discrimination_score(cand[0], cand, 0)
+    moved = perturbation_discrimination_score(cand[1], cand, 0)
+    assert best == 0.0
+    assert moved > best
+
+
+def test_pds_is_the_normalised_rank_computed_by_hand():
+    """A hand computation on a 4-condition fixture, which VERIFY says it will also do.
+
+    Candidates at 0, 1, 2, 3 on one gene; the true one is at 0 and the prediction sits at 1.1.
+    L1 distances are 1.1, 0.1, 0.9, 1.9, so two candidates (at 1 and 2) are strictly closer than
+    the true one, one is farther and none ties. PDS = 2 / (4 - 1) = 0.667.
+    """
+    cand = np.array([[0.0], [1.0], [2.0], [3.0]])
+    got = perturbation_discrimination_score(np.array([1.1]), cand, 0)
+    assert got == pytest.approx(2.0 / 3.0)
+
+
+def test_pds_counts_a_tie_as_half():
+    """`liu2025pds` counts ties in the rank; half keeps the random expectation at 0.5.
+
+    Candidates at 0 and 2 with the prediction exactly between them: the two are equidistant, so
+    the true one is neither ahead nor behind.
+    """
+    cand = np.array([[0.0], [2.0]])
+    assert perturbation_discrimination_score(np.array([1.0]), cand, 0) == pytest.approx(0.5)
+
+
+def test_pds_averages_to_one_half_under_a_prediction_that_says_nothing():
+    """The random baseline, which is what makes the number interpretable.
+
+    One prediction equidistant from every candidate ranks the true one at chance whichever
+    condition it was meant to be.
+    """
+    cand = _candidates()
+    far = np.full(3, 50.0)
+    scores = [perturbation_discrimination_score(far, cand, i) for i in range(len(cand))]
+    assert np.mean(scores) == pytest.approx(0.5)
+
+
+def test_pds_uses_l1_and_not_euclidean_distance():
+    """`app:metrics` says L1, and `liu2025pds` is cited because the choice changes the score.
+
+    The true candidate is closer in L1 while the other is closer in L2, so a metric that silently
+    used Euclidean distance would rank them the other way round and this test would fail.
+    """
+    cand = np.array([[3.0, 0.0, 0.0, 0.0],      # true: L1 3.0, L2 3.0
+                     [1.6, 1.6, 1.6, 0.0]])     # other: L1 4.8, L2 2.77
+    pred = np.zeros(4)
+    assert np.abs(cand[0] - pred).sum() < np.abs(cand[1] - pred).sum()
+    assert np.linalg.norm(cand[0] - pred) > np.linalg.norm(cand[1] - pred)
+    assert perturbation_discrimination_score(pred, cand, 0) == 0.0
+
+
+def test_pds_needs_at_least_two_candidates():
+    with pytest.raises(ValueError, match="at least two"):
+        perturbation_discrimination_score(np.zeros(3), np.zeros((1, 3)), 0)
+
+
+def test_pds_refuses_a_true_index_outside_the_candidate_set():
+    with pytest.raises(ValueError, match="not a row"):
+        perturbation_discrimination_score(np.zeros(3), np.zeros((2, 3)), 5)
+
+
+def test_pds_refuses_a_gene_count_mismatch():
+    with pytest.raises(ValueError, match="genes"):
+        perturbation_discrimination_score(np.zeros(4), np.zeros((2, 3)), 0)
+
+
+def test_the_shift_cosine_is_not_pds_and_the_two_disagree():
+    """Non-vacuity for the rename: the old quantity cannot stand in for the new one.
+
+    A prediction with the right *direction* but the wrong *identity* scores 1.0 on the cosine and
+    badly on PDS. That gap is the whole of VERIFY 034's B1: the cosine needs no candidate set, so
+    it cannot say whether a prediction is recognisably of this perturbation.
+    """
+    control = np.zeros((2, 3))
+    true_cells = np.tile(np.array([1.0, 0.0, 0.0]), (2, 1))
+    prediction = np.array([8.0, 0.0, 0.0])              # same direction, eight times too far
+    assert shift_cosine(prediction, true_cells, control) == pytest.approx(1.0)
+    cand = np.array([[1.0, 0.0, 0.0], [8.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    assert perturbation_discrimination_score(prediction, cand, 0) > 0.0

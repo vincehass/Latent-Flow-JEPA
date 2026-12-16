@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -33,7 +35,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from latentflow.envs.perturbseq import HVG_COUNT, MIN_COUNTS_PER_CELL, NORMALISE_TOTAL
-from latentflow.utils.results import anonymise_path, git_state_at_import
+from latentflow.utils.results import anonymise_path, git_state_at_import, save_result
+
+# The four raw files the processed matrix is a function of. Their hashes go in the provenance, so
+# that a number quoted from it says *which bytes* produced it -- `docs/DATA.md` records the same
+# digests, and if GEO ever reposts the series the two stop matching instead of quietly disagreeing.
+SOURCE_FILES = ("GSE133344_filtered_matrix.mtx.gz", "GSE133344_filtered_genes.tsv.gz",
+                "GSE133344_filtered_barcodes.tsv.gz",
+                "GSE133344_filtered_cell_identities.csv.gz")
 
 # Norman's negative-control guides. A cell whose guide identity is one of these is a CONTROL cell:
 # it is kept (every DE test is against it) and is not a perturbation.
@@ -64,20 +73,74 @@ def parse_guide_identity(raw: str) -> tuple[str, ...]:
     return tuple(sorted(set(genes)))
 
 
+def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
+    """Streamed SHA-256. The matrix is 1.1 GB, so it is never read into memory to be hashed."""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def require_raw_files(raw_dir: Path) -> None:
+    """Refuse a missing input with the instructions for getting it, not with a traceback.
+
+    Called before anything reads or hashes, so the message is the same whichever step would have
+    tripped over the absence first.
+    """
+    for name in SOURCE_FILES:
+        if not (raw_dir / name).is_file():
+            raise SystemExit(
+                f"missing {anonymise_path(str(raw_dir / name))}. Fetch the raw files with "
+                f"`scripts/fetch_norman.sh {anonymise_path(str(raw_dir))}` and verify them against "
+                f"data/raw/norman2019/SHA256SUMS (docs/DATA.md).")
+
+
+def source_digests(raw_dir: Path) -> dict[str, str]:
+    require_raw_files(raw_dir)
+    return {name: sha256_file(raw_dir / name) for name in SOURCE_FILES}
+
+
+def guide_identity_census(identities: dict) -> dict:
+    """The label-level counts `DEV-011` argues from, measured rather than recounted by hand.
+
+    The appendix says 287 perturbations over 112 genes; this matrix gives 236 over 105. The
+    deviation has to say where the appendix's figures came from, and these are the quantities that
+    answer it: the number of distinct `guide_identity` strings, how many are pure negative
+    controls, and how many distinct underscore-separated tokens are not `NegCtrl` (the nearest
+    thing in the file to "112 genes"). Counted over the identities table, before any cell filter,
+    because that is the level the appendix's numbers live at.
+    """
+    strings = sorted(set(identities.values()))
+    controls = [s for s in strings if not parse_guide_identity(s)]
+
+    def non_control_tokens(split_label) -> list[str]:
+        tokens = {t for s in strings for t in split_label(str(s)) if t}
+        return sorted(t for t in tokens if not any(t.startswith(c) for c in CONTROL_TOKENS))
+
+    # Two token counts, because the appendix's "112 genes" matches neither and the deviation has to
+    # say what the file actually holds. Reading only the first half of the label -- what
+    # `parse_guide_identity` does -- gives the perturbed genes. Reading the whole label adds the
+    # replicate suffixes' digits `1` and `2` as if they were genes, which is the nearest the file
+    # comes to a figure above 105 and so is the likeliest origin of a miscount.
+    first_half = non_control_tokens(lambda s: s.split("__")[0].split("_"))
+    whole_label = non_control_tokens(lambda s: s.replace("__", "_").split("_"))
+    return {"n_guide_identity_strings": len(strings),
+            "n_control_guide_identity_strings": len(controls),
+            "n_non_control_guide_strings": len(strings) - len(controls),
+            "n_non_control_tokens": len(first_half),
+            "n_non_control_tokens_whole_label": len(whole_label)}
+
+
 def read_raw(raw_dir: Path, verbose: bool = True):
     """The filtered barcode matrix, as (cells x genes) CSR, plus gene names and barcodes."""
     import scipy.io as sio
     import scipy.sparse as sp
 
+    require_raw_files(raw_dir)
     matrix = raw_dir / "GSE133344_filtered_matrix.mtx.gz"
     genes_f = raw_dir / "GSE133344_filtered_genes.tsv.gz"
     barcodes_f = raw_dir / "GSE133344_filtered_barcodes.tsv.gz"
-    for f in (matrix, genes_f, barcodes_f):
-        if not f.is_file():
-            raise SystemExit(
-                f"missing {anonymise_path(str(f))}. Fetch the raw files with "
-                f"`scripts/fetch_norman.sh {anonymise_path(str(raw_dir))}` and verify them against "
-                f"data/raw/norman2019/SHA256SUMS (docs/DATA.md).")
     t0 = time.time()
     with gzip.open(matrix, "rb") as fh:
         m = sio.mmread(fh)
@@ -100,9 +163,8 @@ def read_raw(raw_dir: Path, verbose: bool = True):
 def read_identities(raw_dir: Path) -> dict:
     """barcode -> guide_identity, from the filtered cell-identities table."""
     import csv
+    require_raw_files(raw_dir)
     path = raw_dir / "GSE133344_filtered_cell_identities.csv.gz"
-    if not path.is_file():
-        raise SystemExit(f"missing {anonymise_path(str(path))}")
     out = {}
     with gzip.open(path, "rt") as fh:
         for row in csv.DictReader(fh):
@@ -120,6 +182,11 @@ def main() -> int:
     ap.add_argument("--min-counts", type=int, default=MIN_COUNTS_PER_CELL)
     ap.add_argument("--normalise-total", type=float, default=NORMALISE_TOTAL)
     ap.add_argument("--n-hvg", type=int, default=HVG_COUNT)
+    ap.add_argument("--results-root", default="results",
+                    help="where the provenance record is written, under _smoke/norman-preprocess.")
+    ap.add_argument("--no-record", action="store_true",
+                    help="skip the results record. Only for a --max-cells test run, whose counts "
+                         "are not the dataset's.")
     ap.add_argument("--max-cells", type=int, default=None,
                     help="read only the first N cells. FOR TESTS ONLY: the HVG selection is over "
                          "whatever cells are present, so a subset gives different genes and the "
@@ -129,9 +196,12 @@ def main() -> int:
     import anndata
     import scanpy as sc
 
+    t_start = time.time()
     raw_dir = Path(args.raw)
+    digests = source_digests(raw_dir)
     x, genes, barcodes = read_raw(raw_dir)
     identities = read_identities(raw_dir)
+    census = guide_identity_census(identities)
 
     adata = anndata.AnnData(X=x)
     adata.var_names = genes
@@ -198,7 +268,13 @@ def main() -> int:
         "n_singles": sum(1 for c in conditions if len(c) == 1),
         "n_doubles": sum(1 for c in conditions if len(c) == 2),
         "n_perturbed_genes": len(perturbed),
+        # The action space the appendix's "fraction measured" figures divide by: the empty set
+        # (control), every single knockdown, and every pair of perturbed genes.
+        "action_space_size": 1 + len(perturbed) + math.comb(len(perturbed), 2),
+        "n_measured_conditions": len(conditions) + 1,
         "is_subset": bool(args.max_cells),
+        "source_sha256": digests,
+        **census,
         "git_sha": sha, "git_dirty": dirty,
         "scanpy": sc.__version__ if hasattr(sc, "__version__") else "?",
     }
@@ -213,6 +289,31 @@ def main() -> int:
     print(f"[norman] wrote {anonymise_path(str(out))}")
     for k, v in provenance.items():
         print(f"[norman]   {k}: {v}")
+
+    # The counts above are the evidence for DEV-011, which corrects the paper's dataset sentence.
+    # A paper number has to come from a committed record rather than from a terminal, so the
+    # provenance is also written as a result. It is a `_smoke` record: it is a property of the
+    # dataset, not a seeded measurement of a method, so it must never reach an aggregate -- and
+    # `seed` is the preprocessing's only degree of freedom, which is none, hence 0.
+    if args.no_record:
+        print("[norman] --no-record: no results record written")
+    elif args.max_cells:
+        print("[norman] --max-cells: counts are of a subset, so no results record is written")
+    else:
+        record = save_result(
+            root=args.results_root, experiment="_smoke/norman-preprocess", task="Perturb-seq",
+            method="preprocess", seed=0,
+            metrics={k: v for k, v in provenance.items()
+                     if isinstance(v, (int, float)) and not isinstance(v, bool)},
+            config={"min_counts": int(args.min_counts),
+                    "normalise_total": float(args.normalise_total),
+                    "n_hvg": int(args.n_hvg), "raw_dir": anonymise_path(str(raw_dir)),
+                    "source_sha256": digests},
+            device="cpu", wall_time_s=time.time() - t_start,
+            extra={"provenance": provenance, "steps": ["filter_cells(min_counts)",
+                                                       "normalize_total", "log1p",
+                                                       "highly_variable_genes"]})
+        print(f"[norman] record: {anonymise_path(str(record))}")
     return 0
 
 

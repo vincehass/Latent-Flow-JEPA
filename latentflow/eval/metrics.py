@@ -386,23 +386,78 @@ def mae_pseudobulk(predicted: np.ndarray, true_cells: np.ndarray) -> float:
     return float(np.abs(p - t).mean())
 
 
-def perturbation_direction_score(predicted: np.ndarray, true_cells: np.ndarray,
-                                 control_cells: np.ndarray) -> float:
-    """PDS: does the prediction move expression the way the perturbation actually moved it?
+def perturbation_discrimination_score(predicted: np.ndarray, candidates: np.ndarray,
+                                      true_index: int) -> float:
+    """PDS, `app:metrics`: the **rank of the true perturbation among all candidates** by L1.
 
-    The quantity being scored is the **change from control**, not the profile. A model that
-    predicts the control profile for every perturbation already gets a good MAE -- most genes do
-    not respond to most perturbations -- so MAE alone cannot distinguish "learned the perturbation"
-    from "learned the mean cell". PDS is the cosine similarity between the predicted and the true
-    shift:
+    `app:metrics` states it as in the Virtual Cell Challenge (`roohani2025vcc`, `liu2025pds`): rank
+    every candidate condition's true pseudobulk by its L1 distance to the prediction, and report
+    where the true one lands. It asks a question a per-condition error cannot: *is this prediction
+    recognisably of THIS perturbation rather than of some other one?* A model that predicts the
+    same plausible profile for everything scores well on MAE and badly here.
 
-        PDS = cos( predicted - control_mean , true - control_mean )
+        PDS = (#candidates strictly closer than the true one + half the ties) / (n - 1)
+
+    **Lower is better.** 0.0 means no candidate is closer than the true one, 1.0 means every one
+    is, and 0.5 is the expectation under a random ordering -- which is why the denominator is
+    `n - 1` and not `n`, and why ties take half rather than all or nothing (`liu2025pds`; the same
+    normalisation is used for the State model, where the raw score "is always between 0 and 1,
+    with 0 perfect and 0.5 the expected value for random ordering").
+
+    **The direction and the scaling differ between sources and the paper has to say which it
+    uses.** Some report `1 - 2*PDS`, so that higher is better and random sits at 0; others map to
+    `[-1, 1]`. This returns the raw normalised rank, in `[0, 1]`, lower better.
+    `docs/PAPER_TODO.md` carries the sentence the paper owes.
+
+    `predicted` is a pseudobulk vector, `candidates` is `(n_candidates, n_genes)` of true
+    pseudobulks, and `true_index` says which row is the true one. L1 on log-normalised pseudobulk,
+    as `app:metrics` specifies -- the distance is **not** a free choice here, and `liu2025pds` is
+    cited precisely because it measures how much the choice changes the score.
+    """
+    p = np.asarray(predicted, dtype=np.float64).ravel()
+    c = np.asarray(candidates, dtype=np.float64)
+    if c.ndim != 2:
+        raise ValueError(f"candidates must be (n_candidates, n_genes), got {c.shape}")
+    n = c.shape[0]
+    if n < 2:
+        raise ValueError(
+            f"PDS is a rank among candidates and needs at least two, got {n}. With one candidate "
+            f"every prediction ranks first and the metric says nothing.")
+    if p.shape[0] != c.shape[1]:
+        raise ValueError(f"predicted has {p.shape[0]} genes, candidates have {c.shape[1]}")
+    if not 0 <= int(true_index) < n:
+        raise ValueError(f"true_index {true_index} is not a row of {n} candidates")
+
+    d = np.abs(c - p[None, :]).sum(axis=1)          # L1 to every candidate
+    d_true = d[int(true_index)]
+    others = np.delete(d, int(true_index))
+    closer = int((others < d_true).sum())
+    tied = int((others == d_true).sum())
+    return float((closer + 0.5 * tied) / (n - 1))
+
+
+def shift_cosine(predicted: np.ndarray, true_cells: np.ndarray,
+                 control_cells: np.ndarray) -> float:
+    """Does the prediction move expression the way the perturbation actually moved it?
+
+    **This is not PDS** and must not fill the PDS column: `app:metrics` defines PDS as a rank among
+    candidates (`perturbation_discrimination_score`), and this is a cosine of one condition's shift
+    that needs no candidate set at all. It was written here under the name
+    `perturbation_direction_score` and VERIFY report 034 found the mismatch; it is kept, renamed,
+    as a diagnostic, and it is reported nowhere. If it is ever reported, it needs a DEVIATIONS
+    entry first (ORCHESTRATOR instruction 019 section 1).
+
+    The quantity scored is the **change from control**, not the profile. A model that predicts the
+    control profile for every perturbation already gets a good MAE -- most genes do not respond to
+    most perturbations -- so MAE alone cannot distinguish "learned the perturbation" from "learned
+    the mean cell". This is the cosine between the predicted and the true shift:
+
+        cos( predicted - control_mean , true - control_mean )
 
     It is +1 when the prediction moves every gene in the true proportion, 0 when the shift is
     orthogonal, and negative when it moves the wrong way; it is invariant to the *magnitude* of the
-    shift, which is MAE's job and not this one. A prediction identical to the control mean has no
-    direction at all, and that is returned as 0.0 rather than as a NaN that would silently
-    disappear from a mean over conditions.
+    shift. A prediction identical to the control mean has no direction at all, and that is returned
+    as 0.0 rather than as a NaN that would silently disappear from a mean over conditions.
     """
     p = np.asarray(predicted, dtype=np.float64).ravel()
     t = pseudobulk(true_cells)
