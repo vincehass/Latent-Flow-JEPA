@@ -33,18 +33,28 @@ N_VAL_PLANS = 5_000
 
 @dataclass
 class EndPointBatch:
-    """One minibatch, in the key names `WorldModel.loss` expects."""
+    """One minibatch, in the key names `WorldModel.loss` expects.
+
+    `rows` is which rows of the dataset this batch came from. It is **not** part of `as_dict()` and
+    never reaches the loss: it is there so a caller that needs more of the dataset than the batch
+    carries -- `rho_samples`, which needs the batch's own actions -- can ask for the right rows
+    instead of guessing. Before it existed `train_world_model` passed `arange(batch_size)`, which
+    is the first rows of the dataset and not this batch's.
+    """
 
     o0: torch.Tensor
     plan: torch.Tensor
     oT: torch.Tensor
     xT: torch.Tensor
+    rows: torch.Tensor | None = None
 
     def as_dict(self) -> dict:
         return {"o0": self.o0, "plan": self.plan, "oT": self.oT, "xT": self.xT}
 
     def to(self, device) -> EndPointBatch:
-        return EndPointBatch(*(t.to(device) for t in (self.o0, self.plan, self.oT, self.xT)))
+        """`rows` stays where it is: it indexes the dataset's CPU tensors, not the device's."""
+        return EndPointBatch(*(t.to(device) for t in (self.o0, self.plan, self.oT, self.xT)),
+                             rows=self.rows)
 
 
 class GRNEndPointDataset:
@@ -92,7 +102,7 @@ class GRNEndPointDataset:
 
     def batch(self, idx: torch.Tensor) -> EndPointBatch:
         return EndPointBatch(o0=self.o0[idx], plan=self.plans[idx], oT=self.oT[idx],
-                             xT=self.oT[idx])
+                             xT=self.oT[idx], rows=torch.as_tensor(idx, dtype=torch.long))
 
     def iter_batches(self, batch_size: int, generator: torch.Generator | None = None,
                      shuffle: bool = True, drop_last: bool = True,
