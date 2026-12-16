@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-16_022_instruction.md (ESC-016 ceiling measurement + pre-committed rule; ESC-017 and ESC-018 closed)
+Latest instruction: `reports/orchestrator/2026-12-16_023_instruction.md` (ESC-016: floor reachable; nonlinear read-out withdrawn, D-63; decodability term D-64 probed on six runs)
