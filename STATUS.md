@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-15_019_instruction.md (VERIFY 034/035 fixes: rank PDS on #28, per-agent SR on #29)
+Latest instruction: reports/orchestrator/2026-12-15_019_instruction.md (VERIFY 034/035 fixes; §4 ESC-015 answered: recalibrate pixel Push-T friction)
