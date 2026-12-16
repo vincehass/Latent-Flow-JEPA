@@ -85,6 +85,85 @@ saying the two tasks' DE-gene F1 columns are not measured at the same sample siz
   (`test_the_default_is_d38_unchanged_so_grn500_s_published_definition_does_not_move`).
   **The mean baseline's `de_gene_f1` of 0.1095 in report 038 predates this and is superseded**: a
   smoke record, never aggregated, and not to be quoted.
+## ESC-017 — `tab:robust` cannot be run as pre-registered: the appendix fixes pixel Push-T's two sweeps and nothing else the table needs  [OPEN]
+- Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_036_instruction-020-8.md`
+- Trigger: **E-5** — every answer below sets what a pre-registered table's cells mean, and three of
+  the four are quantities `app:tasks` does not state at all. BUILD is **not** choosing them quietly:
+  each cell of `tab:robust` would be well-formed under any of the readings and a reader could not
+  tell which was used.
+- What is blocked: **instruction 020 item 8** (M4.1 Main-4 and E7) past its environment, which
+  instruction 019 §4 and D-52 already unblocked. Not blocked, and is what BUILD is building
+  meanwhile: `latentflow/envs/pusht_pixel.py` is complete and tested, and the dataset and run-path
+  work below is needed under every reading.
+
+### What `app:tasks` actually says
+> **Pixel Push-T.** As PushT-2 with a single pusher and 64×64 RGB observations. Action noise
+> σ ∈ {0, 0.1, 0.2, 0.3, 0.5}. End-point-only training sets of {1, 5, 10, 20, 50, 100, 500}
+> demonstrations.
+
+Three sentences. PushT-2's own entry gives block mass, friction, the action box, the 5×5
+discretisation and the mirror variant, and `tab:robust`'s caption gives the two halves. Together
+they leave four things undetermined, and each one changes every cell.
+
+### 1. What `x*` is, i.e. what the reward is measured on
+`R̂ = exp(-‖D ẑ_T − x*‖²)` needs a measurement space, and PushT-2's is the **state** — "block pose
+and velocities and pusher positions". Pixel Push-T replaces the *observation* with an image and says
+nothing about the measurement. Two readings:
+
+- **(a) `x` stays PushT-2's state.** "As PushT-2 … with 64×64 RGB observations" changes the
+  observation and nothing else, so the reward, `success_pusht` and every number stay exactly
+  PushT-2's and only the encoder's input changes. `WorldModelConfig.measure_dim` exists for this: the
+  conv encoder reads the image, the linear read-out `D` predicts the state. **BUILD recommends (a).**
+- **(b) `x` becomes the end image**, i.e. a goal image, which is how DINO-WM and PLDM are usually
+  run. It makes the task genuinely observation-only but it is a *different reward*, 12,288-dimensional
+  against PushT-2's handful, so no cell of `tab:robust` would be comparable with `tab:grn`'s or with
+  PushT-2's own, and the decoder floor D-53(b) screens on would be measured in pixels.
+
+The consequence of getting this wrong is not a bug but an incomparable table, which is why it is
+here and not in `docs/DECISIONS.md`.
+
+### 2. What each half of the table holds fixed
+The caption is "Left: success under action noise σ. Right: success against the number of
+end-point-only demonstrations." Each half varies one axis and **neither says what the other axis
+is** while it does. The left half needs a demonstration count and the right half needs a σ.
+
+**BUILD proposes: left half at 500 demonstrations, right half at σ = 0.** The reasoning is that each
+half should isolate its own axis, so the other is set to the value that interferes least — the most
+data for the noise sweep, and no noise for the data sweep. The alternative that reads as natural,
+σ = 0 and demos = 1 as a "hardest" corner, makes the two halves share no cell and gives the table no
+internal consistency check; under BUILD's proposal the left half's σ = 0 column and the right half's
+500 column are the same configuration and **must agree**, which is worth having.
+
+### 3. Whether the demonstrations are drawn at the σ the row is evaluated at
+`latentflow/envs/pusht_pixel.py` already draws them under the configured `action_sigma` and says why:
+a noiseless demonstration set paired with a noisy evaluation confounds the two halves. That is
+BUILD's reading of "action noise", not the appendix's words, so it is listed here to be confirmed
+rather than discovered later. Under proposal 2 it only bites on the left half.
+
+### 4. The validation data the protocol needs but the task has none of
+`app:common` selects on a validation split and D-18 selects the world model on
+`val_end_point_relative`. GRN-500 has 30,000/5,000 plans and Maze2D-N has 5,000/1,000 episodes;
+**pixel Push-T's only stated data is the demonstration counts themselves**, and at 1 demonstration
+there is nothing to hold out. **BUILD proposes a validation set of 1,000 held-out demonstrations,
+fixed across all twelve columns and never counted in the demo count**, so the demo axis means
+training data alone and the selection metric is computed on the same validation set in every cell.
+Drawn at the column's own σ, by item 3.
+
+### What is needed, exactly
+A ruling on 1 and 2, and a yes/no on 3 and 4. Items 2–4 are quantities the appendix does not state,
+so they are `docs/DECISIONS.md` entries with a DEVIATIONS note rather than changes to a
+pre-registered element; **item 1 is a reading of a pre-registered sentence** and is the one that
+genuinely needs an answer rather than a proposal. If ORCHESTRATOR takes all four of BUILD's
+proposals as written, item 8 proceeds tonight and nothing else is needed.
+
+**What BUILD is doing so that this does not idle.** The two readings of item 1 differ in which
+array the reward reads, not in what the simulator produces, so the demonstration files store **both**
+— the 64×64×3 end image and PushT-2's own end state — and the run path reads whichever the ruling
+names. Generation is the expensive half (MuJoCo contact at 16 sub-actions × 50 steps an episode) and
+it is now done once whatever the answer. So nothing is regenerated either way, and BUILD still
+implements **neither reward** until item 1 is answered: a cell written under the wrong reading is a
+well-formed number in the wrong units, which is the failure this entry exists to prevent.
+- Answer (Vincent/ORCHESTRATOR, date):
 
 ## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [OPEN]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_032_instruction-018-4.md`
