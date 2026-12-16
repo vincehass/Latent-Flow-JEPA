@@ -1,0 +1,78 @@
+{
+  "config": {
+    "data_seed": 100,
+    "depth": 2,
+    "n_train": 30000,
+    "n_val": 5000,
+    "seed": 0,
+    "split_file": "data/splits/grn500_compositional.npz",
+    "steps": 20000,
+    "width": 2048
+  },
+  "config_hash": "379c642c2a8b",
+  "created": "2026-12-17T00:05:25+0200",
+  "device": "cuda",
+  "experiment": "esc016_reference",
+  "extra": {
+    "comparison": {
+      "world_model_record": "$SCRATCH_DIR/esc016/wm_seed_107.json",
+      "world_model_seed": 107,
+      "world_model_val_decoder_r2": 0.2800231389927813,
+      "world_model_val_decoder_r2_rollout": 0.05838416081656339
+    },
+    "d57": "ORCHESTRATOR instruction 022 \u00a71 and \u00a75, parts 1 and 2",
+    "lambda_trace": [
+      {
+        "holdout_r2": 0.6919890353029422,
+        "lambda": 0.01
+      },
+      {
+        "holdout_r2": 0.6919893825381764,
+        "lambda": 0.1
+      },
+      {
+        "holdout_r2": 0.6919928530798225,
+        "lambda": 1.0
+      },
+      {
+        "holdout_r2": 0.692027377743253,
+        "lambda": 10.0
+      },
+      {
+        "holdout_r2": 0.6923548561052062,
+        "lambda": 100.0
+      },
+      {
+        "holdout_r2": 0.6940941712102866,
+        "lambda": 1000.0
+      },
+      {
+        "holdout_r2": 0.6472150484105283,
+        "lambda": 10000.0
+      }
+    ],
+    "trace": null
+  },
+  "git_dirty": false,
+  "git_sha": "06f3a3bb4999348a092dc9582d7b848a1526c0d9",
+  "host": "nid005045",
+  "index_kind": "seed",
+  "method": "ridge",
+  "metrics": {
+    "decoder_r2_floor": 0.5,
+    "fit_seconds": 47.24582600593567,
+    "n_features": 3005,
+    "n_params": 1503000,
+    "n_train_examples": 30000,
+    "n_val_examples": 5000,
+    "ridge_lambda": 1000.0,
+    "train_gene_space_r2": 0.7533410932730388,
+    "uses_x0": true,
+    "val_gene_space_r2": 0.6984257122292257
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": "24570385",
+  "task": "GRN-500",
+  "wall_time_s": 47.60059118270874
+}
