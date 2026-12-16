@@ -45,7 +45,7 @@ from latentflow.envs.grn_cache import graph_spec, load_or_build
 from latentflow.envs.grn_split import CompositionalSplit
 from latentflow.eval import make_grn_episodes, make_grn_target
 from latentflow.utils.config import load_config
-from latentflow.utils.results import anonymise_path, save_result
+from latentflow.utils.results import anonymise_path, save_result, task_label
 from latentflow.utils.seed import make_rng
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -174,14 +174,15 @@ def add_greedy_row(greedy: dict, start_mean: float) -> dict:
             "start_mean_agreement_abs": gap}
 
 
-def pool_shards(results_root, experiment, seed: int, n_episodes: int, eval_seed: int) -> dict:
+def pool_shards(results_root, experiment, seed: int, n_episodes: int, eval_seed: int,
+                cell: str = "GRN-500") -> dict:
     """Reassemble one graph seed's shards into the seed-level references.
 
     Refuses a partial set rather than averaging what is present: a reference row computed over
     whichever chunks happened to finish is a different measurement from the one it claims to be,
     and it would silently flatter or punish whichever episodes ran.
     """
-    folder = Path(results_root) / experiment / "GRN-500" / "references"
+    folder = Path(results_root) / experiment / cell / "references"
     rnd: dict[int, float] = {}
     best: dict[int, float] = {}
     start: dict[int, float] = {}
@@ -275,11 +276,12 @@ def main() -> int:
     eval_seed = int(protocol["validation_seed"])
 
     if args.pool:
-        pooled = pool_shards(args.results_root, args.experiment, args.seed, n_episodes, eval_seed)
+        pooled = pool_shards(args.results_root, args.experiment, args.seed, n_episodes,
+                             eval_seed, cell=task_label(cfg))
         for k, v in pooled["metrics"].items():
             print(f"  {k} = {v}")
-        save_result(args.results_root, args.experiment, "GRN-500", "references", args.seed,
-                    metrics=pooled["metrics"],
+        save_result(args.results_root, args.experiment, task_label(cfg), "references",
+                    args.seed, metrics=pooled["metrics"],
                     config={"task": args.task, "graph_seed": int(args.seed),
                             "validation_seed": eval_seed, "episode_set": "validation",
                             "episodes": n_episodes, "pooled_from": "shard_*.json"},
@@ -354,7 +356,9 @@ def main() -> int:
 
     stem = "seed" if chunk is None else "shard"
     index = args.seed if chunk is None else chunk_id(args.seed, chunk[0], chunk[1])
-    save_result(args.results_root, args.experiment, "GRN-500", "references", index, stem=stem,
+    # `task_label(cfg)`, never a literal: a reduced-size run must not file itself under the real
+    # task's directory, where a reader would take its numbers for GRN-500's.
+    save_result(args.results_root, args.experiment, task_label(cfg), "references", index, stem=stem,
                 metrics=metrics,
                 config={"task": args.task, "draws": args.draws, "episodes": len(episodes),
                         "validation_seed": eval_seed, "episode_set": "validation",

@@ -751,3 +751,73 @@ def test_requiring_and_disabling_the_graph_cache_is_refused_as_a_contradiction(t
         cwd=ROOT, capture_output=True, text=True, check=False)
     assert out.returncode == 2, out.stdout[-1500:] + out.stderr[-1500:]
     assert "opposite things" in out.stderr
+
+
+@requires_sergio
+def test_rank_fidelity_scores_the_reference_plans_through_the_real_cli(data_root, tmp_path):
+    """ESC-014 §1 item 2 end to end: reference record in, `rank_*` metrics out.
+
+    The wiring this checks is the join between two scripts. `scripts/esc014_references.py` writes
+    the plans and their true distances; `scripts/run.py --rank-fidelity` rebuilds the target and
+    the episodes from its own graph and scores those plans under its own world model. Each half has
+    unit tests; what no unit test covers is that the halves agree about which episodes they are
+    talking about, which is exactly the failure that would produce a full, well-formed, meaningless
+    table.
+    """
+    results_root = tmp_path / "r"
+    refs = subprocess.run(
+        [sys.executable, "scripts/esc014_references.py", "--task", "grn500", "--seed", "0",
+         "--episodes", "2", "--draws", "3", "--results-root", str(results_root),
+         "--experiment", "refs", *TASK, "protocol.validation_episodes=2"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert refs.returncode == 0, refs.stdout[-3000:] + refs.stderr[-3000:]
+    record = results_root / "refs/GRN-60/references/seed_0.json"
+    assert record.is_file(), refs.stdout[-2000:]
+
+    stored = json.loads(record.read_text())["extra"]["per_episode"]
+    assert len(stored["plans"]) == 2 and len(stored["plans"][0]) == 3
+
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "rankfid", "--task", "grn500",
+         "--method", "world_model", "--seed", "0", "--smoke", "--wm-steps", "20",
+         "--phase1-only", "--rank-fidelity", str(record),
+         "--data-root", str(data_root), "--results-root", str(results_root),
+         *TASK, "protocol.validation_episodes=2"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout[-4000:] + out.stderr[-3000:]
+
+    written = json.loads((results_root / "_smoke/rankfid/GRN-60/world_model/seed_0.json").read_text())
+    m = written["metrics"]
+    assert m["rank_n_episodes"] == 2
+    assert m["rank_n_plans_per_episode"] == 3
+    assert -1.0 <= m["rank_spearman_mean"] <= 1.0 or m["rank_spearman_mean"] != m["rank_spearman_mean"]
+    assert m["rank_top1_regret_mean"] >= 0.0
+    assert m["rank_top1_true_rank_under_random_choice"] == 1.0          # (3 - 1) / 2
+    per = written["extra"]["rank_fidelity"]
+    assert per["n_episodes_scored"] == 2
+    assert len(per["per_episode"]) == 2
+    # the start-distance agreement check must have actually run and passed
+    assert "start distances agree" in out.stdout
+
+
+@requires_sergio
+def test_rank_fidelity_refuses_a_record_from_another_seed_through_the_real_cli(data_root, tmp_path):
+    """The guard, exercised the way a tired operator would trip it: wrong seed on the command."""
+    results_root = tmp_path / "r2"
+    refs = subprocess.run(
+        [sys.executable, "scripts/esc014_references.py", "--task", "grn500", "--seed", "1",
+         "--episodes", "2", "--draws", "2", "--results-root", str(results_root),
+         "--experiment", "refs", *TASK, "protocol.validation_episodes=2"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert refs.returncode == 0, refs.stdout[-2000:] + refs.stderr[-2000:]
+
+    out = subprocess.run(
+        [sys.executable, "scripts/run.py", "--experiment", "rankfid2", "--task", "grn500",
+         "--method", "world_model", "--seed", "0", "--smoke", "--wm-steps", "20",
+         "--phase1-only", "--rank-fidelity",
+         str(results_root / "refs/GRN-60/references/seed_1.json"),
+         "--data-root", str(data_root), "--results-root", str(results_root),
+         *TASK, "protocol.validation_episodes=2"],
+        cwd=ROOT, capture_output=True, text=True, check=False)
+    assert out.returncode != 0
+    assert "graph seed 1" in out.stdout + out.stderr
