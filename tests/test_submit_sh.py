@@ -944,3 +944,71 @@ def test_no_template_reads_a_variable_before_the_line_that_defaults_it(name):
             f"{name} reads ${var} on line {earlier[0][0] + 1} but only resolves it on line "
             f"{def_line + 1}:\n    {earlier[0][1].strip()}\n  Under `set -u` that aborts the job "
             f"before anything of the run has happened.")
+
+
+# ------------------------------------------------------------------------------------------
+# D-55 (instruction 021 section 1): a tuning array has to be runnable at another budget
+# ------------------------------------------------------------------------------------------
+
+
+def test_a_tuning_array_passes_extra_overrides_through(tmp_path):
+    """D-55 re-runs the 20-configuration sweep at `protocol.tuning_budget_fraction=1.0`.
+
+    Without this passthrough the only two ways to do that were to edit the template -- which
+    changes the commit, and the prepared-graph cache key carries the commit (D-48(b)), so every
+    task of the array would then miss a graph that LUMI is not allowed to build (D-50/D-51) -- or
+    to hand-write the `sbatch --export` line, which is how array 24559623 filed twenty records
+    under `main1_tune_tune`.
+    """
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, dict(env, PHASE1="1"), "--cluster", "lumi", "tune", "main1", "grn500",
+              "world_model", "protocol.tuning_budget_fraction=1.0")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "OVR=protocol.tuning_budget_fraction=1.0" in line
+
+
+def test_a_tuning_array_with_no_overrides_still_exports_an_empty_OVR(tmp_path):
+    """`set -u` is on in both templates, so a merely-unset OVR kills every task of the array --
+    which is exactly how all ten tasks of job 24507423 died on an unbound SEED."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, dict(env, PHASE1="1"), "--cluster", "lumi", "tune", "main1", "grn500",
+              "world_model")
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert "OVR=" in line
+
+
+@pytest.mark.parametrize("template", ["slurm/lumi_tune_array.sbatch",
+                                      "slurm/fir_tune_array.sbatch"])
+def test_both_tuning_templates_put_the_overrides_after_every_flag(template):
+    """`scripts/run.py` reads bare key=value as a `nargs="*"` positional, and argparse cannot
+    resume one: a flag after them is read as another override and the run dies on an unknown key.
+    Both clusters, because a passthrough that works on one and is dropped on the other brings a
+    sweep back at the wrong budget with nothing in the record to say so."""
+    text = (REPO / template).read_text()
+    assert "$OVR" in text
+    line = next(ln for ln in text.splitlines() if "tune.config_index" in ln and "OVR" in ln)
+    assert line.rstrip().endswith("$OVR")
+    assert line.index("tune.config_index") < line.index("$OVR")
+
+
+def test_a_tuning_array_refuses_an_override_of_its_configuration_index(tmp_path):
+    """The array task id owns `tune.config_index`, and OVR is appended after it on the command
+    line, so an override would win: one `--array=0-19` would run the SAME configuration under
+    twenty seeds and every record would name the configuration the caller passed. Refused rather
+    than documented, because all twenty records would be well-formed."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, dict(env, PHASE1="1"), "--cluster", "lumi", "tune", "main1", "grn500",
+              "world_model", "tune.config_index=5")
+    assert res.returncode == 8
+    assert "array task id" in res.stderr
+    assert "STUB-SBATCH" not in res.stdout
+
+
+def test_the_configuration_index_refusal_also_catches_it_beside_another_override(tmp_path):
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, dict(env, PHASE1="1"), "--cluster", "lumi", "tune", "main1", "grn500",
+              "world_model", "protocol.tuning_budget_fraction=1.0 tune.config_index=5")
+    assert res.returncode == 8
+    assert "STUB-SBATCH" not in res.stdout
