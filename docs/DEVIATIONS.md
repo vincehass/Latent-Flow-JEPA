@@ -382,3 +382,176 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   drawn through the same split.
 - Approved by: ORCHESTRATOR instruction 015 §5, 2026-12-14 (ESC-009 part 3, D-46)
 - Paper text to update: `docs/PAPER_TODO.md` #38
+
+## DEV-011 — Norman 2019 holds 236 perturbations over 105 genes, not 287 over 112
+
+- Item / experiment: Main-5 (Perturb-seq prediction and planning), every row of it, and the stated
+  size of the Perturb-seq action space wherever the paper quotes it. Item M3.5.
+- Appendix says: `app:tasks`, Norman et al. 2019 is "~110k cells, 287 perturbations over 112 genes",
+  and the planning task is "choose <=2 of 112 genes (T=2)".
+- We do instead, and why: **the measured counts are used, and they are smaller.** Running the
+  appendix's four preprocessing steps over GSE133344's filtered barcode matrix
+  (`scripts/preprocess_norman.py`, 2026-12-15) gives, as printed by the script and stored in the
+  output's `provenance`:
+
+  | quantity | measured | appendix |
+  |---|---|---|
+  | cells after preprocessing | **111,445** | ~110k |
+  | perturbed genes | **105** | 112 |
+  | perturbations (conditions) | **236** | 287 |
+  | — singles | **105** | not stated |
+  | — doubles | **131** | not stated |
+  | control cells | **11,855** | not stated |
+  | cells dropped, no identity row | 223 | not stated |
+  | cells dropped, < 1,000 counts | **0** | — |
+
+  105 singles and 131 doubles are the counts Norman 2019 is normally cited with, so the measured
+  figures are not an artefact of this pipeline. The appendix's own wording narrows where its error
+  is: it says "287 perturbations (single genes and 131 two-gene combinations)", and **131 doubles is
+  exactly right** — it agrees with the file to the unit. So 287 implies 156 singles, where the file
+  has 105, and the discrepancy is entirely in the single-gene count and the gene count. The appendix's 287 is reproducible: GSE133344 holds
+  290 distinct `guide_identity` strings, 4 of which are pure negative controls, leaving **286**
+  non-control strings — 286 + 1 control class = 287. That count treats six replicate-suffixed labels
+  (`TGFBR2_IGDCC3__TGFBR2_IGDCC3_2`, `HOXC13_NegCtrl0__HOXC13_NegCtrl0_1`, and four more) as
+  conditions of their own rather than as a second guide against a gene pair already in the list.
+  Collapsing them, which is what makes a condition a *gene set*, gives 236. The appendix's "112
+  genes" is not reproducible from the file by any reading found: the nearest figure is 107 distinct
+  non-`NegCtrl` tokens, of which two are the digits `1` and `2` contributed by those same suffixes,
+  leaving 105 real gene symbols.
+
+  Nothing is reconciled to the appendix and no condition is synthesised to reach 287. The script
+  reports what it read, and `latentflow/envs/perturbseq.py` states the measured figures in its
+  docstring.
+
+  **Every figure in the table above is read from a committed record**, not from a terminal
+  (instruction 019 §1): `results/_smoke/norman-preprocess/Perturb-seq/preprocess/seed_0.json`,
+  written by `scripts/preprocess_norman.py` at `c40cf1f` with `git_dirty=false`. It also carries
+  the SHA-256 of each of the four GSE133344 files it read -- so the counts name the bytes they are
+  a function of, and if GEO ever reposts the series the digests stop matching instead of quietly
+  disagreeing -- together with the label census the paragraph below argues from (290 strings, 4
+  pure controls, 105 first-half tokens against 107 whole-label tokens) and the action-space size.
+  It is under `_smoke/` because it is a property of the dataset rather than a seeded measurement of
+  a method, so `latentflow/stats/aggregate.py` can never pick it up as a one-seed result.
+- Effect on any number or prediction: **no metric and no comparison changes.** Every method sees the
+  same 236 conditions, so equal treatment holds and P5's comparison is unaffected. What changes is
+  the stated size of the action space — "at most 2 of 105 genes" is 1 + 105 + 5,460 = **5,566** sets
+  of which 237 are measured, where the appendix's 112 genes would give 6,329 — and therefore the
+  denominator of any "fraction of the action space measured" sentence, and the retrieval task's
+  difficulty, which is slightly lower than pre-registered. The 0 cells dropped by the count filter
+  is also worth stating: GSE133344's *filtered* matrix is already above the threshold everywhere
+  (the minimum total count measured before filtering is **3,679**), so the appendix's first
+  preprocessing step is a no-op on this input rather than an unperformed step.
+- Approved by: **not yet** — raised by BUILD 2026-12-15 with report 030. This is a discrepancy in the
+  appendix's description of an external dataset, not a change of method, so BUILD has proceeded with
+  the measured counts rather than blocking; ORCHESTRATOR decides whether the appendix text is
+  corrected to 236/105 or whether 287/112 is defended by a different reading.
+- Paper text to update: `docs/PAPER_TODO.md` — `app:tasks`'s Perturb-seq sentence, and any later
+  sentence that quotes 112 genes or 287 perturbations.
+
+## DEV-012 — what DINO-WM is given that `app:impl` does not specify, and what cannot survive our encoder size
+
+- Item / experiment: Main-4 (`tab:robust`) only — `sec:experiments` says "DINO-WM on pixel tasks
+  only" and `app:experiments` excludes it from Main-1 explicitly. Item M3.5.
+- Appendix says: `sec:experiments` lists DINO-WM among the "external systems re-implemented at our
+  encoder size"; `app:impl` names the method-specific settings to tune for HWM, SIGReg, PLDM and
+  LatDiff and **does not name DINO-WM's**. So there is no stated grid for this row at all.
+- We do instead, and why: this is DEV-003's situation for a fifth baseline, and it has two parts.
+
+  **(i) The patch-token architecture is not reproduced.** DINO-WM's encoder is a frozen DINOv2
+  ViT-B/14 and its predictor a transformer over patch tokens plus action tokens. Our encoder is the
+  shared `ConvEncoder` of `tab:hparams` (64x64x3 -> one 128-D latent) and the predictor is the
+  shared 3x256 MLP — identical to every other method, which is what `prompts/BUILD.md` 4 requires
+  ("same ... encoder size ... for every method"). Giving DINO-WM a ViT over patches would give it a
+  different and far larger encoder than the eight methods it is compared with. The consequence must
+  be stated wherever the row is read: **this row tests DINO-WM's objective, not its architecture.**
+  What is reproduced is the objective — frozen encoder, no reconstruction, no EMA target, no
+  anti-collapse regulariser, CEM over learned dynamics — which is four of the paper's five
+  distinguishing properties.
+
+  **(ii) "Pre-trained" has no analogue here, and the substitute is not ruled.** DINOv2's features
+  come from self-distillation over ImageNet; a frozen encoder at our size must be frozen *from*
+  something. Two readings are implemented and selectable, and **BUILD has not picked one**:
+  `pretrain_then_freeze` (train the encoder for `pretrain_steps`, then freeze) and `random_frozen`
+  (freeze the random initialisation from step 0). Both are in the tuning grid, so the selection rule
+  chooses between them on validation like any other hyper-parameter rather than BUILD choosing by
+  taste.
+
+  One asymmetry is worth recording because it is not obvious: during a `pretrain_then_freeze`
+  warm-up the encoder is trainable, the target `f(o_T)` is stop-gradiented, and the objective has
+  **no anti-collapse term** — so those steps can be reduced by making every feature identical. This
+  is precisely the failure mode LF's InfoNCE and SIGReg's isotropy penalty exist to prevent, and
+  DINO-WM itself never faces it because its encoder is frozen throughout. `random_frozen` has no
+  such window. Whether a warm-up collapses is measurable with `effective_rank` on the frozen
+  features and **is not yet measured**, because Main-4 cannot run (ESC-015).
+- Effect on any number or prediction: **none yet — no DINO-WM run exists.** Main-4 is blocked on
+  ESC-015 (pixel Push-T is unsolvable as pre-registered), so every `tab:robust` cell is `\TBD`
+  including this row's. When it runs, the effect is on how the row may be *described*: a DINO-WM
+  column that underperforms cannot be read as evidence against pre-trained visual features, only
+  against this objective at this encoder size. Equal treatment holds — same encoder, same budget,
+  same 20-configuration grid, same data — so the comparison is valid as a comparison; it is the
+  attribution to DINO-WM-the-system that (i) limits.
+- Approved by: **not yet** — proposed by BUILD 2026-12-15 with report 030. ORCHESTRATOR decides
+  whether (i) is acceptable as a stated limitation or whether the row should be dropped as not
+  reproducible at our scale, which would be an E-5 scope change and Vincent's call.
+- Paper text to update: `docs/PAPER_TODO.md` #43.
+
+## DEV-013 — pixel Push-T uses its own block friction, because "a single pusher" and "one pusher cannot succeed" cannot both hold
+
+- Item / experiment: Main-4 (`tab:robust`, item M4.1) and E7 (P6, plan-dependent noise on pixel
+  Push-T) — every cell of both. PushT-2 (Main-3, E6) is **unchanged**.
+- Appendix says: `app:tasks`, pixel Push-T is "As PushT-2 with a single pusher and 64x64 RGB
+  observations"; and `app:tasks`, PushT-2 is "block mass 1.8 (one pusher cannot succeed in the step
+  budget)".
+- We do instead, and why: **pixel Push-T sets `block_frictionloss = 2.0` where PushT-2 sets 4.3.**
+  Nothing else differs: mass 1.8, `pusher_force` 4.0, horizon 16, both damping terms, the goal
+  annulus [0.13, 0.17] and the success radius 0.05 are PushT-2's, and
+  `scripts/calibrate_pusht_pixel.py::check_held_fixed` refuses to calibrate if any of them has
+  moved.
+
+  The two pre-registered sentences contradict each other on a task with exactly one pusher, which is
+  ESC-015. D-27 calibrated PushT-2's second sentence into the model deliberately, with Coulomb
+  friction 4.3 against a single pusher's force limit of 4.0, so that one pusher cannot move the
+  block *at all* rather than merely move it slowly. Measured: a single pusher driven straight into
+  the stem at full command for the whole horizon moved the block **0.00554** normalised units
+  against the **0.080** the nearest goal in the band needs, the scripted demonstrator succeeded on
+  **0 of 20** episodes, and so every cell of `tab:robust` would have been 0.00 for every method —
+  with the table's own metric ("the smallest demo count at which a method's SR CI overlaps LF-GFN's
+  5-demo SR") undefined when every CI is [0, 0].
+
+  **Vincent ruled on 2026-12-16** (ORCHESTRATOR instruction 019 §4, option (a) of the escalation):
+  keep one pusher and 64x64 RGB, recalibrate the friction. The value comes from D-27's own
+  procedure with one knob moved — `block_frictionloss` over {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5}, 60
+  episodes of best-of-96 search over perturbed reference plans at each, plus the scripted
+  demonstrator alone on 20 episodes at σ=0 — and the rule was fixed before the numbers: **the
+  largest value whose one-pusher best-of-96 SR reaches 0.5.** Measured
+  (`results/_smoke/pusht-calibration/PixelPushT/`, commit `c871ab9`, clean tree; the seven values
+  see the same 60 episodes and the same plan perturbations, because the search's generator is
+  consumed identically whatever the friction):
+
+  | `block_frictionloss` | 0.5 | 1.0 | 1.5 | **2.0** | 2.5 | 3.0 | 3.5 | 4.3 (PushT-2's) |
+  |---|---|---|---|---|---|---|---|---|
+  | one-pusher best-of-96 SR | 0.867 | 0.733 | 0.683 | **0.567** | 0.200 | 0.000 | 0.000 | 0.00 |
+  | scripted demonstrator SR (σ=0) | 0.200 | 0.250 | 0.450 | **0.500** | 0.250 | 0.000 | 0.000 | 0.00 |
+  | straight-push displacement | 0.258 | 0.221 | 0.185 | **0.149** | 0.113 | 0.077 | 0.040 | 0.00554 |
+
+  So **2.0**, and two things are worth printing beside it. First, it is the largest solvable value
+  and not the SR-maximising one: 0.5 scores 0.867, and choosing it would have bought an easier task
+  with physics further from PushT-2's. Second, the demonstrator's success rate **peaks at the same
+  value** — which is what BUILD had recommended selecting on in the escalation, precisely so that
+  the threshold is not tuned on the quantity the table reports, and the two rules agreeing means
+  nothing hangs on which was used. The straight-push row shows why the grid stops where it does:
+  3.0 already moves the block only 0.077 against the 0.080 the nearest goal needs, so the task is
+  force-limited there and no planner can rescue it.
+- Effect on any number or prediction: **no comparison within `tab:robust` or E7 is affected** —
+  every method, every noise level and every demonstration count sees the same environment, so equal
+  treatment holds exactly. What changes is what a cross-task comparison may claim: pixel Push-T is
+  no longer PushT-2 with a camera, so **a gap between the PushT-2 and pixel Push-T columns cannot be
+  attributed to observations alone**. No table in the paper currently makes that attribution, which
+  is why the escalation recommended this option; the paper must not start making it. P6's prediction
+  (plan-dependent noise hurts open-loop planners more) is within pixel Push-T and is unaffected.
+- Approved by: **Vincent, 2026-12-16**, ORCHESTRATOR instruction 019 §4, answering ESC-015.
+  Recorded as D-52.
+- Paper text to update: `docs/PAPER_TODO.md` #48 — `app:tasks`'s "As PushT-2 with a single pusher"
+  becomes "As PushT-2 with a single pusher and block friction recalibrated so one pusher can
+  succeed", with the value, the grid and the selection rule stated, and the attribution caveat
+  above printed wherever PushT-2 and pixel Push-T appear side by side.
