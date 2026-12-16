@@ -35,6 +35,8 @@ import numpy as np
 from latentflow.utils.seed import tuning_seed
 
 __all__ = [
+    "DECODER_R2_FLOOR",
+    "LATENT_RANK_FRACTION",
     "PLANNER_SELECTION",
     "PLANNER_SELECTION_METRIC",
     "PLANNER_SELECTION_TIEBREAK",
@@ -42,16 +44,20 @@ __all__ = [
     "SELECTION_METRIC",
     "WORLD_MODEL_SELECTION",
     "WORLD_MODEL_SELECTION_METRIC",
+    "NoEligibleConfiguration",
     "SelectionRule",
     "config_overrides",
     "grid_size",
+    "latent_floor_violations",
     "load_tuning_records",
+    "partition_by_latent_floor",
     "rule_from_records",
     "sample_configs",
     "sampler_seed",
     "scale_budget",
     "select_best",
     "select_best_by",
+    "select_world_model",
     "selection_is_degenerate",
     "tuning_seed",
 ]
@@ -88,6 +94,83 @@ class SelectionRule:
     maximise: bool = False
     tiebreak: str | None = None
     tiebreak_maximise: bool = False
+
+
+# ORCHESTRATOR instruction 018 section 4, item 2: the validity floor, applied BEFORE ranking.
+#
+# `val_end_point_relative` cannot tell a good fit from a collapsed encoder -- both score low -- so a
+# configuration is eligible to be selected only if its latent is alive on the validation set. Two
+# floors, both from the instruction and neither to be lowered:
+#
+#   effective rank of z_T  >=  LATENT_RANK_FRACTION * d   (>= 13 at d = 128)
+#   decoder gene-space R^2 >=  DECODER_R2_FLOOR
+#
+# They are floors on eligibility and not a second metric: among the eligible, the ranking is still
+# `val_end_point_relative` alone. If nothing is eligible the selection refuses rather than returning
+# the least-collapsed configuration, because "every configuration collapsed" is a result about the
+# objective and not a tie to be broken.
+LATENT_RANK_FRACTION = 0.1
+DECODER_R2_FLOOR = 0.5
+
+LATENT_FLOOR_KEYS = ("val_effective_rank", "val_decoder_r2", "val_latent_dim")
+
+
+def latent_floor_violations(record: dict) -> list[str]:
+    """Why this record fails the validity floor; empty means it is eligible.
+
+    A record that does not carry the diagnostics at all is a violation and not a pass: it was
+    written before the floor existed, so nothing is known about its latent, and treating "not
+    measured" as "fine" is how the withdrawn selection happened in the first place.
+    """
+    m = record.get("metrics") or {}
+    missing = [k for k in LATENT_FLOOR_KEYS if m.get(k) is None]
+    if missing:
+        return [(f"no latent diagnostics in the record ({', '.join(missing)} absent): it "
+                 f"predates the validity floor and has to be re-scored, not assumed eligible")]
+
+    out = []
+    d = int(m["val_latent_dim"])
+    floor = LATENT_RANK_FRACTION * d
+    rank = float(m["val_effective_rank"])
+    if not math.isfinite(rank) or rank < floor:
+        out.append(f"effective rank {rank:.3g} < {floor:.3g} (= {LATENT_RANK_FRACTION} x d, d={d})")
+    r2 = float(m["val_decoder_r2"])
+    if not math.isfinite(r2) or r2 < DECODER_R2_FLOOR:
+        out.append(f"decoder gene-space R^2 {r2:.3g} < {DECODER_R2_FLOOR}")
+    return out
+
+
+def partition_by_latent_floor(records: Iterable[dict]) -> tuple[list[dict], list[tuple[dict, list[str]]]]:
+    """`(eligible, [(record, reasons), ...])` under the validity floor."""
+    eligible, rejected = [], []
+    for r in records:
+        reasons = latent_floor_violations(r)
+        (eligible if not reasons else rejected).append(r if not reasons else (r, reasons))
+    return eligible, rejected
+
+
+class NoEligibleConfiguration(ValueError):
+    """Every configuration failed the validity floor, so there is nothing to select."""
+
+
+def select_world_model(records: Iterable[dict]) -> dict:
+    """The world-model selection: apply the validity floor, then rank the survivors on the metric.
+
+    Use this rather than `select_best_by(records, WORLD_MODEL_SELECTION)` for a phase-1 sweep. The
+    rule object still carries the metric and its direction; what it cannot carry is a filter, and a
+    filter applied by each caller is one each caller can forget.
+    """
+    rows = list(records)
+    eligible, rejected = partition_by_latent_floor(rows)
+    if not eligible:
+        detail = "; ".join(
+            f"config {(r.get('extra') or {}).get('tune', {}).get('config_index')}: {', '.join(why)}"
+            for r, why in rejected)
+        raise NoEligibleConfiguration(
+            f"all {len(rows)} configurations fail the validity floor, so none is eligible to be "
+            f"selected (instruction 018 section 4 item 2: do not lower the floors -- escalate). "
+            f"{detail}")
+    return select_best_by(eligible, WORLD_MODEL_SELECTION)
 
 
 WORLD_MODEL_SELECTION = SelectionRule(WORLD_MODEL_SELECTION_METRIC)

@@ -172,6 +172,20 @@ def test_phase_1_only_writes_the_world_model_metrics_and_builds_no_planner(data_
     assert m["val_end_point_relative"] == full["metrics"]["val_end_point_relative"]
     assert m["train_end_point_relative"] == full["metrics"]["train_end_point_relative"]
     assert m["wm_steps"] == full["metrics"]["wm_steps"] == 20
+    # The validity floor screens on these, and it screens the WHOLE sweep, so every phase-1 record
+    # has to carry them -- a record without them is ineligible by definition (instruction 018
+    # section 4, item 2, and `latent_floor_violations`). Asserted on a real run rather than on a
+    # fixture, because the fixtures fill the block in themselves and would not notice the runner
+    # failing to write it.
+    for required in ("val_effective_rank", "val_target_effective_rank", "val_decoder_r2",
+                     "val_latent_dim", "val_per_dim_std_min", "val_per_dim_std_median",
+                     "val_per_dim_std_max", "val_target_var", "val_target_sq_norm"):
+        assert required in m, f"{required} is missing from a phase-1 record"
+    assert m["val_latent_dim"] == len(rec["extra"]["val_per_dim_std"])
+    assert 1.0 <= m["val_effective_rank"] <= m["val_latent_dim"] + 1e-9
+    # the record carries both denominators, so an offset-driven selection stays visible after the
+    # fact: this is the comparison that identified the withdrawn configuration 3
+    assert m["val_target_var"] <= m["val_target_sq_norm"] + 1e-9
     # and not one planner or evaluation number, so none can be selected on
     for forbidden in ("distance_mean", "log_reward_mean", "tb_loss_final", "log_z_final",
                       "plan_seconds_median", "n_episodes", "phase2_seconds", "eval_seconds"):
@@ -195,6 +209,10 @@ def _minimal_selection(results_root: Path) -> None:
         "experiment": "e2e", "task": "grn500", "method": "world_model",
         "metric": "val_end_point_relative", "selected_config_index": 0, "selected_seed": 100,
         "selected_value": 0.0, "overrides": [],
+        # Instruction 018 section 4: a selection written before the validity floor is refused.
+        "validity_floor": {"rank_fraction": 0.1, "r2_floor": 0.5, "winner_effective_rank": 40.0,
+                           "winner_decoder_r2": 0.8, "winner_latent_dim": 128,
+                           "n_eligible": 20, "n_rejected": 0, "rejected": []},
     }, indent=2, sort_keys=True) + "\n")
 
 
@@ -374,6 +392,15 @@ def _write_selection(results_root: Path, phase1: dict) -> Path:
         "selected_seed": phase1["seed"],
         "selected_value": phase1["metrics"].get("val_end_point_relative", 0.0),
         "overrides": config_overrides(tune["chosen"]),
+        # Taken from the phase-1 record this selection is of, rather than invented, so that the
+        # fixture is what `scripts/select_config.py` would really have written for that run
+        # (instruction 018 section 4).
+        "validity_floor": {
+            "rank_fraction": 0.1, "r2_floor": 0.5,
+            "winner_effective_rank": phase1["metrics"].get("val_effective_rank"),
+            "winner_decoder_r2": phase1["metrics"].get("val_decoder_r2"),
+            "winner_latent_dim": phase1["metrics"].get("val_latent_dim"),
+            "n_eligible": 1, "n_rejected": 0, "rejected": []},
     }, indent=2, sort_keys=True) + "\n")
     return path
 

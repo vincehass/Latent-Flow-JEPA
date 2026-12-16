@@ -35,11 +35,32 @@ def peak_rss_mb() -> float:
     return raw / (1024**2) if os.uname().sysname == "Darwin" else raw / 1024
 
 
+# The directory a run writes its OWN output into, excluded from the dirty flag below.
+#
+# `git_dirty` answers one question: was the code that produced this record committed? A result
+# JSON is not code, it is the answer. Counting it made a sweep dirty its own tree *while it ran*:
+# LUMI array 24563433 wrote `results/main1_tune/.../seed_1xx.json`, which are tracked files, so by
+# the time its last two array tasks reached the front of the queue `git status` was no longer
+# empty, the prepared-graph cache key (which carries `[sha, dirty]`) changed from d1f4a4905696 to
+# 7e497aa3e11b, and both tasks died on `--require-graph-cache` with no prepared graph. Eighteen
+# tasks of the same array, from the same commit, had just used the other key successfully.
+#
+# Narrowing this changes no key that has ever been used for a real run: on a fully clean tree both
+# the old and the new spelling return False, so every cached graph and checkpoint keeps its key.
+# What it changes is the case that previously *failed*. The clean-tree rule for final runs
+# (PROTOCOL line 77) is untouched -- a code change still shows, which is what the rule is about.
+RESULTS_DIR_FOR_DIRT = "results"
+
+
 def git_state(repo: str | Path = ".") -> tuple[str, bool]:
     try:
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
-        dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"],
-                                             cwd=repo, text=True).strip())
+        # `:/` is the top of the tree, so the answer does not depend on which subdirectory the
+        # caller happens to be in, and `:(exclude,top)results` drops the run's own output.
+        dirty = bool(subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no",
+             "--", ":/", f":(exclude,top){RESULTS_DIR_FOR_DIRT}"],
+            cwd=repo, text=True).strip())
     except (subprocess.CalledProcessError, FileNotFoundError):
         return "unknown", True
     return sha, dirty

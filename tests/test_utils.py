@@ -302,3 +302,97 @@ def test_masking_the_allocation_name_does_not_eat_a_directory_that_merely_starts
     assert anonymise_path("/data/project/defaults") == "/data/project/defaults"
     # nor a name that merely *contains* the shape: the tag has to begin the segment
     assert anonymise_path("/results/grn500/edge-def-x.npy") == "/results/grn500/edge-def-x.npy"
+
+
+def _throwaway_repo(tmp_path):
+    """A real git repository with one code file and one committed result, clean at HEAD."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    (repo / "results" / "e" / "T" / "m").mkdir(parents=True)
+    (repo / "latentflow").mkdir()
+    (repo / "latentflow" / "a.py").write_text("x = 1\n")
+    (repo / "results" / "e" / "T" / "m" / "seed_0.json").write_text('{"seed": 0}\n')
+    for cmd in (["init", "-q", "."], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True)
+    return repo
+
+
+def test_a_run_writing_its_own_results_does_not_make_the_tree_dirty(tmp_path):
+    """LUMI array 24563433: a sweep dirtied its own tree mid-flight and lost its cache key.
+
+    Eighteen of twenty array tasks started while the tree was clean, prepared-graph key
+    `d1f4a4905696`, and succeeded. Writing their records modified tracked files under `results/`,
+    so by the time tasks 18 and 19 reached the front of the queue `git status` was non-empty, the
+    key became `7e497aa3e11b` -- a key no graph was ever prepared for -- and both died on
+    `--require-graph-cache`. Same commit, same configuration grid, same twenty seeds; the only
+    thing that differed was how long they waited in the queue.
+
+    `git_dirty` answers "was the code that produced this committed". A result JSON is the answer,
+    not the code, so it does not count.
+    """
+    from latentflow.utils.results import git_state
+
+    repo = _throwaway_repo(tmp_path)
+    assert git_state(repo)[1] is False, "fixture is not clean"
+
+    (repo / "results" / "e" / "T" / "m" / "seed_0.json").write_text('{"seed": 0, "n": 2}\n')
+    assert git_state(repo)[1] is False, (
+        "a run's own output made the tree dirty, which is what broke array 24563433")
+
+
+def test_a_code_change_still_makes_the_tree_dirty(tmp_path):
+    """The narrowing is to `results/` alone: the clean-tree rule for final runs is the point."""
+    from latentflow.utils.results import git_state
+
+    repo = _throwaway_repo(tmp_path)
+    (repo / "latentflow" / "a.py").write_text("x = 2\n")
+    assert git_state(repo)[1] is True
+
+
+def test_a_code_change_shows_even_when_results_changed_too(tmp_path):
+    """The exclusion must not swallow a real change that happens to share the diff."""
+    from latentflow.utils.results import git_state
+
+    repo = _throwaway_repo(tmp_path)
+    (repo / "latentflow" / "a.py").write_text("x = 2\n")
+    (repo / "results" / "e" / "T" / "m" / "seed_0.json").write_text('{"seed": 0, "n": 2}\n')
+    assert git_state(repo)[1] is True
+
+
+def test_staged_results_are_excluded_too_not_just_unstaged(tmp_path):
+    """`git add results/` happens between a run and its commit, and must not flip the flag."""
+    import subprocess
+
+    from latentflow.utils.results import git_state
+
+    repo = _throwaway_repo(tmp_path)
+    (repo / "results" / "e" / "T" / "m" / "seed_1.json").write_text('{"seed": 1}\n')
+    subprocess.run(["git", "add", "-A", "results"], cwd=repo, check=True)
+    assert git_state(repo)[1] is False
+
+
+def test_the_dirty_flag_is_read_from_the_top_of_the_tree_not_the_working_subdirectory(tmp_path):
+    """`:/` and `exclude,top`: the answer cannot depend on which directory a runner was started in.
+
+    Without the `top` magic the exclusion is resolved against the caller's subdirectory, so a run
+    launched from `latentflow/` would exclude `latentflow/results` -- which does not exist -- and
+    count the real one.
+    """
+    from latentflow.utils.results import git_state
+
+    repo = _throwaway_repo(tmp_path)
+    (repo / "results" / "e" / "T" / "m" / "seed_0.json").write_text('{"seed": 0, "n": 2}\n')
+    assert git_state(repo / "latentflow")[1] is False
+    (repo / "latentflow" / "a.py").write_text("x = 2\n")
+    assert git_state(repo / "latentflow")[1] is True
+
+
+def test_a_tree_that_is_not_a_repository_is_reported_dirty(tmp_path):
+    """Unchanged behaviour, pinned: "cannot tell" is never "clean"."""
+    from latentflow.utils.results import git_state
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert git_state(plain) == ("unknown", True)

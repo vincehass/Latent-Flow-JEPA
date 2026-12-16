@@ -28,10 +28,14 @@ ROOT = Path(__file__).resolve().parents[1]
 from latentflow.utils.config import load_config
 from latentflow.utils.results import task_label
 from latentflow.utils.tuning import (
+    DECODER_R2_FLOOR,
+    LATENT_RANK_FRACTION,
     PLANNER_SELECTION_METRIC,
+    WORLD_MODEL_SELECTION_METRIC,
     config_overrides,
     load_tuning_records,
     non_finite_records,
+    partition_by_latent_floor,
     rule_from_records,
     sample_configs,
     sampler_seed,
@@ -156,6 +160,32 @@ def main() -> None:
             f"a planner block selected on a phase-1 metric. See ESC-008; fix the metric or the "
             f"search space, do not select.")
 
+    # The validity floor (instruction 018 section 4, item 2) applies to the PHASE-1 selection only:
+    # a planner sweep ranks on an episode success rate and the world model is frozen across it, so
+    # there is no per-configuration latent to screen. Applied here, before ranking, and the rejected
+    # configurations are printed -- a floor that silently removes 19 of 20 would otherwise look
+    # exactly like a sweep that went well.
+    if rule.metric == WORLD_MODEL_SELECTION_METRIC:
+        eligible, rejected = partition_by_latent_floor(records)
+        if rejected:
+            print(f"\nvalidity floor: {len(rejected)} of {len(records)} configurations are not "
+                  f"eligible (effective rank >= {LATENT_RANK_FRACTION} x d and decoder gene-space "
+                  f"R^2 >= {DECODER_R2_FLOOR}):")
+            for r, why in sorted(rejected, key=lambda t: (
+                    ((t[0].get("extra") or {}).get("tune") or {}).get("config_index") or -1)):
+                idx = ((r.get("extra") or {}).get("tune") or {}).get("config_index")
+                print(f"  config {idx}: {'; '.join(why)}")
+        if not eligible:
+            raise SystemExit(
+                f"\nall {len(records)} configurations fail the validity floor, so none is eligible "
+                f"to be selected. Instruction 018 section 4 item 2: do not lower the floors -- "
+                f"this is an escalation. A low {metric} with a collapsed latent is what the floor "
+                f"exists to catch, and selecting the least-collapsed configuration would put the "
+                f"same defect back into every downstream run.")
+        print(f"validity floor: {len(eligible)} of {len(records)} eligible; ranking those on "
+              f"{metric}")
+        records = eligible
+
     best = select_best_by(records, rule)
     chosen = ((best.get("extra") or {}).get("tune") or {}).get("chosen", {})
     print(f"\nselected: config "
@@ -183,6 +213,23 @@ def main() -> None:
            "world_model_git_sha": best.get("git_sha"),
            "git_shas_in_sweep": sorted({str(r.get("git_sha")) for r in records}),
            "overrides": config_overrides(chosen)}
+    if rule.metric == WORLD_MODEL_SELECTION_METRIC:
+        # Stamped so that a planner sweep can tell a post-floor selection from a pre-floor one.
+        # `results/main1_tune/GRN-500/world_model/selected.json` on main is the WITHDRAWN
+        # selection (config 3, 6.30e-05, chosen under the second-moment metric), and it is a file
+        # `run.py` would read and use without complaint. The absence of this block is what makes
+        # it refuse instead -- see `load_world_model_selection`.
+        bw = best["metrics"]
+        out["validity_floor"] = {
+            "rank_fraction": LATENT_RANK_FRACTION, "r2_floor": DECODER_R2_FLOOR,
+            "winner_effective_rank": bw.get("val_effective_rank"),
+            "winner_decoder_r2": bw.get("val_decoder_r2"),
+            "winner_latent_dim": bw.get("val_latent_dim"),
+            "n_eligible": len(records), "n_rejected": len(rejected),
+            "rejected": [
+                {"config_index": ((r.get("extra") or {}).get("tune") or {}).get("config_index"),
+                 "reasons": why} for r, why in rejected],
+        }
     if len(out["git_shas_in_sweep"]) > 1:
         print(f"\nWARNING: this sweep's {len(records)} runs span "
               f"{len(out['git_shas_in_sweep'])} commits: {out['git_shas_in_sweep']}. The "

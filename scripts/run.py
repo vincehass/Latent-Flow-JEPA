@@ -47,7 +47,12 @@ from latentflow.eval.timing import (
     device_report,
     time_planning_calls,
 )
-from latentflow.models import WMTrainConfig, end_point_metrics, train_world_model
+from latentflow.models import (
+    WMTrainConfig,
+    end_point_metrics,
+    latent_health,
+    train_world_model,
+)
 from latentflow.models.world_model import (
     WorldModel,
     WorldModelConfig,
@@ -654,6 +659,17 @@ def main() -> None:
         return v, end_point_metrics(model, train_data, wm_cfg.batch_size,
                                     wm_cfg.eval_batches, device)
 
+    def measure_latent():
+        """The collapse diagnostics the validity floor screens on (instruction 018 section 4).
+
+        On the validation split, like the selection metric itself. Returns None when there is no
+        validation split, which `latent_floor_violations` reads as "not eligible" rather than as
+        "fine" -- the floor is not satisfiable without the measurement.
+        """
+        if not has_val:
+            return None
+        return latent_health(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+
     if cached is not None:
         stage(f"phase 1: loaded from the world-model cache, key {wm_key[:12]} "
               f"({cached.get('steps')} steps trained elsewhere)")
@@ -711,15 +727,32 @@ def main() -> None:
     # planner metric that a selection rule could reach for. It is also most of the saving, since
     # phase 2 and the 100 episodes are skipped for every one of the sweep's configurations.
     if args.phase1_only:
+        # The validity floor needs these in EVERY phase-1 record, not only in the selected one:
+        # `partition_by_latent_floor` screens the whole sweep, and a record without them is
+        # ineligible by definition (instruction 018 section 4, item 2).
+        health = measure_latent()
         metrics = {
             **({"val_end_point": val["end_point"],
-                "val_end_point_relative": val["end_point_relative"]} if val else {}),
+                "val_end_point_relative": val["end_point_relative"],
+                "val_target_sq_norm": val["target_sq_norm"],
+                "val_target_var": val["target_var"]} if val else {}),
+            **({"val_effective_rank": health["effective_rank"],
+                "val_target_effective_rank": health["target_effective_rank"],
+                "val_decoder_r2": health["decoder_r2"],
+                "val_decoder_r2_rollout": health["decoder_r2_rollout"],
+                "val_latent_dim": health["latent_dim"],
+                "val_per_dim_std_min": health["per_dim_std_min"],
+                "val_per_dim_std_median": health["per_dim_std_median"],
+                "val_per_dim_std_max": health["per_dim_std_max"]} if health else {}),
             "train_end_point": train_ep["end_point"],
             "train_end_point_relative": train_ep["end_point_relative"],
             "wm_train_seconds": wm_seconds, "wm_steps": wm_out["steps"],
             "n_train_examples": len(train_data), "n_val_examples": len(val_data),
         }
         extra = {"device_report": device_report({"world_model": model}), "phase1_only": True,
+                 # The full per-dimension std vector, so a collapse can be read dimension by
+                 # dimension rather than only through its summary.
+                 **({"val_per_dim_std": health["per_dim_std"]} if health else {}),
                  "wm_history_tail": wm_out["history"][-5:],
                  "graph_cache": {"key": graph_cache_key(gspec), "hit": graph_hit,
                                  "spec": gspec},

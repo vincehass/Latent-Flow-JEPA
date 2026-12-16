@@ -45,7 +45,7 @@ None of this changes a projection in the table above: 1.373 GPU-h a seed is the 
 
 **D-1 moved the timing GPU** from Fir's H100 to **one AMD MI250X GCD on LUMI**, so this is the rate
 the budget is planned against and the H100 section above is the cross-check D-1 keeps. Allocation:
-`project_<id>` (git-ignored `slurm/lumi.env.local`), **100,000 GPU-h, 0 used** as of 2026-12-14.
+`project_<id>` (git-ignored `slurm/lumi.env.local`), **100,000 GPU-h, 166 used (0.2 %)** as of 2026-12-16 18:41 (`lumi-allocations`). It was 0 used on 2026-12-14; the 166 is the LF-Shoot finals, the Main-1/Main-2 world-model work and the four world-model tuning arrays of report 032. Storage 3 of 300,000 TB-h.
 
 Four clean LF-GFN records at `9480c43`: `results/_smoke/lumi-gpu-cost-probe/grn500/lf_gfn/seed_0.json`
 and `…-probe-r3/-r4/-r5/…`. Four and not one because the first two disagreed by half on the phase-1
@@ -167,8 +167,9 @@ remaining experiments therefore divide cleanly, and the table below is marked ac
   overstate E6 by four orders of magnitude. Those cells stay `\TBD` until their tasks exist
   (M3.5 and M2.4 are the blockers, not the probe).
 
-**The allocation is not the constraint.** 100,000 GPU-h, 0 used. Main-1 at 50.2 GPU-h is 0.05 % of
-it, and even the appendix's 3,240-GPU-h stated subtotal would be 3.2 %. The constraint on this
+**The allocation is not the constraint.** 100,000 GPU-h, **166 used (0.2 %)** as of 2026-12-16.
+Main-1 at 50.2 GPU-h is 0.05 % of it, and even the appendix's 3,240-GPU-h stated subtotal would be
+3.2 %. The constraint on this
 project was never the size of the allocation — it was Fir's queue, which is what ESC-011 moved.
 
 The `Planned on the GCD` column is the measured projection. A cell is a number only where a probe
@@ -263,3 +264,30 @@ the pilot's code and its recorded commit.
 So the evaluation set waits for one of: the pilot having started, `build/M2.1-baselines` being
 merged to `main`, or a second clone. Nothing is lost -- it is 21.6 CPU-h of CPU-only work due
 Sat 26 -- but it must not be started by switching the clone's branch underneath a queued GPU job.
+
+## World-model tuning, Main-1 / GRN-500: what the re-selection actually cost (report 032)
+
+Four LUMI arrays, 2026-12-15 and 2026-12-16, 20 configurations of `world_model` on GRN-500 at the
+half tuning budget (10,000 phase-1 steps). Charged against the 100,000 GPU-h allocation.
+
+| array | tasks | GCD-h | what it bought |
+|---|---|---|---|
+| 24558922 | 20, all FAILED | 0.083 | nothing: no prepared graph for seed 100 at the new commit's cache key (D-48(b)). Fixed by preparing it on Fir (job 11136836, 00:01:24 CPU) and copying it over |
+| 24559623 | 20 COMPLETED | 0.838 | the sweep, written to `main1_tune_tune` — `slurm/lumi_tune_array.sbatch` appends `_tune` to `EXP` itself. Not reusable as records; `experiment` is a field inside each one |
+| 24563433 | 18 COMPLETED, 2 FAILED | 0.121 | 18 of the 20 kept records. The 2 failures are D-54 |
+| 24563555 | 2 COMPLETED | 0.013 | the last 2 records, re-run from a clean tree |
+| **total** | | **1.055** | 20 records at `863edce` |
+
+**The second array is the only real waste, and it is 0.838 GCD-h.** Arrays 3 and 4 cost a tenth of
+that between them because phase 1 came from the world-model cache — 13 to 29 s a task against 124 to
+138 s — which is also the measurement that says the cache works across arrays at one commit.
+
+Two rate notes for anyone re-planning from `sacct`:
+
+* `AllocTRES` reports `billing=14,cpu=14` against the templates' `--cpus-per-task=7`. That is **not**
+  a doubled allocation: LUMI counts hardware threads and 7 physical cores is 14 threads, one eighth
+  of the node's 56 allocatable cores. D-49(b) holds. `ReqTRES` shows the 7.
+* A phase-1-only tuning task at 10,000 steps is **124–138 s** on one MI250X GCD when it trains, and
+  **13–29 s** when the cache serves it. The full 20,000-step phase 1 a final run needs is therefore
+  about **4.2 GCD-min**, so re-running this sweep at full budget would cost **≈ 1.4 GCD-h** — the
+  figure ESC-016 quotes for option 1.

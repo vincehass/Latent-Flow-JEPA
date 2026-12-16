@@ -2,6 +2,93 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [OPEN]
+- Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_032_instruction-018-4.md`
+- Trigger: **E-5** — resolving this changes a pre-registered decision rule (where the validity floor
+  is applied) or a pre-registered element (the world-model objective), and either is Vincent's.
+  Raised because D-53(b) and instruction 018 §4 item 2 say so in as many words: "If no
+  configuration is eligible, refuse to select and escalate. Don't lower the floors." BUILD has
+  refused and is not proposing a floor.
+- What is blocked: the **Main-1 world-model selection**, and with it everything D-53 withdrew and
+  everything instruction 018 §5 holds — the five LF planner sweeps, LF-Shoot's ten finals, 018 §2
+  (baseline tuning) and 018 §3 (Main-2). In instruction 020's queue that is items 3 and 4, and 5–7
+  and 10–11 behind them. Items 2, 8, 9 and 12 do not depend on it and continue.
+- Not blocked, and worth saying: this is **not** a re-run that changed a conclusion. The refusal is
+  what the committed code does with the committed records; `scripts/select_config.py` prints the
+  twenty rejections and exits non-zero. `results/main1_tune/GRN-500/world_model/selected.json` has
+  been **deleted**, so the gate at `slurm/submit.sh:249` and `scripts/run.py` now refuses every
+  planner sweep for want of a selection, rather than reading the withdrawn config 3.
+
+### The measurement
+Twenty configurations, world_model / GRN-500, seeds 100–119, LUMI arrays 24563433 and 24563555, all
+at commit `863edce` with `git_dirty=false`, torch `2.13.0+rocm7.2.lumi.aif.20261203164655` in the pinned LAIF container, phase 1 at the
+half tuning budget (10,000 steps) that `app:common` specifies. The floor needs rank ≥ 0.1·d = 12.8 at
+d = 128 **and** decoder gene-space R² ≥ 0.5.
+
+| | eligible | failed rank | failed decoder R² | failed both |
+|---|---|---|---|---|
+| of 20 | **0** | 17 | **20** | 17 |
+
+**Every configuration fails on the decoder.** The best decoder R² in the sweep is **0.238** (config 7)
+against a floor of 0.5; the next are 0.224 (16), 0.181 (19), 0.168 (0). Four are negative — a linear
+decoder on that latent predicts gene expression worse than the training mean does. Only three clear
+the rank floor (config 2 at 18.72, 16 at 15.82, 0 at 15.34), and all three fail the decoder.
+
+The 12.8-versus-13 reading of "≥ 0.1·d (≥ 13 at d = 128)" changes nothing: the one configuration
+near the line, config 5, measures **12.7827**, below both. No verdict in this entry turns on it.
+
+**What the floor caught is exactly what it was written for.** The best configuration on the ranking
+metric — config 4, `val_end_point_relative` = 0.2964, which would have been selected — has effective
+rank **4.50** and decoder R² **−0.0365**: a latent whose linear decoder is worse than the training
+mean. Ranked on the metric alone the sweep would have returned one of the most collapsed latents in
+it. D-53(a) also checks out on its own terms: config 3, the withdrawn winner, is now **last of 20**
+at 1.5349 under the variance-normalised metric, having scored 6.3e-05 under the second-moment one.
+
+**And there is a second collapse the floor does not look at: the EMA target's own.**
+`val_target_effective_rank` is the effective rank of the target latent `y`, so it is a property of
+each configuration and not of the data, and it ranges over the sweep from **1.17** (config 3) to
+**46.64** (config 16). In **all 20** configurations the predicted latent's rank is strictly below its
+own target's. This matters for the ranking metric, because `val_end_point_relative` divides by that
+target's variance: a configuration whose target has collapsed to near-constant is being scored on how
+well it predicts an easy target. Config 4, the would-be winner, has a target of rank **5.94**; the
+four configurations with the healthiest targets (16 at 46.64, 0 at 45.39, 2 at 28.99, 5 at 24.15) are
+exactly the ones that come closest to the rank floor — and they place **13th, 12th, 6th and 8th** of
+20 on the metric. The relationship is not monotone in either direction, and BUILD is not claiming it
+is: Spearman over all 20 is **−0.27 (p = 0.25)**, i.e. nothing. What the ordering does show is where
+the metric's optimum sits. All five of the top places have targets of rank **4.60 to 8.84** —
+partially collapsed — while both ends do worse: the two healthiest targets place 12th and 13th, and
+the most collapsed of all, config 3 at rank 1.17, places last, because a target that is constant to
+floating point blows the denominator up instead of down. A metric whose best scores come from the
+middle of a collapse axis is not ordering the thing it is meant to order. D-53(b)'s floor on `z_T` catches part of this; whether the floor should also apply to the
+target is a question BUILD is raising, not answering.
+
+### The one thing BUILD cannot answer, and will not assume
+The floor is specified against the **tuning** sweep, which runs at **half** budget by protocol
+(10,000 of 20,000 steps). Whether a full-budget world model clears R² ≥ 0.5 is **not measured**, and
+BUILD is not going to guess it from a half-budget number. The two readings lead to opposite work:
+
+- **A budget artefact.** Then the fix is procedural — select at full budget, or apply the floor to
+  the finals rather than the sweep — and the Latent Flow objective is fine.
+- **A specification problem.** Then no amount of budget helps, and the world-model objective or the
+  decoder read-out has to change before any Main-1 number means anything. That is a change to a
+  pre-registered element, so it is E-5 and Vincent's alone.
+
+A full-budget probe at the three configurations with the highest decoder R² costs about 15 GCD-min
+and would separate these. **BUILD is running it as an instruction 020 item 2 diagnostic** and will
+report the numbers under `results/_smoke/` where they can never be aggregated; they do not change
+this refusal either way, and BUILD is not selecting on them.
+
+### What is needed, exactly
+One of:
+1. **Rule that the floor applies at full budget**, and say whether the half-budget sweep is then
+   ranked on the metric alone, or re-run at full budget (20 configs × ~4.2 GCD-min ≈ 1.4 GCD-h).
+2. **Change the world-model objective or the decoder read-out** — E-5, a pre-registered element,
+   and it invalidates every world-model number so far.
+3. Something else. **Not** a lower floor: D-53 forbids it and BUILD is not asking for one.
+
+Until one of these lands, `tab:grn`'s 50 LF cells and `tab:cipe` stay `\TBD`. G2 is Sun 3 Jan and
+instruction 020 item 11 (E10) is the largest single item behind this one, so the date matters.
+- Answer (Vincent, date):
 ## ESC-015 — pixel Push-T is unsolvable as pre-registered: "a single pusher" contradicts PushT-2's calibration, and every cell of `tab:robust` is 0.00  [CLOSED]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_030_m3.5.md`
 - Numbered 015 and not 013: ESC-013 and ESC-014 were raised the same day on branch
@@ -114,7 +201,7 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 
 ## ESC-014 — Every LF planner configuration scores a validation success rate of 0, so the pre-registered selection rule distinguishes none of them  [OPEN]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`
-- Trigger: E-2 (a pre-registered quantity cannot be produced as specified).
+- Trigger: **E-5** (a pre-registered decision rule cannot be applied as specified). *Corrected 2026-12-16, report 032: this entry was raised as "E-2 (a pre-registered quantity cannot be produced as specified)". `PROTOCOL.md` line 97 makes E-2 cluster allocation; the gloss was right and the number was wrong. Nothing about the entry's content or its answer changes.*
 - What is blocked: the **selection** of LF-GFN, LF-GFN-⊗, LF-Joint and LF-CEM, and therefore their
   Main-1 final runs — 40 of the 50 LF runs in `tab:grn`. LF-Shoot has a single configuration, so its
   selection is well defined whatever the metric says; its ten final runs are running (job 24507423).
@@ -190,8 +277,10 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
 
 ## ESC-013 — The four external baselines cannot be tuned: the shared world-model selection both breaks them and, applied, would give them our intervention-information term  [OPEN]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`
-- Trigger: E-2 (a pre-registered quantity cannot be produced as specified) and, if answered the
-  obvious way, E-5 (a pre-registered element would change).
+- Trigger: **E-5** (a pre-registered element would change if this is answered the obvious way).
+  *Corrected 2026-12-16, report 032: raised as "E-2 ... and, if answered the obvious way, E-5".
+  `PROTOCOL.md` line 97 makes E-2 cluster allocation, so only the E-5 half was ever right. Content
+  and answer unchanged.*
 - What is blocked: **68 of Main-1's 105 tuning runs** — every configuration of HWM, SIGReg-WM,
   PLDM and LatDiff — and therefore the four baseline rows of `tab:grn`. The Main-1 world-model
   sweep and the five LF planner sweeps are **not** blocked and are running.

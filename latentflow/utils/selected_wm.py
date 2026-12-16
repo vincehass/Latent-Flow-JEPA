@@ -52,6 +52,7 @@ class WorldModelSelection:
     value: float
     overrides: tuple[str, ...]
     source: str
+    validity_floor: dict
 
     @property
     def for_spec(self) -> int:
@@ -93,6 +94,14 @@ def load_world_model_selection(results_root: str | Path, experiment: str, task_l
             f"{path} has no selected_config_index/selected_seed. It was written before "
             f"instruction 015 4; re-run scripts/select_config.py so the file names the seed whose "
             f"world model is meant, rather than leaving a planner sweep to guess it.")
+    if record.get("validity_floor") is None:
+        raise ValueError(
+            f"{path} was written before the validity floor existed (no `validity_floor` block), so "
+            f"it is a selection made on the WITHDRAWN second-moment metric and possibly on a "
+            f"collapsed world model. Instruction 018 section 4 and D-53 withdrew that selection: "
+            f"re-run the --phase1-only sweep at a commit that records the latent diagnostics and "
+            f"re-select. Do not hand-add the block to this file -- the diagnostics it needs were "
+            f"never measured, and 'not measured' is not 'eligible'.")
     if int(seed) != TUNING_SEED_BASE + int(index):
         raise ValueError(
             f"{path} says configuration {index} ran at seed {seed}, but configuration j runs at "
@@ -102,7 +111,8 @@ def load_world_model_selection(results_root: str | Path, experiment: str, task_l
         experiment=str(record.get("experiment", experiment)), task=str(record["task"]),
         config_index=int(index), seed=int(seed), metric=str(record.get("metric", "")),
         value=float(record.get("selected_value", float("nan"))),
-        overrides=tuple(str(o) for o in record.get("overrides", ())), source=str(path))
+        overrides=tuple(str(o) for o in record.get("overrides", ())), source=str(path),
+        validity_floor=dict(record["validity_floor"]))
 
 
 def refuse_hand_typed_world_model_overrides(overrides) -> None:

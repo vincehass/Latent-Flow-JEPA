@@ -26,7 +26,14 @@ def write_selected(root, *, task="grn500", method=WORLD_MODEL_SWEEP_METHOD, inde
                    drop=()):
     payload = {"experiment": experiment, "task": task, "method": method,
                "metric": "val_end_point_relative", "selected_config_index": index,
-               "selected_seed": seed, "selected_value": 0.25, "overrides": list(overrides)}
+               "selected_seed": seed, "selected_value": 0.25, "overrides": list(overrides),
+               # Instruction 018 section 4: a selection written before the validity floor is
+               # refused, so the fixture carries the block a post-floor selection has. Its absence
+               # has its own test below.
+               "validity_floor": {"rank_fraction": 0.1, "r2_floor": 0.5,
+                                  "winner_effective_rank": 42.0, "winner_decoder_r2": 0.81,
+                                  "winner_latent_dim": 128, "n_eligible": 20, "n_rejected": 0,
+                                  "rejected": []}}
     for key in drop:
         payload.pop(key, None)
     path = selected_path(root, experiment, label, method)
@@ -118,3 +125,38 @@ def test_every_planner_configuration_shares_one_key_when_it_uses_the_selected_se
     assert keys == {cache_key(_spec(103))}
     # and it is NOT any of the planner configurations' own seeds
     assert keys.isdisjoint({cache_key(_spec(s)) for s in (101, 102)})
+
+
+def test_a_selection_written_before_the_validity_floor_is_refused(tmp_path):
+    """The withdrawn Main-1 selection was a real file on main, and `run.py` would have used it.
+
+    `results/main1_tune/GRN-500/world_model/selected.json` named configuration 3 at 6.30e-05,
+    chosen on the second-moment metric that instruction 018 section 4 withdrew. It was well-formed:
+    right task, right method, seed consistent with its index. Nothing else in this module would
+    have stopped a planner sweep from reading it, which is why the absence of the floor block is
+    itself a refusal.
+
+    The file was **deleted** on 2026-12-16 (report 032, ESC-016): the re-run sweep found no
+    eligible configuration, so there is no selection to replace it with, and an absent file is what
+    the gate in `slurm/submit.sh` and `scripts/run.py` reads as "not selected yet". This test keeps
+    the guard honest anyway -- the refusal must not depend on nobody ever restoring such a file,
+    from a backup, a revert, or the next sweep that is interrupted mid-write.
+    """
+    write_selected(tmp_path, drop=("validity_floor",))
+    with pytest.raises(ValueError, match="before the validity floor"):
+        load_world_model_selection(tmp_path, "main1_tune", "GRN-500", "grn500")
+
+
+def test_the_refusal_says_not_to_hand_add_the_block(tmp_path):
+    """The one wrong fix is to paste the block in: the diagnostics were never measured."""
+    write_selected(tmp_path, drop=("validity_floor",))
+    with pytest.raises(ValueError, match="never measured"):
+        load_world_model_selection(tmp_path, "main1_tune", "GRN-500", "grn500")
+
+
+def test_the_floor_block_is_carried_through_to_the_caller(tmp_path):
+    """So a run's record can say which floor its world model cleared, not just that it cleared."""
+    write_selected(tmp_path)
+    got = load_world_model_selection(tmp_path, "main1_tune", "GRN-500", "grn500")
+    assert got.validity_floor["winner_effective_rank"] == 42.0
+    assert got.validity_floor["n_rejected"] == 0
