@@ -1,4 +1,10 @@
-"""Metrics, episodes, timing and FLOP counting (items M1.4, M1.5)."""
+"""Metrics, episodes, timing and FLOP counting (items M1.4, M1.5).
+
+`pusht_pixel` is deliberately NOT re-exported here. It imports MuJoCo through
+`latentflow.envs.pusht`, which is an optional dependency, and `from latentflow.eval import ...` has
+to keep working for every GRN-500 run on a machine without it. Import that module by name
+(`from latentflow.eval.pusht_pixel import ...`), as `scripts/run.py` does for the pixel task.
+"""
 from .episodes import (
     N_EPISODES,
     GRNEpisode,
