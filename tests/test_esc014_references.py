@@ -248,3 +248,35 @@ def test_the_true_log_reward_is_recoverable_from_a_stored_distance():
     x_T = rng.normal(size=16)
     distance = float(np.linalg.norm(x_T - x_star))
     assert log_reward(x_T, x_star) == pytest.approx(-(distance ** 2), rel=1e-12)
+
+
+def test_the_draw_stream_is_a_prefix_so_two_passes_cross_check_each_other():
+    """Why a 256-draw pass and a 32-draw pass can be compared at all.
+
+    Item 1 runs 32 draws over 50 episodes and item 2 runs 256 over fewer, as separate cluster jobs.
+    They are only comparable if the shorter one's plans are the longer one's first 32 -- which holds
+    because the plans come from a single `make_rng(eval_seed, "esc014-plans", index)` stream
+    consumed in order, and the execution rng is keyed per draw, so no draw depends on how many
+    follow it. Verified end to end on a real 40-gene instance as well: plans and distances were
+    bit-identical on the first four of four and of nine, on two episodes.
+    """
+    from latentflow.envs.grn import sample_uniform_plan
+    from latentflow.utils.seed import make_rng
+
+    def draws(n):
+        rng = make_rng(54321, "esc014-plans", 7)
+        return [sample_uniform_plan(rng, n_genes=40, horizon=5).tolist() for _ in range(n)]
+
+    short, long = draws(4), draws(32)
+    assert short == long[:4], "the shorter pass is not a prefix of the longer one"
+    assert len(set(map(str, long))) > 1, "the fixture must actually vary"
+
+
+def test_the_execution_rng_does_not_depend_on_how_many_draws_follow():
+    """Draw j's noise is keyed to (episode, j), so adding draws cannot move an earlier outcome."""
+    from latentflow.utils.seed import make_rng
+
+    a = make_rng(54321, "esc014-exec", 7, 3).integers(1 << 30)
+    b = make_rng(54321, "esc014-exec", 7, 3).integers(1 << 30)
+    c = make_rng(54321, "esc014-exec", 7, 4).integers(1 << 30)
+    assert a == b and a != c
