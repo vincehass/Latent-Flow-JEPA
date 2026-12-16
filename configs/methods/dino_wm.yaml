@@ -1,0 +1,66 @@
+# DINO-WM, after `zhou2025dinowm` (arXiv:2411.04983). Item M3.5, used by Main-4 only.
+#
+# `sec:experiments`: "and **DINO-WM** on pixel tasks only". `app:experiments` repeats it for
+# Main-1: "all methods ... except DINO-WM (no images)". This method must therefore never appear in
+# a GRN-500 or Maze2D run; `latentflow/baselines/PIXEL_ONLY_BASELINES` carries that as data.
+#
+# `app:impl` lists the settings to tune for each external baseline and does **not** list DINO-WM's,
+# because the sentence predates this row. The grid below is a BUILD proposal, like PLDM's
+# coefficients, and is marked as one in `docs/DEVIATIONS.md` (DEV-012).
+method:
+  name: dino_wm
+  external: true
+  source: zhou2025dinowm
+  execution: [S]
+  pixel_only: true
+world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml, as for every baseline
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0   # the shared read-out D; see `baseline.decoder_weight` below
+  # Three terms the method does not have. They are written out as zeros rather than omitted so
+  # that a diff against lf_gfn.yaml shows what DINO-WM removes:
+  vc_gamma: 0.0             # no variance-covariance regulariser
+  info_lambda: 0.0          # no InfoNCE; nothing shapes z_int on this method
+  ema: 0.0                  # no EMA target -- a frozen encoder cannot drift from itself.
+                            # `DINOWMWorldModel.ema_update` is a no-op, so this value is inert.
+  variance_head: false
+baseline:
+  # Which representation the dynamics are learned against. The paper's answer is "frozen DINOv2",
+  # which has no analogue at our encoder size, so the two readings below are both available and
+  # NEITHER IS RULED. See the module docstring of latentflow/baselines/dino_wm.py and DEV-012.
+  #
+  #   pretrain_then_freeze -- train the encoder for `pretrain_steps`, then freeze it. Keeps the
+  #                           method's structure (dynamics learned against a fixed representation)
+  #                           and the shared step budget, but the warm-up has no anti-collapse
+  #                           term, so it can collapse the features it then freezes.
+  #   random_frozen        -- freeze the randomly-initialised encoder from step 0. The literal
+  #                           reading of "the world model never trains the encoder", with no
+  #                           collapse window and a weaker representation.
+  encoder_init: pretrain_then_freeze
+  pretrain_steps: 2000      # 10% of train.steps (20,000)
+  # Must stay 0.0. The paper's decoder is for visualisation and carries no gradient; the shared
+  # read-out D is still trained, on a detached latent, because D-39 scores every method through it.
+  # `DINOWMConfig` refuses any other value rather than letting a sweep turn this into a different
+  # method.
+  decoder_weight: 0.0
+  # Sec. 4 plans with CEM/MPPI over the learned dynamics. Our CEM defaults, as for LatDiff, since
+  # the paper's planner hyper-parameters are per-environment and not stated for a Push-T variant.
+  population: 300
+  iterations: 30
+  elite_fraction: 0.1
+search_space:
+  # Both readings of "pre-trained", plus the warm-up length between them. `random_frozen` ignores
+  # `pretrain_steps`, so the grid is 1 + 3 = 4 distinct models, not 2 x 3 = 6.
+  baseline.encoder_init: [pretrain_then_freeze, random_frozen]
+  baseline.pretrain_steps: [500, 2000, 5000]
+  baseline.iterations: [10, 30]
+planner:
+  # `true`, like every other method config, even though this method only ever runs on a pixel task.
+  # The layering is the point: D-39 is about the reward each METHOD is given, so every method
+  # declares it, and the TASK layer takes it back where there is no gene count to divide by --
+  # `configs/tasks/pusht_pixel.yaml` sets it false, and `latentflow.planners.per_gene_reward`
+  # refuses the run if that line is ever lost. Declaring `false` here instead would put this method
+  # on a different footing from the other nine in the one place equal treatment is checked
+  # mechanically (`tests/test_configs.py`).
+  log_reward_per_gene: true
