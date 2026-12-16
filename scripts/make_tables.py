@@ -86,6 +86,19 @@ METRIC_SOURCES = {
     "success_rate_sigma0.0": "M4.1 (Main-4's action-noise sweep)",
     "success_rate_sigma0.1": "M4.1 (Main-4's action-noise sweep)",
     "success_rate_sigma0.5": "M4.1 (Main-4's action-noise sweep)",
+    # Main-5, Perturb-seq. Written by `scripts/run_perturbseq_prediction.py` (report 038) -- the
+    # three metrics per stratum, and the strata are the appendix's own. On Norman 2019 only
+    # `both_singles_seen` is non-empty (every double's genes appear as singles), so the other two
+    # columns are structurally \TBD on this dataset and the caption has to say so rather than
+    # leave a reader to read an empty cell as a failure.
+    "mae_both_singles_seen": "runner",
+    "de_gene_f1_both_singles_seen": "runner",
+    "pds_both_singles_seen": "runner",
+    # Written by the same runner and empty on this dataset, which is a fact about Norman 2019
+    # and not a missing implementation -- the caption says so and the cells are \TBD.
+    "mae_one_single_seen": "runner",
+    "de_gene_f1_one_single_seen": "runner",
+    "pds_one_single_seen": "runner",
 }
 
 
@@ -288,7 +301,56 @@ TAB_ABLATION = Table(
     notes=("The no-VC row reports effective rank in the text (item M3.4).",),
 )
 
-TABLES = {t.label: t for t in (TAB_GRN, TAB_CIPE, TAB_TWOAGENT, TAB_ROBUST, TAB_ABLATION)}
+# `tab:perturbseq` -- Main-5's prediction split. app:extra, "Main-5: Perturb-seq (Q6)".
+#
+# Two things about this table that are not like the others:
+#
+# * **The strata are columns, not rows.** `app:extra` asks for "MAE, DE-gene F1, PDS **per
+#   stratum**", and the three strata partition the held-out doubles rather than the methods. Only
+#   `both_singles_seen` is populated on Norman 2019 -- every double's two genes also appear as
+#   singles -- so `one_single_seen` and `neither_single_seen` would be three empty columns each. We
+#   carry `one_single_seen` so the structure the appendix asked for is visible and its emptiness is
+#   on the page; `neither_single_seen` is left out of the printed table and stated in the caption,
+#   because six blank columns say less than one sentence does.
+# * **PDS is the one column in the paper where 0 is best and 0.5 is chance** (PAPER_TODO #47). The
+#   arrow says `down`, and the caption prints the chance line, because a reader who takes 0.5 for a
+#   middling score would read the mean baseline as a working model.
+#
+# GEARS is prediction-only, which is no limitation here: this whole table is a prediction table, so
+# GEARS has every column -- unlike `tab:grn` and `tab:cipe`, where its planning cells are `--`.
+TAB_PERTURBSEQ = Table(
+    label="tab:perturbseq",
+    experiment="main5_prediction",
+    item="M4.2",
+    caption=(
+        "Perturb-seq (Norman et al.\\ 2019) prediction split, held-out two-gene combinations. "
+        "IQM over seeds 0--9 with a 95\\% bootstrap CI, each seed averaged over the 5 random "
+        "splits. PDS is a normalised rank: \\textbf{0 is best and 0.5 is chance}. The "
+        "\\emph{neither single seen} stratum is empty on this dataset, and \\emph{one single seen} "
+        "is empty in every split, because every measured double's two genes also appear as single "
+        "perturbations."),
+    default_task="Perturb-seq",
+    groups=(("Both singles seen", 3), ("One single seen", 3)),
+    columns=(
+        Column("MAE", "mae_both_singles_seen", "down"),
+        Column("DE-gene F1", "de_gene_f1_both_singles_seen", "up"),
+        Column("PDS", "pds_both_singles_seen", "down"),
+        Column("MAE", "mae_one_single_seen", "down"),
+        Column("DE-gene F1", "de_gene_f1_one_single_seen", "up"),
+        Column("PDS", "pds_one_single_seen", "down"),
+    ),
+    rows=(
+        Row("LF", "lf"),
+        Row("LF, no partition", "lf_no_partition"),
+        Row("GEARS", "gears"),
+        Row("Perturbation mean", "mean"),
+    ),
+    notes=(("Norman et al.\\ 2019 holds 236 perturbations over 105 genes, not the 287 over 112 "
+            "the text of the source reports (DEV-011)."),),
+)
+
+TABLES = {t.label: t for t in (TAB_GRN, TAB_CIPE, TAB_TWOAGENT, TAB_ROBUST, TAB_ABLATION,
+                               TAB_PERTURBSEQ)}
 
 
 # --------------------------------------------------------------------------------------------
