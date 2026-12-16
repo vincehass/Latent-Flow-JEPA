@@ -46,5 +46,9 @@ J=$SLURM_ARRAY_TASK_ID
 # statement, so PHASE1=0 would abort the job instead of running the full two-phase sweep.
 PHASE1_ARG=()
 if [ "${PHASE1:-0}" = "1" ]; then PHASE1_ARG+=(--phase1-only); fi
+# Extra `key=value` overrides, last because run.py reads them as a `nargs="*"` positional. Kept in
+# step with slurm/lumi_tune_array.sbatch deliberately: a flag that works on one cluster and is
+# silently dropped on the other is how a sweep comes back at the wrong budget.
+OVR="${OVR:-}"
 python scripts/run.py --experiment "${EXP}_tune" --task "$TASK" --method "$METHOD" --seed $((100 + J)) \
-  ${PHASE1_ARG[@]+"${PHASE1_ARG[@]}"} tune.config_index=$J
+  ${PHASE1_ARG[@]+"${PHASE1_ARG[@]}"} tune.config_index=$J $OVR

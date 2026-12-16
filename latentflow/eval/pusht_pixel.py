@@ -72,15 +72,26 @@ def make_pusht_pixel_episodes(env: PixelPushT, eval_seed: int,
     return out
 
 
+PLAN_KINDS = ("grid", "continuous")
+
+
 def evaluate_pusht_pixel(episodes: list[PixelPushTEpisode],
                          plan_fn: Callable[[PixelPushTEpisode], np.ndarray],
-                         env: PixelPushT) -> dict:
+                         env: PixelPushT, plan_kind: str | None = None) -> dict:
     """Score one method by executing its plans in the true simulator under the episode's own noise.
 
     `plan_fn(episode)` sees the episode and returns a `(T, 1, 2)` continuous plan or a `(T, 1)` plan
     of 5x5 grid indices; both are accepted because the methods differ there -- the GFlowNet searches
     the grid and CEM and MPPI search the box -- and converting here rather than in each planner
     keeps the conversion in one place. The action the simulator receives is recorded either way.
+
+    **`plan_kind` says which, and a caller should pass it.** Left `None`, the kind is inferred from
+    the array's shape, and that inference has a blind spot: a `(T, 2)` array of *grid indices* --
+    two agents, one index each -- is indistinguishable from a one-agent continuous plan and would be
+    executed as raw commands in the box (VERIFY report 042 note 4). D-58 keeps this task at one
+    pusher so the ambiguous shape is unreachable today, but an inference that is only safe because
+    of an unrelated ruling is not a safe inference. Passing the kind makes it unreachable by
+    construction.
 
     The no-op row is computed as well: a plan of zero commands, which is what "do nothing" means
     here. On GRN-500 the equivalent reference turned out to beat every planner (ESC-014), so it is
@@ -92,9 +103,20 @@ def evaluate_pusht_pixel(episodes: list[PixelPushTEpisode],
                             "final_block_pose": [], "clipped_fraction": [],
                             "success_noop": [], "log_reward_noop": []}
     horizon = int(env.cfg.base.horizon)
+    kind = plan_kind
+    if kind is not None and kind not in PLAN_KINDS:
+        raise ValueError(f"plan_kind {kind!r} is not one of {PLAN_KINDS} or None")
     for ep in episodes:
         raw = np.asarray(plan_fn(ep))
-        if raw.ndim == 2 and raw.shape[-1] != 2:                 # (T, n_agents) grid indices
+        if kind == "grid":
+            if raw.ndim != 2:
+                raise ValueError(
+                    f"episode {ep.index}: plan_kind='grid' expects (T, n_agents) indices, got "
+                    f"shape {raw.shape}")
+            plan = np.stack([[grid_action(int(a)) for a in row] for row in raw])
+        elif kind == "continuous":
+            plan = raw[:, None, :] if raw.ndim == 2 else raw
+        elif raw.ndim == 2 and raw.shape[-1] != 2:               # (T, n_agents) grid indices
             plan = np.stack([[grid_action(int(a)) for a in row] for row in raw])
         elif raw.ndim == 2 and raw.shape[-1] == 2:               # (T, 2) -> one agent
             plan = raw[:, None, :]

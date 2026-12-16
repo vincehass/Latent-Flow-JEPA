@@ -183,6 +183,51 @@ One of:
 
 Until one of these lands, `tab:grn`'s 50 LF cells and `tab:cipe` stay `\TBD`. G2 is Sun 3 Jan and
 instruction 020 item 11 (E10) is the largest single item behind this one, so the date matters.
+
+### Option 1 is answered, and it does not resolve this — the full-budget probe, 2026-12-16
+**ORCHESTRATOR answered option 1 in instruction 021 §1 (D-55): the floor applies at the FULL budget**,
+because it is a property of a trained world model; the half-budget sweep is screened by it but not
+disqualified by it. D-53 is ORCHESTRATOR's own ruling and not a pre-registered element, so that part
+needed no answer from Vincent. Instruction 021 §2 (D-56) additionally extends the floor to the EMA
+target, which §8 of report 032 asked about — **14 of the 20 half-budget records also fail that**, and
+the eligible count stays **0**.
+
+Instruction 021 §1 then asks for a full-budget probe of the three highest-R² configurations and
+splits on its outcome. **It was run, and none of the three clears the floor**, which is step 3: "the
+reading is a specification problem, not a budget artefact. Then it is E-5 and Vincent's."
+
+LUMI jobs 24566384/85/86, 4:37–4:42 each, commit `274ddb1`, `git_dirty=false`, phase 1 at 20,000
+steps (`protocol.tuning_budget_fraction=1.0`), records under
+`results/_smoke/main1_tune/GRN-500/world_model/seed_{107,116,119}.json`. Doubling the budget is the
+only change.
+
+| config | decoder R² half → full | Δ | rank(`z_T`) half → full | rank(target) half → full | `val_end_point_relative` half → full |
+|---|---|---|---|---|---|
+| 7  | 0.2383 → **0.2800** | +0.0418 | 2.033 → 14.539 | 8.724 → 43.000 | 0.8800 → 0.7186 |
+| 16 | 0.2241 → **0.2248** | +0.0007 | 15.820 → 30.546 | 46.644 → 56.228 | 0.7753 → 0.6407 |
+| 19 | 0.1807 → **0.2504** | +0.0698 | 3.655 → 4.174 | 20.036 → 21.453 | 0.8550 → 0.8129 |
+
+Three things the table says, and they point the same way.
+
+1. **The decoder floor is not a budget artefact.** The best full-budget R² is **0.2800** against a
+   floor of 0.5; the largest gain from doubling the budget is **+0.0698**, and config 16 gained
+   **+0.0007** — it is converged, not under-trained. The gap left is 0.22.
+2. **The two RANK floors are largely a budget artefact**, which is what makes the decoder result
+   clean rather than ambiguous. Config 7's `z_T` rank goes 2.03 → 14.54 and its target 8.72 → 43.0,
+   so at full budget 7 and 16 clear both rank floors and only the decoder floor still bites. The one
+   quantity that does not move is the one that refuses.
+3. **This is not overfitting.** `train_end_point_relative` tracks the validation figure throughout
+   (config 7: 0.6966 train against 0.7186 validation). The model is not memorising the training
+   pairs; it cannot predict the end point at all.
+
+**And one measurement that ties this entry to ESC-014.** `val_decoder_r2_rollout` — the same decoder
+read on the **rolled-out** latent, which is exactly the quantity `model_log_reward` scores plans with
+— is **0.0584, 0.0171 and 0.0431** at full budget (0.0156, 0.0096, 0.0118 at half). The planner's
+reward therefore reads a gene-space prediction that accounts for about 2–6 % of the variance. That is
+measured, not inferred, and it is the same defect seen from the planner's side.
+
+BUILD has **not** selected, has **not** lowered a floor, and has **not** started instruction 020
+items 3–4. Options 2 and 3 above are what remain, and both are Vincent's.
 - Answer (Vincent, date):
 ## ESC-015 — pixel Push-T is unsolvable as pre-registered: "a single pusher" contradicts PushT-2's calibration, and every cell of `tab:robust` is 0.00  [CLOSED]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_030_m3.5.md`

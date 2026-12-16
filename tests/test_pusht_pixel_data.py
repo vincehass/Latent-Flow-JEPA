@@ -325,3 +325,51 @@ def test_the_expected_keys_are_what_a_shard_is_written_with():
 def test_the_validation_count_is_a_proposal_held_in_one_place():
     """ESC-017 item 4. A ruling changes this constant and nothing else."""
     assert N_VAL_DEMONSTRATIONS == 1_000
+
+
+# ------------------------------------------------- VERIFY report 042's notes, fixed
+def test_a_batch_carries_the_rows_it_was_built_from():
+    """VERIFY 042 note 1. Without `rows` the InfoNCE positive comes from dataset rows 0..B-1, and
+    this task's action space is 25 wide. `train_world_model` now refuses a batch without them, so
+    this is the half that makes pixel Push-T trainable at all with the term on."""
+    ds = _dataset(n=20)
+    idx = torch.tensor([7, 3, 11, 0])
+    b = ds.batch(idx, measurement="state")
+    assert b.rows is not None
+    assert torch.equal(b.rows, idx)
+    assert b.rows.dtype == torch.long
+
+
+def test_rows_survive_the_move_to_a_device_and_stay_on_the_cpu():
+    ds = _dataset(n=20)
+    b = ds.batch(torch.tensor([5, 1]), measurement="state").to("cpu")
+    assert torch.equal(b.rows, torch.tensor([5, 1]))
+
+
+def test_the_measurement_indexes_before_it_converts():
+    """VERIFY 042 note 2: the image reading used to convert the whole store per call -- 590 MB at
+    6,000 episodes, per step. Asserted on the returned row count, which is what the bug got wrong."""
+    ds = _dataset(n=24)
+    idx = torch.tensor([2, 9, 17])
+    assert ds.measurement("image", idx).shape[0] == 3
+    assert ds.measurement("state", idx).shape[0] == 3
+    # and unindexed still means the whole dataset, for callers that want it
+    assert ds.measurement("image").shape[0] == 24
+    assert ds.measurement("state").shape[0] == 24
+
+
+def test_the_indexed_measurement_equals_the_unindexed_one_row_for_row():
+    """The optimisation must not change a single value."""
+    ds = _dataset(n=24)
+    idx = torch.tensor([0, 5, 23])
+    for which in ("state", "image"):
+        assert torch.equal(ds.measurement(which, idx), ds.measurement(which)[idx]), which
+
+
+def test_the_measurement_still_has_no_default_now_that_d58_has_ruled():
+    """D-58 names the state, which means the run path passes it -- not that a caller may get a
+    reading by forgetting to choose. A default is how a table is written in the wrong units."""
+    import inspect
+    sig = inspect.signature(PixelPushTEndPointDataset.measurement)
+    assert sig.parameters["which"].default is inspect.Parameter.empty
+    assert sig.parameters["idx"].default is None

@@ -322,7 +322,28 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             b = batch.to(device)
             payload = b.as_dict()
             if model.cfg.info_lambda != 0.0:
-                idx = torch.arange(b.o0.shape[0])            # rho samples for this batch
+                # THIS BATCH's rows, not `arange(batch_size)`. `rho_samples` returns the positive
+                # action for the rows it is given, and `info_nce` applies that action to this
+                # batch's `z0`. Handed the first rows of the dataset instead, the positive came
+                # from a fixed slice -- the same <=256 actions at every step of every run -- while
+                # the negatives were uniform over the whole table, so a critic could separate them
+                # by WHICH action it was with no use of z_tilde at all. See report 037.
+                #
+                # It RAISES on a missing `rows` rather than falling back to `arange`, which is
+                # VERIFY report 042 note 1: the fallback is what made the original defect silent,
+                # and `PixelPushTEndPointDataset.batch()` would have reintroduced it by omission
+                # the moment main merged in -- on a task whose action space is 25 wide. Any dataset
+                # added from here on would be able to do the same. A caller whose batch genuinely
+                # IS rows 0..B-1 says so by passing them. A wrong number becomes an error.
+                if batch.rows is None:
+                    raise ValueError(
+                        f"{type(train_data).__name__} produced a batch without `rows`, and the "
+                        f"InfoNCE term (info_lambda={model.cfg.info_lambda}) needs to know which "
+                        f"dataset rows this batch is, so that `rho_samples` draws the positive "
+                        f"action for THESE examples. Set `rows=idx` in the dataset's `batch()`; "
+                        f"pass `rows=torch.arange(len(idx))` only if the batch really is the "
+                        f"dataset's first rows in order. Report 037 and VERIFY report 042 note 1.")
+                idx = batch.rows
                 rho = train_data.rho_samples(idx, n_actions, model.cfg.info_k,
                                              generator=generator)
                 payload.update({k: v.to(device) for k, v in rho.items()})

@@ -11,6 +11,7 @@ A 60-gene network with 20 micro-steps, because what is tested is the plumbing; `
 master regulators need more genes than a 12-gene toy.
 """
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -231,3 +232,156 @@ def test_the_prepare_script_writes_an_entry_the_run_can_read(tmp_path):
         cwd=ROOT, capture_output=True, text=True, check=False)
     assert again.returncode == 0, again.stderr[-2000:]
     assert "already there" in again.stdout
+
+
+# ------------------------------------------------------------------------------------------
+# ORCHESTRATOR instruction 021 §9: the proposed content-addressed key, and §9.1's criteria
+# ------------------------------------------------------------------------------------------
+
+
+def _repo_copy(tmp_path):
+    """A throwaway tree with the hashed sources and a fake SERGIO checkout.
+
+    Copies rather than edits the real files: these tests change source bytes to see the key move,
+    and doing that in place would be a source edit in a running test session.
+    """
+    root = tmp_path / "repo"
+    for rel in grn_cache.HASHED_SOURCES:
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes((Path(grn_cache.REPO_ROOT) / rel).read_bytes())
+    (root / "latentflow/envs/unrelated.py").write_text("# not hashed\n")
+    sergio = root / grn_cache.SERGIO_DIR
+    sergio.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "--quiet"], cwd=sergio, check=True)
+    (sergio / "sergio.py").write_text("# stand-in\n")
+    subprocess.run(["git", "add", "-A"], cwd=sergio, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet",
+                    "-m", "one"], cwd=sergio, check=True)
+    return root
+
+
+def _content_key(root, seed: int = 0, **kw):
+    return grn_cache.cache_key(spec(seed, key_mode="content", repo_root=root, **kw))
+
+
+def test_the_content_key_differs_from_the_commit_key_and_bumps_the_format(tmp_path):
+    """§9.1 criterion 4: a graph prepared under one mode must MISS under the other, never be
+    mistaken for a hit. Different keys and a different `format` are both ways of saying so."""
+    root = _repo_copy(tmp_path)
+    git_spec = spec()
+    content_spec = spec(key_mode="content", repo_root=root)
+    assert git_spec["format"] == 1 and content_spec["format"] == 2
+    assert grn_cache.cache_key(git_spec) != grn_cache.cache_key(content_spec)
+    assert "git" in git_spec and "git" not in content_spec
+    assert "content" in content_spec and "content" not in git_spec
+
+
+@requires_sergio
+def test_a_stale_prepared_graph_under_the_commit_key_is_a_miss_not_a_hit(built, tmp_path):
+    """§9.1 criterion 4, as a cache lookup rather than as a key comparison."""
+    root = _repo_copy(tmp_path)
+    _s, graph, pool = built
+    cache = tmp_path / "cache"
+    git_spec = spec()
+    grn_cache.save(cache, git_spec, graph, pool)
+    content_spec = spec(key_mode="content", repo_root=root)
+    assert grn_cache.cache_path(cache, git_spec).is_file()
+    assert not grn_cache.cache_path(cache, content_spec).is_file()
+
+
+def test_an_unrelated_module_does_not_move_the_content_key(tmp_path):
+    """§9.1 criterion 3, first half: this is the whole point -- an ordinary commit must not
+    invalidate every prepared graph."""
+    root = _repo_copy(tmp_path)
+    before = _content_key(root)
+    (root / "latentflow/envs/unrelated.py").write_text("# still not hashed, but changed\n")
+    assert _content_key(root) == before
+
+
+@pytest.mark.parametrize("rel", grn_cache.HASHED_SOURCES)
+def test_a_change_to_each_hashed_source_moves_the_content_key(tmp_path, rel):
+    """§9.1 criterion 3, second half, **per source**: this is what catches a wrong file list.
+
+    Parametrised over `HASHED_SOURCES` rather than written out, so adding a source to the tuple
+    without its bytes reaching the digest fails here instead of passing quietly.
+    """
+    root = _repo_copy(tmp_path)
+    before = _content_key(root)
+    path = root / rel
+    path.write_bytes(path.read_bytes() + b"\n# a change\n")
+    assert _content_key(root) != before
+
+
+def test_a_sergio_bump_moves_the_content_key(tmp_path):
+    """§9.1 criterion 2: SERGIO's `simulate()` produces `steady_state` and the start pool, so a key
+    that ignored the simulator would be worse than the sha key it replaces."""
+    root = _repo_copy(tmp_path)
+    before = _content_key(root)
+    sergio = root / grn_cache.SERGIO_DIR
+    (sergio / "sergio.py").write_text("# a different simulator\n")
+    subprocess.run(["git", "add", "-A"], cwd=sergio, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet",
+                    "-m", "two"], cwd=sergio, check=True)
+    assert _content_key(root) != before
+
+
+def test_an_unreadable_sergio_checkout_refuses_rather_than_hashing_without_it(tmp_path):
+    """Failing open here would produce a key that looks content-addressed and is not."""
+    root = _repo_copy(tmp_path)
+    shutil.rmtree(root / grn_cache.SERGIO_DIR)
+    with pytest.raises(grn_cache.SergioRevisionUnknown, match="SERGIO bump"):
+        _content_key(root)
+
+
+def test_a_missing_hashed_source_is_refused(tmp_path):
+    root = _repo_copy(tmp_path)
+    (root / grn_cache.HASHED_SOURCES[0]).unlink()
+    with pytest.raises(FileNotFoundError, match="HASHED_SOURCES"):
+        _content_key(root)
+
+
+def test_the_spec_records_what_was_hashed_so_a_record_says_so_for_itself(tmp_path):
+    """§9.1 criterion 2's last clause. A reader of an old record must not have to infer the file
+    list from the code of the day."""
+    root = _repo_copy(tmp_path)
+    s = spec(key_mode="content", repo_root=root)
+    assert s["hashed"] == sorted(grn_cache.HASHED_SOURCES)
+    assert len(s["sergio"]) == 40
+    assert len(s["content"]) == 32
+
+
+def test_the_content_key_still_depends_on_every_argument_of_the_two_builders(tmp_path):
+    """The provenance half changed; the arguments half must not have. A key that stopped covering
+    `micro_steps` would hand one task's graph to another."""
+    root = _repo_copy(tmp_path)
+    base = _content_key(root)
+    assert _content_key(root, n_genes=61) != base
+    assert grn_cache.cache_key(grn_cache.graph_spec(
+        1, n_genes=60, mean_in_degree=4, micro_steps=20, key_mode="content",
+        repo_root=root)) != base
+    assert grn_cache.cache_key(grn_cache.graph_spec(
+        0, n_genes=60, mean_in_degree=4, micro_steps=21, key_mode="content",
+        repo_root=root)) != base
+
+
+def test_an_unknown_key_mode_is_refused():
+    with pytest.raises(ValueError, match="not 'git' or 'content'"):
+        spec(key_mode="sha256")
+
+
+def test_the_content_key_is_stable_across_processes(tmp_path):
+    """It must be a function of the bytes alone: no time, no pid, no cwd."""
+    root = _repo_copy(tmp_path)
+    code = "\n".join([
+        "import sys",
+        "sys.path.insert(0, " + repr(str(grn_cache.REPO_ROOT)) + ")",
+        "from latentflow.envs.grn_cache import graph_spec, cache_key",
+        "print(cache_key(graph_spec(0, n_genes=60, mean_in_degree=4, micro_steps=20,",
+        "                           n_pool=" + str(POOL) + ", key_mode='content',",
+        "                           repo_root=" + repr(str(root)) + ")))",
+    ])
+    out = subprocess.run([sys.executable, "-c", code],
+                         capture_output=True, text=True, check=False, cwd=tmp_path)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip() == _content_key(root)

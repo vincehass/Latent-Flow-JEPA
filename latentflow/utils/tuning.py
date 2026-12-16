@@ -100,7 +100,7 @@ class SelectionRule:
 #
 # `val_end_point_relative` cannot tell a good fit from a collapsed encoder -- both score low -- so a
 # configuration is eligible to be selected only if its latent is alive on the validation set. Two
-# floors, both from the instruction and neither to be lowered:
+# floors, from instruction 018 section 4 and neither to be lowered:
 #
 #   effective rank of z_T  >=  LATENT_RANK_FRACTION * d   (>= 13 at d = 128)
 #   decoder gene-space R^2 >=  DECODER_R2_FLOOR
@@ -109,10 +109,23 @@ class SelectionRule:
 # `val_end_point_relative` alone. If nothing is eligible the selection refuses rather than returning
 # the least-collapsed configuration, because "every configuration collapsed" is a result about the
 # objective and not a tie to be broken.
+#
+# D-56 (ORCHESTRATOR instruction 021 section 2) adds a THIRD floor, on the EMA target:
+#
+#   effective rank of the target  >=  LATENT_RANK_FRACTION * d
+#
+# and it is the same floor rather than a looser one. `val_end_point_relative` divides the end-point
+# error by the TARGET's variance, so a target that has itself collapsed flatters every configuration
+# scored against it -- the denominator shrinks with the numerator and the ratio says nothing. Report
+# 032 measured target effective ranks from 1.17 to 46.64 across one 20-configuration sweep, with the
+# best scores sitting at partial target collapse, which is the reading this floor refuses to rank
+# on. A configuration whose target has collapsed is not a valid world model whatever its predictions
+# score, so this is an eligibility question and not a tie-break, exactly like the other two.
 LATENT_RANK_FRACTION = 0.1
 DECODER_R2_FLOOR = 0.5
 
-LATENT_FLOOR_KEYS = ("val_effective_rank", "val_decoder_r2", "val_latent_dim")
+LATENT_FLOOR_KEYS = ("val_effective_rank", "val_decoder_r2", "val_latent_dim",
+                     "val_target_effective_rank")
 
 
 def latent_floor_violations(record: dict) -> list[str]:
@@ -137,6 +150,13 @@ def latent_floor_violations(record: dict) -> list[str]:
     r2 = float(m["val_decoder_r2"])
     if not math.isfinite(r2) or r2 < DECODER_R2_FLOOR:
         out.append(f"decoder gene-space R^2 {r2:.3g} < {DECODER_R2_FLOOR}")
+    # D-56. Same floor, same d, and deliberately not a softer one: the metric's denominator is the
+    # target's variance, so a collapsed target is the one failure the ranking cannot see at all.
+    target_rank = float(m["val_target_effective_rank"])
+    if not math.isfinite(target_rank) or target_rank < floor:
+        out.append(f"target effective rank {target_rank:.3g} < {floor:.3g} "
+                   f"(= {LATENT_RANK_FRACTION} x d, d={d}; the metric divides by this target's "
+                   f"variance, so the score above it is not evidence)")
     return out
 
 

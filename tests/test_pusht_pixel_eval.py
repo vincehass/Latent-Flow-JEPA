@@ -198,3 +198,59 @@ def test_the_success_rate_is_the_fraction_of_successful_episodes():
     m = pusht_pixel_metrics(out)
     assert m["success_rate"] == pytest.approx(float(np.mean(out["success"])))
     assert 0.0 <= m["success_rate"] <= 1.0
+
+
+# ------------------------------------------------- VERIFY report 042 note 4
+def test_the_ambiguous_shape_is_read_by_the_kind_and_not_by_the_shape():
+    """VERIFY 042 note 4. A `(T, 2)` array is a one-agent continuous plan OR two agents' grid
+    indices, and the shape cannot tell them apart. Named, it is read as asked -- and as `grid` on
+    this one-pusher task it is **rejected** rather than silently executed as box commands, which is
+    the outcome the note was about. D-58 keeps the task at one pusher, so the shape is unreachable
+    today twice over; this makes it unreachable by construction instead of by coincidence.
+    """
+    env = _env()
+    eps = make_pusht_pixel_episodes(env, eval_seed=0, n_episodes=1)
+    horizon = int(env.cfg.base.horizon)
+    raw = np.full((horizon, 2), 0.5)      # a legal box command AND a legal grid index
+
+    out = evaluate_pusht_pixel(eps, lambda e: raw, env, plan_kind="continuous")
+    assert np.asarray(out["plans"][0]).reshape(-1, 2).shape[0] == horizon
+
+    with pytest.raises(ValueError, match="sub-actions, not the task's"):
+        evaluate_pusht_pixel(eps, lambda e: raw, env, plan_kind="grid")
+
+
+def test_a_one_agent_grid_plan_executes_lattice_actions():
+    env = _env()
+    eps = make_pusht_pixel_episodes(env, eval_seed=0, n_episodes=2)
+    horizon = int(env.cfg.base.horizon)
+    out = evaluate_pusht_pixel(eps, lambda e: np.zeros((horizon, 1), dtype=int), env,
+                               plan_kind="grid")
+    assert len(out["success"]) == 2
+    assert np.isfinite(np.asarray(out["plans"][0])).all()
+
+
+def test_an_unknown_plan_kind_is_refused():
+    env = _env()
+    eps = make_pusht_pixel_episodes(env, eval_seed=0, n_episodes=1)
+    with pytest.raises(ValueError, match="is not one of"):
+        evaluate_pusht_pixel(eps, lambda e: np.zeros((16, 1), dtype=int), env, plan_kind="lattice")
+
+
+def test_grid_refuses_an_array_that_is_not_indices():
+    env = _env()
+    eps = make_pusht_pixel_episodes(env, eval_seed=0, n_episodes=1)
+    with pytest.raises(ValueError, match="expects \\(T, n_agents\\) indices"):
+        evaluate_pusht_pixel(eps, lambda e: np.zeros((16, 1, 2)), env, plan_kind="grid")
+
+
+def test_inference_still_works_for_callers_that_pass_no_kind():
+    """The fallback stays, so nothing that already worked had to change; it is the ambiguous shape
+    that is now avoidable rather than the inference that is removed."""
+    env = _env()
+    eps = make_pusht_pixel_episodes(env, eval_seed=0, n_episodes=1)
+    horizon = int(env.cfg.base.horizon)
+    inferred = evaluate_pusht_pixel(eps, lambda e: np.zeros((horizon, 1), dtype=int), env)
+    named = evaluate_pusht_pixel(eps, lambda e: np.zeros((horizon, 1), dtype=int), env,
+                                 plan_kind="grid")
+    assert np.allclose(np.asarray(inferred["plans"][0]), np.asarray(named["plans"][0]))

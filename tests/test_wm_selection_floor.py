@@ -157,10 +157,11 @@ def test_the_variance_denominator_is_the_one_in_the_record():
 
 
 def _record(index: int, relative: float, rank: float | None = 40.0,
-            r2: float | None = 0.8, dim: int = 128) -> dict:
+            r2: float | None = 0.8, dim: int = 128, target_rank: float = 40.0) -> dict:
     metrics = {"val_end_point_relative": relative, "n_val_examples": 64}
     if rank is not None:
-        metrics |= {"val_effective_rank": rank, "val_decoder_r2": r2, "val_latent_dim": dim}
+        metrics |= {"val_effective_rank": rank, "val_decoder_r2": r2, "val_latent_dim": dim,
+                    "val_target_effective_rank": target_rank}
     return {"seed": 100 + index, "metrics": metrics,
             "extra": {"tune": {"config_index": index}}}
 
@@ -201,6 +202,72 @@ def test_a_record_without_the_diagnostics_is_not_eligible():
 def test_a_non_finite_diagnostic_is_not_eligible(bad):
     assert latent_floor_violations(_record(0, 0.2, rank=bad))
     assert latent_floor_violations(_record(0, 0.2, r2=bad))
+    assert latent_floor_violations(_record(0, 0.2, target_rank=bad))
+
+
+# --------------------------------------------------------------------------------------------
+# D-56 (instruction 021 section 2) -- the floor applies to the EMA target as well
+# --------------------------------------------------------------------------------------------
+
+
+def test_a_collapsed_target_is_not_eligible():
+    """D-56's own test. A constant target has effective rank 1 and must be refused.
+
+    This is the configuration the metric cannot see: `val_end_point_relative` divides by the
+    target's variance, so when the target collapses the denominator collapses with the numerator
+    and the ratio stops being evidence about the prediction. Every other quantity in the record
+    can look healthy -- here rank(z_T) is 40 and the decoder R^2 is 0.8 -- and the score still
+    means nothing.
+    """
+    why = latent_floor_violations(_record(0, 0.001, target_rank=1.0))
+    assert len(why) == 1
+    assert "target effective rank" in why[0]
+    assert "divides by this target" in why[0]
+
+
+def test_the_target_floor_is_the_same_floor_as_the_latent_one():
+    """D-56 says the same floor, not a looser one: 0.1 x d, scaling with d."""
+    assert latent_floor_violations(_record(0, 0.2, target_rank=12.7, dim=128))
+    assert latent_floor_violations(_record(0, 0.2, target_rank=12.9, dim=128)) == []
+    assert latent_floor_violations(_record(0, 0.2, target_rank=12.9, dim=256))
+
+
+def test_a_record_written_before_D56_is_not_eligible_rather_than_assumed_fine():
+    """The same rule the other three keys get: not measured is not a pass.
+
+    Report 032's twenty records DO carry `val_target_effective_rank`, so this is not about them;
+    it is about any record written by code that predates the key.
+    """
+    r = _record(0, 0.001)
+    del r["metrics"]["val_target_effective_rank"]
+    why = latent_floor_violations(r)
+    assert len(why) == 1
+    assert "val_target_effective_rank" in why[0]
+    assert "predates the validity floor" in why[0]
+
+
+def test_a_collapsed_target_and_a_collapsed_latent_are_reported_separately():
+    """Two independent failures, two reasons: the rejection list has to say which floor bit."""
+    why = latent_floor_violations(_record(0, 0.001, rank=2.0, r2=0.9, target_rank=1.1))
+    assert len(why) == 2
+    assert any(w.startswith("effective rank") for w in why)
+    assert any(w.startswith("target effective rank") for w in why)
+
+
+def test_the_target_floor_removes_a_winner_the_other_two_floors_would_have_passed():
+    """The whole point of D-56, as a selection and not as a predicate.
+
+    Config 0 wins on the metric by a factor of ten and clears both 018 floors; its target has
+    collapsed, so its score is not interpretable and config 1 must be selected instead.
+    """
+    best = select_world_model([_record(0, 0.01, rank=40.0, r2=0.8, target_rank=1.0),
+                               _record(1, 0.10, rank=40.0, r2=0.8, target_rank=40.0)])
+    assert best["extra"]["tune"]["config_index"] == 1
+
+
+def test_every_target_collapsed_refuses_rather_than_selecting():
+    with pytest.raises(NoEligibleConfiguration):
+        select_world_model([_record(i, 0.01 * (i + 1), target_rank=1.0) for i in range(3)])
 
 
 def test_the_floor_is_applied_before_ranking_so_a_collapsed_winner_loses():
