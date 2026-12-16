@@ -269,3 +269,8 @@ data/maze2d/
 # evidence of anything -- the record is -- and one is tens of MB.
 data/wm_cache/
 slurm/lumi.env.local
+
+# SERGIO's scratch files. `latentflow/envs/grn.py::sample_graph`
+# defaults workdir to `Path.cwd() / _grn_graph_<seed>`, so any call that
+# omits workdir drops these in whatever directory it was run from.
+_grn_graph_*/
