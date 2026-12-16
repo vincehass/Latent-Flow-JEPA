@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-16_021_instruction.md (ESC-016 part-answered: D-55 floor applies at full budget; D-56 floor covers the target)
+Latest instruction: reports/orchestrator/2026-12-16_021_instruction.md (ESC-016 delegated; D-55 full-budget floor, D-56 target floor; VERIFY 038 notes)
