@@ -555,3 +555,40 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   becomes "As PushT-2 with a single pusher and block friction recalibrated so one pusher can
   succeed", with the value, the grid and the selection rule stated, and the attribution caveat
   above printed wherever PushT-2 and pixel Push-T appear side by side.
+
+## DEV-015 — Perturb-seq's DE-gene F1 compares populations of the **same size**, which D-38 did not have to say
+
+- Item / experiment: Main-5's DE-gene F1 column (`tab:perturbseq`, item M4.2), every cell. **GRN-500
+  is unchanged** — `tab:cipe`'s DE-gene F1 keeps D-38 option (a) exactly as ruled, and a test
+  asserts the two paths are byte-identical when the subsample is off.
+- Appendix says: `app:metrics` defines the DE-gene F1 through a Wilcoxon rank-sum test at FDR 0.05
+  between the predicted and the control populations, and says nothing about their relative sizes —
+  because on GRN-500 the question does not arise.
+- We do instead, and why: **the predicted population is subsampled to the true population's size**,
+  `n = len(true_cells)`, drawn once per condition from the seed's own stream (D-62, ORCHESTRATOR
+  instruction 022 §3, closing ESC-018).
+
+  D-38 option (a) builds the predicted population as the predicted mean plus the control
+  population's within-condition residuals. On GRN-500 that gives 32 synthetic cells against 32 real
+  ones (D-14) and the two are already matched. On Norman 2019 the control population is **11,855
+  cells** and a held-out double has a median of **301** (min 54, max 1,219), so the literal reading
+  compares a 39×-larger synthetic sample with the true one. A rank-sum test's power grows with the
+  sample sizes, so under the unmatched reading the column's sensitivity would be set by how many
+  control cells the dataset happens to contain rather than by how good the prediction is — and
+  `tab:perturbseq`'s DE-gene F1 would not be the same measurement as `tab:cipe`'s, which is the
+  comparison the column exists to support. It also cost 0.47 GB and about 40× the compute per call.
+
+  Two details that are part of the deviation and not implementation noise. **The residuals are
+  centred on the drawn sample's own mean**, not on the full control mean: centring on the full mean
+  would add a random `subsample_mean − full_mean` shift to the point prediction the column is
+  testing. Because the drawn sample is the whole control set when nothing is subsampled, this is a
+  strict generalisation and the GRN-500 numbers are unmoved. **The draw is keyed by the split's
+  seed, the stratum and the condition's own name**, not by its index in the stratum, so re-ordering
+  a stratum cannot change which controls a condition drew, and each condition draws independently —
+  one shared draw would let a single lucky subsample move a whole stratum's mean.
+- Scope: `tab:perturbseq`'s DE-gene F1 cells. Not MAE, not PDS, not any GRN-500 column.
+- Status: **recorded before any Main-5 DE-gene F1 result is used.** The one measured Perturb-seq
+  number that predates it is the mean baseline's `de_gene_f1` of 0.10951585735348646
+  (`results/_smoke/main5-prediction/`, report 038), which was computed under the unmatched reading
+  and is **superseded**: it is a smoke record, it was never aggregated, and it must not be quoted.
+  PAPER_TODO 55 carries the sentence.

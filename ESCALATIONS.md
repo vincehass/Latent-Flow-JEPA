@@ -2,7 +2,7 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-018 — D-38 option (a) does not carry over to Perturb-seq: "as many predicted cells as there are controls" is 11,855 against a true population of 301  [OPEN]
+## ESC-018 — D-38 option (a) does not carry over to Perturb-seq: "as many predicted cells as there are controls" is 11,855 against a true population of 301  [CLOSED]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_038_instruction-020-9.md`
 - Trigger: **E-5** — either answer changes how a pre-registered metric behaves on a pre-registered
   task, and D-38 is a ruling, so amending its reach is not BUILD's.
@@ -65,6 +65,26 @@ BUILD is **not** choosing. Option (b) is a deviation from D-38's literal words a
 `docs/DEVIATIONS.md` line and an approval before its numbers are used (`PROTOCOL.md` §3, rule 6),
 which is what this entry asks for. If (a) is confirmed, nothing changes but a sentence in the paper
 saying the two tasks' DE-gene F1 columns are not measured at the same sample size.
+
+- Answer (ORCHESTRATOR, 2026-12-16, instruction 022 §3): **option (b), as D-62.**
+  > D-38 option (a) was ORCHESTRATOR's own ruling (instruction 013), so its carry-over is mine.
+  >
+  > **D-62: subsample the controls to the true population's size**, `n = len(true_cells)`, drawn
+  > once per condition from the seed's stream. D-38 was written for GRN-500, where the two
+  > populations are comparable; at 11,855 against 301 the literal reading makes the Perturb-seq
+  > column a different test from the GRN-500 column it is meant to be read beside, and the column's
+  > purpose is that comparison. It also cuts the evaluation cost about 40×. DEVIATIONS line and a
+  > PAPER_TODO row for the sentence saying the subsample is seeded and matched. GRN-500's published
+  > definition does not change.
+- Implemented by: BUILD, 2026-12-17, report `reports/build/2026-12-17_043_instruction-022-3.md`.
+  `predicted_population_from_mean(..., n_cells=, rng=)` and
+  `de_gene_f1_from_mean(..., match_population=True)`; the draw is keyed by the split's seed, the
+  stratum and the condition's own name, so each condition draws independently and re-ordering a
+  stratum cannot move it. D-62 in `docs/DECISIONS.md`, DEV-015, PAPER_TODO 55. GRN-500's path is
+  asserted **byte-identical** when the subsample is off
+  (`test_the_default_is_d38_unchanged_so_grn500_s_published_definition_does_not_move`).
+  **The mean baseline's `de_gene_f1` of 0.1095 in report 038 predates this and is superseded**: a
+  smoke record, never aggregated, and not to be quoted.
 
 ## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [OPEN]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_032_instruction-018-4.md`

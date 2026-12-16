@@ -11,7 +11,12 @@ code on identical populations.
 
 * **MAE** -- `mae_pseudobulk`, the mean absolute difference between the predicted profile and the
   true population's pseudobulk, over all 5,000 HVGs.
-* **DE-gene F1** -- `de_gene_f1_from_mean`, which is D-38 option (a): the predicted population is the
+* **DE-gene F1** -- `de_gene_f1_from_mean` under **D-62**: D-38 option (a) with the predicted
+  population subsampled to the true population's size, drawn once per condition from the split's
+  seed. On Norman 2019 the unmatched reading pits 11,855 synthetic cells against a median of 301
+  real ones, which makes the test's power a function of the control count rather than of the
+  prediction (ESC-018, ruled by instruction 022 §3). GRN-500's definition is unchanged.
+  D-38 option (a) itself: the predicted population is the
   predicted mean plus the control population's own residuals, and the ground-truth DE set is called
   on the real perturbed population. `predicted_population_from_mean`'s docstring says what that
   costs, and `docs/PAPER_TODO.md` #35 is the sentence the paper owes a reader about it.
@@ -37,6 +42,7 @@ from latentflow.eval.metrics import (
     mae_pseudobulk,
     perturbation_discrimination_score,
 )
+from latentflow.utils.seed import make_rng
 
 # The table convention is one metric name with a qualifier, so these are `de_gene_f1_<stratum>`
 # and not `de_f1_<stratum>`. They are deliberately NOT the bare `de_gene_f1` that `tab:cipe` reads:
@@ -77,13 +83,22 @@ def candidate_profiles(data, conditions) -> np.ndarray:
 
 def score_condition(data, condition, predicted_mean: np.ndarray, *,
                     candidates: np.ndarray, candidate_conditions,
-                    control_cells: np.ndarray) -> dict:
+                    control_cells: np.ndarray, rng=None) -> dict:
     """The three metrics for one held-out condition.
 
     `candidates` and `candidate_conditions` are passed in rather than derived, because every
     condition in a stratum is ranked against the same candidate set and recomputing 26 pseudobulks
     per condition would be the dominant cost of the whole evaluation.
+
+    `rng` carries **D-62**'s control subsample (instruction 022 §3). It is required rather than
+    defaulted so that a caller cannot get an unseeded draw by forgetting it; `evaluate_split`
+    derives one per condition from the split's own seed.
     """
+    if rng is None:
+        raise ValueError(
+            "score_condition needs `rng`: D-62 subsamples the controls to the true population's "
+            "size and the draw must come from the seed's own stream, or the DE-gene F1 column "
+            "cannot be reproduced from the record.")
     key = tuple(sorted(condition))
     true_cells = data.cells_for(key)
     predicted = np.asarray(predicted_mean, dtype=float).reshape(-1)
@@ -93,7 +108,11 @@ def score_condition(data, condition, predicted_mean: np.ndarray, *,
     keys = [tuple(sorted(c)) for c in candidate_conditions]
     out = {
         "mae": float(mae_pseudobulk(predicted, true_cells)),
-        "de_gene_f1": float(de_gene_f1_from_mean(predicted, true_cells, control_cells)),
+        # D-62: matched to the true population's size, drawn once per condition. The count comes
+        # from `true_cells` inside `de_gene_f1_from_mean`, so the two populations cannot be matched
+        # to different numbers here.
+        "de_gene_f1": float(de_gene_f1_from_mean(predicted, true_cells, control_cells,
+                                                 match_population=True, rng=rng)),
     }
     if len(keys) < 2:
         # PDS is a rank: with one candidate every prediction ranks first and the number says
@@ -128,8 +147,12 @@ def evaluate_split(data, split: PredictionSplit, predict) -> dict:
         candidates = candidate_profiles(data, conds)
         scores: dict[str, list[float]] = {m: [] for m in METRIC_NAMES}
         for c in conds:
+            # D-62: "drawn once per condition from the seed's stream". Keyed by the split's seed,
+            # the stratum and the condition's own name -- not by its position in `conds` -- so a
+            # change to how the stratum is ordered cannot move which controls a condition drew.
+            rng = make_rng(int(split.seed), "de-f1-controls", stratum, "+".join(c))
             s = score_condition(data, c, predict(c), candidates=candidates,
-                                candidate_conditions=conds, control_cells=control_cells)
+                                candidate_conditions=conds, control_cells=control_cells, rng=rng)
             entry["per_condition"]["+".join(c)] = s
             for m in METRIC_NAMES:
                 scores[m].append(s[m])

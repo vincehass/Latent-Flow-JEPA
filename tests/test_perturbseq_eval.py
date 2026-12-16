@@ -20,6 +20,7 @@ from latentflow.eval.perturbseq import (
     prediction_metrics,
     score_condition,
 )
+from latentflow.utils.seed import make_rng
 from tests.test_perturbseq import make_data
 
 
@@ -38,6 +39,48 @@ def test_the_metric_names_are_the_appendix_s_three():
     assert METRIC_NAMES == ("mae", "de_gene_f1", "pds")
 
 
+def _rng(seed: int = 0):
+    """D-62's control draw. A test that does not care which controls it gets still has to name a
+    stream, because `score_condition` refuses an unseeded one."""
+    return make_rng(seed, "test-de-f1-controls")
+
+
+def test_score_condition_refuses_an_unseeded_control_draw():
+    """D-62's subsample has to be reproducible from the record, so the stream is required."""
+    data = make_data()
+    conds = data.doubles()
+    with pytest.raises(ValueError, match="needs `rng`"):
+        score_condition(data, conds[0], np.zeros(data.n_genes),
+                        candidates=candidate_profiles(data, conds), candidate_conditions=conds,
+                        control_cells=data.expression[data.control_mask()])
+
+
+def test_the_same_condition_draws_the_same_controls_every_time():
+    """Keyed by the split's seed, the stratum and the condition's NAME, so re-running a split
+    reproduces the column cell for cell."""
+    data = make_data(n_per_condition=12)
+    conds = data.doubles()
+    cand = candidate_profiles(data, conds)
+    control = data.expression[data.control_mask()]
+    f1s = [score_condition(data, conds[0], _perfect(data)(conds[0]), candidates=cand,
+                           candidate_conditions=conds, control_cells=control,
+                           rng=_rng())["de_gene_f1"] for _ in range(3)]
+    assert len(set(f1s)) == 1, f1s
+
+
+def test_a_different_condition_draws_different_controls():
+    """Otherwise every condition in a stratum would share one draw, and a lucky or unlucky
+    subsample would move the whole stratum's mean together."""
+    data = make_data(n_per_condition=12)
+    split = prediction_splits(data, n_splits=1, held_out_fraction=0.6)[0]
+    stratum = "both_singles_seen"
+    conds = [tuple(sorted(c)) for c in split.held_out.get(stratum, ())]
+    assert len(conds) >= 2, conds
+    draws = [make_rng(int(split.seed), "de-f1-controls", stratum, "+".join(c)).integers(0, 10_000)
+             for c in conds]
+    assert len({int(d) for d in draws}) == len(draws)
+
+
 def test_a_perfect_prediction_scores_zero_mae_and_zero_pds():
     """PDS is a rank and **0 is best** (PAPER_TODO #47), so the oracle is 0.0, not 1.0."""
     data = make_data(n_per_condition=12)
@@ -45,7 +88,7 @@ def test_a_perfect_prediction_scores_zero_mae_and_zero_pds():
     cand = candidate_profiles(data, conds)
     control = data.expression[data.control_mask()]
     s = score_condition(data, conds[0], _perfect(data)(conds[0]), candidates=cand,
-                        candidate_conditions=conds, control_cells=control)
+                        candidate_conditions=conds, control_cells=control, rng=_rng())
     assert s["mae"] == pytest.approx(0.0, abs=1e-6)
     assert s["pds"] == pytest.approx(0.0, abs=1e-9)
 
@@ -58,7 +101,8 @@ def test_a_constant_prediction_is_caught_by_pds_and_not_by_mae_alone():
     cand = candidate_profiles(data, conds)
     control = data.expression[data.control_mask()]
     pds = [score_condition(data, c, _constant(data)(c), candidates=cand,
-                           candidate_conditions=conds, control_cells=control)["pds"]
+                           candidate_conditions=conds, control_cells=control,
+                           rng=_rng())["pds"]
            for c in conds]
     assert np.mean(pds) > 0.2          # far from the oracle's 0.0; chance is 0.5
 
@@ -69,7 +113,7 @@ def test_a_prediction_with_the_wrong_number_of_genes_is_refused():
     with pytest.raises(ValueError, match="genes; the dataset has"):
         score_condition(data, conds[0], np.zeros(data.n_genes + 1),
                         candidates=candidate_profiles(data, conds), candidate_conditions=conds,
-                        control_cells=data.expression[data.control_mask()])
+                        control_cells=data.expression[data.control_mask()], rng=_rng())
 
 
 def test_a_candidate_set_without_the_true_condition_is_refused():
@@ -80,7 +124,7 @@ def test_a_candidate_set_without_the_true_condition_is_refused():
     with pytest.raises(ValueError, match="not among the candidates"):
         score_condition(data, conds[0], np.zeros(data.n_genes),
                         candidates=candidate_profiles(data, others), candidate_conditions=others,
-                        control_cells=data.expression[data.control_mask()])
+                        control_cells=data.expression[data.control_mask()], rng=_rng())
 
 
 def test_a_method_is_never_told_which_stratum_it_is_in():
