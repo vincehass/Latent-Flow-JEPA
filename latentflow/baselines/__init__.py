@@ -14,6 +14,7 @@ docstring:
 | `sigreg_wm` | `maes2026lewm`        | isotropy penalty, no EMA target, no InfoNCE, CEM       |
 | `pldm`      | `sobal2025pldm`       | VICReg + time terms + inverse dynamics, MPPI           |
 | `latdiff`   | `ding2024diffusion`   | one-query diffusion over `z_T`, CEM                    |
+| `dino_wm`   | `zhou2025dinowm`      | frozen encoder, no reconstruction, no EMA, CEM; **pixel tasks only** |
 
 Each is a `WorldModel` subclass, so the encoder, the action embedding, the linear read-out `D`,
 the dataset, the optimiser and the training loop are **identical** to every other method's. That
@@ -32,6 +33,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
+from latentflow.baselines.dino_wm import DINOWMConfig, DINOWMWorldModel
 from latentflow.baselines.hwm import (
     HierarchicalPlanner,
     HWMPlanConfig,
@@ -43,10 +45,17 @@ from latentflow.baselines.pldm import MPPIConfig, MPPIPlanner, PLDMWorldModel
 from latentflow.baselines.sigreg import SIGRegWorldModel, epps_pulley, sigreg
 from latentflow.models.world_model import WorldModel, WorldModelConfig
 
-BASELINES = ("hwm", "sigreg_wm", "pldm", "latdiff")
+BASELINES = ("hwm", "sigreg_wm", "pldm", "latdiff", "dino_wm")
+# `sec:experiments`: "DINO-WM on pixel tasks only"; `app:experiments` repeats it for Main-1 ("all
+# methods ... except DINO-WM (no images)"). Kept as data rather than as a comment so that a task
+# config can be checked against it instead of a reader being trusted to remember.
+PIXEL_ONLY_BASELINES = ("dino_wm",)
 
 __all__ = [
     "BASELINES",
+    "PIXEL_ONLY_BASELINES",
+    "DINOWMConfig",
+    "DINOWMWorldModel",
     "HWMPlanConfig",
     "HWMWorldModel",
     "HierarchicalPlanner",
@@ -89,6 +98,8 @@ def build_baseline(name: str, cfg: dict) -> WorldModel:
                              gamma_roll=float(b.get("gamma_roll", 0.0)))
     if name == "latdiff":
         return LatDiffWorldModel(wm, LatDiffConfig.from_dict(b))
+    if name == "dino_wm":
+        return DINOWMWorldModel(wm, DINOWMConfig.from_dict(b))
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")
 
 
@@ -165,12 +176,16 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
 
         return plan_fn
 
-    if name in ("sigreg_wm", "latdiff"):
+    if name in ("sigreg_wm", "latdiff", "dino_wm"):
         if name == "latdiff" and hasattr(model, "set_generator"):
             model.set_generator(generator)
         # `maes2026lewm` App. B: "a CEM solver with 300 sampled action sequences per iteration
         # and perform 30 optimization steps. At each step, the top 30 candidates are selected as
         # elites." For LatDiff the paper gives no planner, so LF-CEM's settings apply.
+        # `zhou2025dinowm` Sec. 4 plans with CEM/MPPI over the learned dynamics, scoring a
+        # candidate by the distance between predicted and goal features -- which is what
+        # `cem_plan_fn` with our shared reward already is. Its own CEM settings are in
+        # `configs/methods/dino_wm.yaml`.
         defaults = ({"population": 300, "iterations": 30, "elite_fraction": 0.1}
                     if name == "sigreg_wm" else {})
         ccfg = CEMConfig.from_dict({**defaults, **b, "horizon": horizon, "n_agents": 1,
