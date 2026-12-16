@@ -16,6 +16,7 @@ world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml -- that i
   dim_int: 64
   predictor: {layers: 3, width: 256, activation: gelu}
   decoder_weight_eta: 1.0   # our read-out, kept for every baseline (docs/DEVIATIONS.md)
+  decode_online_eta: 0.0    # D-64: a SECOND decoder term, on the online encoder. 0.0 = eq. (wmloss) exactly.
   vc_gamma: 0.0             # the paper's anti-collapse term is SIGReg, not VICReg
   info_lambda: 0.0          # no intervention-information term: that is ours
   ema: 0.996                # unused; the paper has no EMA (Sec. 3.1, verbatim)
