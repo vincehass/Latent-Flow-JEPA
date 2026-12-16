@@ -17,6 +17,7 @@
 #   slurm/submit.sh one   main1 grn500 lf_gfn ""  0
 #   slurm/submit.sh cpu   "python scripts/gen_grn_data.py --graph-seed"  0-9
 #   slurm/submit.sh cpu1  "python scripts/count_admissible.py --from-disk $SCRATCH_DIR/data/grn500"
+#   slurm/submit.sh --cluster lumi gpu1 "python scripts/supervised_reference.py --data-root ..."
 #   slurm/submit.sh probe grn500 lf_gfn det
 #   slurm/submit.sh chain main1 grn500 lf_gfn 0 9      # a seed as 9 chained short jobs
 #   slurm/submit.sh pack  main1 grn500 "lf_gfn:0 lf_cem:0"   # cached runs, one allocation
@@ -152,6 +153,16 @@ case $KIND in
   cpu1)
     CMD=${2:?usage: submit.sh cpu1 "<command>"}
     TEMPLATE=$(tpl cpu_one)
+    git pull --ff-only
+    sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
+      --export=ALL,CMD="$CMD" "$TEMPLATE"
+    ;;
+  gpu1)
+    # slurm/submit.sh --cluster lumi gpu1 "<command>"
+    # One arbitrary command on one GCD: the GPU mirror of `cpu1`, for a measurement that is not a
+    # scripts/run.py run. slurm/lumi_gpu_one.sbatch says why it exists.
+    CMD=${2:?usage: submit.sh --cluster lumi gpu1 "<command>"}
+    TEMPLATE=$(tpl gpu_one)
     git pull --ff-only
     sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
       --export=ALL,CMD="$CMD" "$TEMPLATE"

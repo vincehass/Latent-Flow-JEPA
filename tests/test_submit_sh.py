@@ -531,9 +531,10 @@ def test_the_cluster_flag_must_come_first(tmp_path):
     ("pack", ("main1", "grn500", "lf_gfn:0 lf_cem:0"), "lumi_gpu_pack.sbatch"),
     ("cpu", ("python scripts/prepare_graph.py --task grn500 --seed", "0-9"), "lumi_cpu_array.sbatch"),
     ("probe", ("grn500", "lf_gfn", "det"), "lumi_gpu_probe.sbatch"),
+    ("gpu1", ("python scripts/supervised_reference.py --data-root /x",), "lumi_gpu_one.sbatch"),
 ])
 def test_each_lumi_kind_submits_a_lumi_template(tmp_path, kind, args, template):
-    """Four templates serve six kinds on LUMI, because that partition grants hours where Fir
+    """Five templates serve seven kinds on LUMI, because that partition grants hours where Fir
     granted ten minutes: the single run, the ten-seed array and a chain link are the same file.
     What must never happen is a `--cluster lumi` submission reaching a `fir_*` template -- it would
     load Fir's modules, read Fir's scratch and charge Fir's account."""
@@ -561,6 +562,28 @@ def test_the_lumi_seed_array_is_the_ten_seeds(tmp_path):
     assert res.returncode == 0, res.stderr
     line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
     assert "--array=3" in line and "--array=0-9" not in line
+
+
+def test_the_one_command_gpu_kind_passes_the_command_and_no_seed(tmp_path):
+    """`gpu1` is the GPU mirror of `cpu1`: one arbitrary command, no EXP/TASK/METHOD/SEED. A seed
+    reaching it would be meaningless -- the command carries its own arguments -- and an empty CMD
+    must fail at the template rather than run `python` with none."""
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    cmd = "python scripts/supervised_reference.py --data-root /x --methods ridge"
+    res = run(root, env, "--cluster", "lumi", "gpu1", cmd)
+    assert res.returncode == 0, res.stderr
+    line = next(ln for ln in res.stdout.splitlines() if ln.startswith("STUB-SBATCH"))
+    assert f"CMD={cmd}" in line, line
+    assert "SEED=" not in line, line
+    text = (REPO / "slurm" / "lumi_gpu_one.sbatch").read_text()
+    assert 'CMD:?' in text, "an absent CMD must stop the job, not run an empty command"
+
+
+def test_the_one_command_gpu_kind_needs_a_command(tmp_path):
+    root, env = sandbox(tmp_path, account="test-account", lumi_project=DUMMY_PROJECT)
+    res = run(root, env, "--cluster", "lumi", "gpu1")
+    assert res.returncode != 0
+    assert "STUB-SBATCH" not in res.stdout
 
 
 def test_a_kind_with_no_lumi_template_fails_loudly_and_names_the_file(tmp_path):
