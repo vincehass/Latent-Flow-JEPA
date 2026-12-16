@@ -9,13 +9,19 @@ settled and 64 is not a placeholder here.
 
 Three things this module is, and one it is not.
 
-* **The dynamics are PushT-2's, unchanged**, with `n_pushers = 1`. Nothing about contact, friction,
-  mass or the step budget is re-tuned for the pixel task -- it is the same MuJoCo model with one
-  pusher, so that `tab:robust` is a statement about observations and noise rather than about a
-  second, differently calibrated environment. One consequence is worth stating plainly: PushT-2's
-  calibration makes "one pusher cannot succeed in the step budget" true *by construction* (D-27,
-  `block_frictionloss = 4.3` against a single pusher's `pusher_force = 4.0`), and this task has
-  exactly one pusher. See `single_pusher_can_move_block()` and the note on `PixelPushTConfig`.
+* **The dynamics are PushT-2's with exactly one number changed**: `block_frictionloss`, 4.3 -> 2.0,
+  recalibrated so that one pusher can succeed (D-52, DEV-013, ESC-015). Everything else -- mass 1.8,
+  `pusher_force` 4.0, horizon 16, both damping terms, the goal annulus and the success radius -- is
+  PushT-2's value, so `tab:robust` is still a statement about observations and noise rather than
+  about a second, differently calibrated environment, and the one departure is nameable in a
+  sentence. The reason it is not zero departures: PushT-2's calibration makes "one pusher cannot
+  succeed in the step budget" true *by construction* (D-27, `block_frictionloss = 4.3` against a
+  single pusher's `pusher_force = 4.0`), and this task has exactly one pusher -- so inherited
+  unchanged, the appendix's two sentences make every cell of `tab:robust` 0.00 for every method.
+  That is ESC-015; Vincent ruled on 2026-12-16 to keep one pusher and recalibrate. The grid, the
+  measurements and the chosen value are in
+  `results/_smoke/pusht-calibration/PixelPushT/`. See `single_pusher_can_move_block()` and the note
+  on `PixelPushTConfig`.
 
 * **The observation is rendered here, not by MuJoCo.** `render` rasterises the scene with numpy:
   the T as two rotated rectangles, the pusher as a disc, the walls as a border. MuJoCo's offscreen
@@ -68,6 +74,7 @@ __all__ = [
     "BACKGROUND_RGB",
     "BLOCK_RGB",
     "DEMO_COUNTS",
+    "PIXEL_BLOCK_FRICTIONLOSS",
     "PIXEL_CHANNELS",
     "PIXEL_RESOLUTION",
     "PUSHER_RGB",
@@ -97,9 +104,23 @@ BACKGROUND_RGB = (0, 0, 0)
 WALL_THICKNESS = 0.01            # the MJCF's wall half-size
 
 
+# D-52 / DEV-013, ESC-015's answer. PushT-2 uses 4.3, chosen so that one pusher cannot move the
+# block at all; this task has one pusher, so it needs a value one pusher CAN move the block with.
+# Measured by `scripts/calibrate_pusht_pixel.py` over {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5}, 60
+# episodes of best-of-96 each: 2.0 is the LARGEST value whose one-pusher success rate reaches 0.5
+# (it reaches 0.567, against 0.200 at 2.5 and 0.000 at 3.0), so it is the closest to PushT-2's
+# physics that is solvable at all. It is also where the scripted demonstrator peaks (SR 0.500),
+# which matters because `tab:robust`'s right half trains on demonstrations from that plan.
+#
+# **Not tunable per run and not a hyper-parameter.** A table about observation noise cannot have its
+# physics vary with a config override, so this is a module constant and `tests/test_pusht_pixel.py`
+# pins it. PushT-2's own 4.3 is untouched.
+PIXEL_BLOCK_FRICTIONLOSS = 2.0
+
+
 def _pusht_config() -> PushTConfig:
-    """PushT-2's configuration with one pusher and nothing else touched."""
-    return PushTConfig(n_pushers=1)
+    """PushT-2's configuration with one pusher and the recalibrated block friction (D-52)."""
+    return PushTConfig(n_pushers=1, block_frictionloss=PIXEL_BLOCK_FRICTIONLOSS)
 
 
 @dataclass

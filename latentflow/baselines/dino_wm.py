@@ -52,7 +52,10 @@ warm-up collapses is measurable (`effective_rank` on the frozen features) and is
 
 Neither is DINOv2 and neither is a neutral choice. **BUILD has not ruled which is the baseline**;
 the default above is a proposal, recorded in `docs/DEVIATIONS.md` as an extension of DEV-003 and
-flagged for ORCHESTRATOR. Main-4 is blocked on ESC-015 regardless, so no number depends on it yet.
+flagged for ORCHESTRATOR. ESC-015 is resolved (D-52: pixel Push-T's block friction is recalibrated
+to 2.0, so the task is solvable and Main-4 can run), so this choice is now the only thing between
+this baseline and a number -- it is no longer shielded by a blocker and needs a ruling before
+`tab:robust`'s DINO-WM row is produced.
 """
 from __future__ import annotations
 

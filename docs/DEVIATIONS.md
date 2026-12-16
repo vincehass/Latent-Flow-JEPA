@@ -494,3 +494,64 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   whether (i) is acceptable as a stated limitation or whether the row should be dropped as not
   reproducible at our scale, which would be an E-5 scope change and Vincent's call.
 - Paper text to update: `docs/PAPER_TODO.md` #43.
+
+## DEV-013 — pixel Push-T uses its own block friction, because "a single pusher" and "one pusher cannot succeed" cannot both hold
+
+- Item / experiment: Main-4 (`tab:robust`, item M4.1) and E7 (P6, plan-dependent noise on pixel
+  Push-T) — every cell of both. PushT-2 (Main-3, E6) is **unchanged**.
+- Appendix says: `app:tasks`, pixel Push-T is "As PushT-2 with a single pusher and 64x64 RGB
+  observations"; and `app:tasks`, PushT-2 is "block mass 1.8 (one pusher cannot succeed in the step
+  budget)".
+- We do instead, and why: **pixel Push-T sets `block_frictionloss = 2.0` where PushT-2 sets 4.3.**
+  Nothing else differs: mass 1.8, `pusher_force` 4.0, horizon 16, both damping terms, the goal
+  annulus [0.13, 0.17] and the success radius 0.05 are PushT-2's, and
+  `scripts/calibrate_pusht_pixel.py::check_held_fixed` refuses to calibrate if any of them has
+  moved.
+
+  The two pre-registered sentences contradict each other on a task with exactly one pusher, which is
+  ESC-015. D-27 calibrated PushT-2's second sentence into the model deliberately, with Coulomb
+  friction 4.3 against a single pusher's force limit of 4.0, so that one pusher cannot move the
+  block *at all* rather than merely move it slowly. Measured: a single pusher driven straight into
+  the stem at full command for the whole horizon moved the block **0.00554** normalised units
+  against the **0.080** the nearest goal in the band needs, the scripted demonstrator succeeded on
+  **0 of 20** episodes, and so every cell of `tab:robust` would have been 0.00 for every method —
+  with the table's own metric ("the smallest demo count at which a method's SR CI overlaps LF-GFN's
+  5-demo SR") undefined when every CI is [0, 0].
+
+  **Vincent ruled on 2026-12-16** (ORCHESTRATOR instruction 019 §4, option (a) of the escalation):
+  keep one pusher and 64x64 RGB, recalibrate the friction. The value comes from D-27's own
+  procedure with one knob moved — `block_frictionloss` over {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5}, 60
+  episodes of best-of-96 search over perturbed reference plans at each, plus the scripted
+  demonstrator alone on 20 episodes at σ=0 — and the rule was fixed before the numbers: **the
+  largest value whose one-pusher best-of-96 SR reaches 0.5.** Measured
+  (`results/_smoke/pusht-calibration/PixelPushT/`, commit `c871ab9`, clean tree; the seven values
+  see the same 60 episodes and the same plan perturbations, because the search's generator is
+  consumed identically whatever the friction):
+
+  | `block_frictionloss` | 0.5 | 1.0 | 1.5 | **2.0** | 2.5 | 3.0 | 3.5 | 4.3 (PushT-2's) |
+  |---|---|---|---|---|---|---|---|---|
+  | one-pusher best-of-96 SR | 0.867 | 0.733 | 0.683 | **0.567** | 0.200 | 0.000 | 0.000 | 0.00 |
+  | scripted demonstrator SR (σ=0) | 0.200 | 0.250 | 0.450 | **0.500** | 0.250 | 0.000 | 0.000 | 0.00 |
+  | straight-push displacement | 0.258 | 0.221 | 0.185 | **0.149** | 0.113 | 0.077 | 0.040 | 0.00554 |
+
+  So **2.0**, and two things are worth printing beside it. First, it is the largest solvable value
+  and not the SR-maximising one: 0.5 scores 0.867, and choosing it would have bought an easier task
+  with physics further from PushT-2's. Second, the demonstrator's success rate **peaks at the same
+  value** — which is what BUILD had recommended selecting on in the escalation, precisely so that
+  the threshold is not tuned on the quantity the table reports, and the two rules agreeing means
+  nothing hangs on which was used. The straight-push row shows why the grid stops where it does:
+  3.0 already moves the block only 0.077 against the 0.080 the nearest goal needs, so the task is
+  force-limited there and no planner can rescue it.
+- Effect on any number or prediction: **no comparison within `tab:robust` or E7 is affected** —
+  every method, every noise level and every demonstration count sees the same environment, so equal
+  treatment holds exactly. What changes is what a cross-task comparison may claim: pixel Push-T is
+  no longer PushT-2 with a camera, so **a gap between the PushT-2 and pixel Push-T columns cannot be
+  attributed to observations alone**. No table in the paper currently makes that attribution, which
+  is why the escalation recommended this option; the paper must not start making it. P6's prediction
+  (plan-dependent noise hurts open-loop planners more) is within pixel Push-T and is unaffected.
+- Approved by: **Vincent, 2026-12-16**, ORCHESTRATOR instruction 019 §4, answering ESC-015.
+  Recorded as D-52.
+- Paper text to update: `docs/PAPER_TODO.md` #48 — `app:tasks`'s "As PushT-2 with a single pusher"
+  becomes "As PushT-2 with a single pusher and block friction recalibrated so one pusher can
+  succeed", with the value, the grid and the selection rule stated, and the attribution caveat
+  above printed wherever PushT-2 and pixel Push-T appear side by side.

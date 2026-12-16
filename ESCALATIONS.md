@@ -2,7 +2,7 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-015 — pixel Push-T is unsolvable as pre-registered: "a single pusher" contradicts PushT-2's calibration, and every cell of `tab:robust` is 0.00  [OPEN]
+## ESC-015 — pixel Push-T is unsolvable as pre-registered: "a single pusher" contradicts PushT-2's calibration, and every cell of `tab:robust` is 0.00  [CLOSED]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_030_m3.5.md`
 - Numbered 015 and not 013: ESC-013 and ESC-014 were raised the same day on branch
   `build/main1-main2-lumi` (Main-1's baseline tuning and the all-zero LF validation success rates)
@@ -85,7 +85,32 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   end-point-only demonstration sets are delivered and tested at the pre-registered calibration — so
   whichever way this is ruled, only one constant changes and nothing is rebuilt. Item M4.4a
   (`make_tables.py` and the E5/E6/E8 figure scripts) follows next and does not depend on this.
-- Answer (Vincent, date):
+- Status: instruction 019 §4 says "mark ESC-015 RESOLVED"; this file's own convention is `[CLOSED]`
+  and that is what the header is set to, so the word matches every other answered entry. BUILD set it
+  because §4 directs BUILD to, not on its own authority.
+- **Answer (Vincent, 2026-12-16 13:42 UTC, relayed as ORCHESTRATOR instruction 019 §4): option (a).**
+  Pixel Push-T keeps one pusher and 64x64 RGB observations; its block friction is recalibrated so
+  that one pusher can succeed. PushT-2 is unchanged — its D-27 constants and
+  `test_one_pusher_cannot_succeed_but_two_can` stay as they are.
+
+  Carried out by BUILD on 2026-12-16, by the procedure §4 specifies (D-27's own, one knob moved,
+  every other D-27 constant held fixed and `check_held_fixed` refusing the run if one has moved):
+  `block_frictionloss` over {0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5}, 60 episodes of best-of-96 at each
+  plus the scripted demonstrator alone on 20 episodes at σ=0, choosing the **largest** value whose
+  one-pusher SR reaches 0.5.
+
+  | `block_frictionloss` | 0.5 | 1.0 | 1.5 | **2.0** | 2.5 | 3.0 | 3.5 |
+  |---|---|---|---|---|---|---|---|
+  | one-pusher best-of-96 SR | 0.867 | 0.733 | 0.683 | **0.567** | 0.200 | 0.000 | 0.000 |
+  | demonstrator SR (σ=0) | 0.200 | 0.250 | 0.450 | **0.500** | 0.250 | 0.000 | 0.000 |
+
+  **Chosen: 2.0.** The floor is reached, so §4's fallback ("if no value reaches 0.5, take the
+  highest and say so") did not fire. The demonstrator's rate peaks at the same value, which is what
+  the recommendation above asked to select on, so the two rules agree and nothing hangs on which
+  was used. Records: `results/_smoke/pusht-calibration/PixelPushT/` at commit `c871ab9`, clean
+  tree; `scripts/calibrate_pusht_pixel.py`; recorded as **D-52** and **DEV-013**, with the paper
+  sentence in PAPER_TODO 48. `tests/test_pusht_pixel.py`'s two tests that asserted the blocker are
+  now their mirror image and pin both values. **Main-4 (M4.1) and E7 are unblocked.**
 
 ## ESC-014 — Every LF planner configuration scores a validation success rate of 0, so the pre-registered selection rule distinguishes none of them  [OPEN]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`

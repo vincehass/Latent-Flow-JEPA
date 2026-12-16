@@ -8,15 +8,22 @@ computable in closed form and checked against the raster rather than eyeballed. 
 against a MuJoCo render; the model declares no camera, so that comparison would be against a default
 free camera's framing.
 
-The second is whether the **task as pre-registered can be solved at all**, and the answer measured
-here is no — see `ESCALATIONS.md` ESC-015. Those tests assert the infeasibility deliberately, so
-that when the calibration is ruled on they fail loudly and get updated, rather than sitting green
-over a task that silently became solvable.
+The second is whether the **task can be solved at all**. As pre-registered it could not: ESC-015,
+and the two tests that asserted that infeasibility deliberately, so that a blocker which stopped
+being true would fail loudly rather than sit green. It has stopped being true. Vincent resolved
+ESC-015 on 2026-12-16 by recalibrating `block_frictionloss` for this task (D-52, DEV-013), so those
+tests are now their mirror image: they pin the chosen value, check that one pusher can reach the
+nearest goal with it, and check that PushT-2's own 4.3 is untouched.
 """
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from latentflow.envs.pusht import PUSHER_RADIUS, STEM_WIDTH, PushTConfig, PushTState
 from latentflow.envs.pusht_pixel import (
@@ -24,6 +31,7 @@ from latentflow.envs.pusht_pixel import (
     BACKGROUND_RGB,
     BLOCK_RGB,
     DEMO_COUNTS,
+    PIXEL_BLOCK_FRICTIONLOSS,
     PIXEL_RESOLUTION,
     PUSHER_RGB,
     WALL_RGB,
@@ -69,13 +77,20 @@ def test_the_task_has_exactly_one_pusher_and_says_so_when_given_two():
         PixelPushTConfig(base=PushTConfig(n_pushers=2))
 
 
-def test_the_dynamics_config_is_pusht2s_and_is_not_re_tuned(env):
-    """"As PushT-2 with a single pusher": every dynamics constant must be PushT-2's own."""
+def test_the_dynamics_config_is_pusht2s_apart_from_the_recalibrated_friction(env):
+    """"As PushT-2 with a single pusher": every dynamics constant but one must be PushT-2's own.
+
+    `block_frictionloss` is the single exception and is excluded here rather than loosened, so this
+    test keeps saying what it used to about the other ten. The exception has its own test below
+    (`test_pixel_push_t_has_its_own_block_friction_and_pusht2_keeps_d27s`), which pins both values;
+    D-52 and DEV-013 are the record of why there is one.
+    """
     ref, got = PushTConfig(n_pushers=1), env.cfg.base
-    for field in ("block_mass", "block_frictionloss", "block_damping", "pusher_force",
+    for field in ("block_mass", "block_damping", "pusher_force",
                   "horizon", "frame_skip", "timestep", "max_speed", "success_radius",
                   "goal_min", "goal_max"):
         assert getattr(got, field) == getattr(ref, field), field
+    assert got.block_frictionloss != ref.block_frictionloss
 
 
 def test_a_negative_noise_level_is_refused():
@@ -347,37 +362,128 @@ def test_demonstrations_are_drawn_under_the_configured_noise():
 
 
 # --------------------------------------------------------------------------------------------
-# ESC-015: the task cannot be solved as pre-registered
+# ESC-015, resolved: the recalibrated friction (D-52 / DEV-013, instruction 019 §4)
 # --------------------------------------------------------------------------------------------
 
 
-def test_one_pusher_cannot_move_the_block_which_is_what_esc_015_reports():
-    """**This test asserts a blocker, on purpose.** See `ESCALATIONS.md` ESC-015.
+def test_pixel_push_t_has_its_own_block_friction_and_pusht2_keeps_d27s():
+    """The one number that differs between the two tasks, pinned on both sides.
 
-    `app:tasks` says pixel Push-T is "As PushT-2 with a single pusher", and PushT-2's calibration
-    (D-27) sets `block_frictionloss = 4.3` against a single pusher's `pusher_force = 4.0` precisely
-    so that one pusher cannot move the block. Both are pre-registered and they contradict each
-    other, so `tab:robust` is all zeros until one gives.
+    This is the whole of DEV-013: pixel Push-T is "As PushT-2 with a single pusher **and block
+    friction recalibrated so one pusher can succeed**". If PushT-2's 4.3 ever follows this task's
+    2.0, `tests/test_pusht.py::test_one_pusher_cannot_succeed_but_two_can` stops being true and the
+    appendix's own PushT-2 sentence goes with it; if this task ever follows PushT-2's 4.3, every
+    cell of `tab:robust` is 0.00 again. Neither direction is allowed to happen quietly.
+    """
+    assert PIXEL_BLOCK_FRICTIONLOSS == 2.0
+    assert PixelPushTConfig().base.block_frictionloss == 2.0
+    assert PushTConfig().block_frictionloss == 4.3
+    # and nothing else moved: these are D-27's, held fixed by instruction 019 §4
+    pixel = PixelPushTConfig().base
+    pusht2 = PushTConfig()
+    for field in ("block_mass", "pusher_force", "horizon", "goal_min", "goal_max",
+                  "success_radius", "block_damping", "block_angular_damping",
+                  "block_angular_frictionloss", "pusher_damping", "pusher_kv"):
+        assert getattr(pixel, field) == getattr(pusht2, field), field
 
-    When the calibration is ruled on, this test **fails** and must be rewritten. That is the point:
-    a blocker that stops being true should not sit green and unnoticed.
+
+def test_the_task_config_mirrors_the_module_constant():
+    """`configs/tasks/pusht_pixel.yaml` records the friction; the module is the source of truth.
+
+    The config line is for the record -- a table about observation noise cannot have its physics
+    vary with a config override -- so the only thing that can go wrong is the two drifting apart,
+    and that is what this catches.
+    """
+    import yaml
+    with open("configs/tasks/pusht_pixel.yaml") as fh:
+        task = yaml.safe_load(fh)["task"]
+    assert task["block_frictionloss"] == PIXEL_BLOCK_FRICTIONLOSS
+
+
+def test_one_pusher_can_now_reach_the_nearest_goal_which_is_what_esc_015_asked_for():
+    """The mirror of the test that used to assert the blocker. ESC-015, resolved.
+
+    Driving a single pusher straight into the stem at full command for the whole horizon moved the
+    block 0.00554 at friction 4.3, against the 0.08 the nearest goal in the band needs. At 2.0 it
+    moves far enough to matter. This is the straight-push bound, so whatever this cannot reach no
+    plan can.
     """
     got = single_pusher_can_move_block()
     assert got["pusher_force"] == 4.0
-    assert got["block_frictionloss"] == 4.3
-    # driven straight into the stem at full command, for the whole horizon
-    assert got["block_displacement"] < 0.01
-    # and the goal band starts at 0.13 with a success radius of 0.05, so it needs 0.08
+    assert got["block_frictionloss"] == PIXEL_BLOCK_FRICTIONLOSS
     needed = PushTConfig().goal_min - PushTConfig().success_radius
     assert needed == pytest.approx(0.08)
-    assert got["block_displacement"] < needed / 5
+    assert got["moved"] is True
+    assert got["block_displacement"] > needed
 
 
-def test_the_scripted_demonstrator_succeeds_on_no_episode_at_this_calibration(env):
-    """The same blocker end to end, through the task's own demonstrator. ESC-015.
+def test_the_scripted_demonstrator_now_succeeds_on_some_episodes(env):
+    """`tab:robust`'s right half trains on demonstrations from this plan, so it has to succeed.
 
-    Five episodes rather than the twenty in the escalation: the measurement is in the escalation and
-    the report, and this is the regression guard for it.
+    At friction 4.3 it succeeded on none of twenty. The calibration measured SR 0.500 over twenty
+    at 2.0 (`results/_smoke/pusht-calibration/PixelPushT/`); ten here, asking only that some
+    succeed, because the measurement lives in the record and this is the regression guard.
     """
-    demos = make_demonstrations(env, 5, seed=0)
-    assert not any(d.success for d in demos)
+    demos = make_demonstrations(env, 10, seed=0)
+    assert any(d.success for d in demos)
+
+
+def test_one_pushers_best_of_k_success_rate_clears_the_floor_at_the_chosen_friction():
+    """Instruction 019 §4 step 4: the chosen value's one-pusher best-of-k SR, on a fixed seed.
+
+    A reduced budget (20 episodes x best-of-32, ~2 s) rather than the calibration's 60 x 96: the
+    committed record carries the full measurement, and the slow test below reproduces it. Note the
+    episode set depends on `k`, because `search_sr` draws episodes and plan perturbations from one
+    generator -- so this is a different 20 episodes from the first 20 of the record, which is why
+    it is an independent check of the floor rather than a restatement of it.
+    """
+    from calibrate_pusht_pixel import SR_FLOOR, pixel_env, search_sr
+    got = search_sr(pixel_env(PIXEL_BLOCK_FRICTIONLOSS), episodes=20, k=32, seed=0)
+    assert got["sr_1_pusher"] >= SR_FLOOR
+
+
+def test_the_floor_is_not_cleared_one_grid_step_above_the_chosen_value():
+    """Non-vacuity, and the reason 2.0 is the largest value chosen rather than a safe one.
+
+    At 2.5 the calibration measured SR 0.200 and at 3.0 exactly 0.000. If the floor check above
+    passed at 3.0 too it would be measuring the search rather than the physics.
+    """
+    from calibrate_pusht_pixel import SR_FLOOR, pixel_env, search_sr
+    got = search_sr(pixel_env(3.0), episodes=20, k=32, seed=0)
+    assert got["sr_1_pusher"] < SR_FLOOR
+
+
+def test_the_committed_calibration_record_is_the_value_the_environment_uses():
+    """The code and the record cannot disagree about which value was chosen.
+
+    `results/_smoke/pusht-calibration/PixelPushT/chosen_bestof96/seed_0.json` is what DEV-013 and
+    D-52 quote. If someone edits `PIXEL_BLOCK_FRICTIONLOSS` without re-running the calibration, the
+    paper would cite a measurement of a different environment.
+    """
+    import json
+    path = Path("results/_smoke/pusht-calibration/PixelPushT/chosen_bestof96/seed_0.json")
+    record = json.loads(path.read_text())
+    assert record["metrics"]["chosen_block_frictionloss"] == PIXEL_BLOCK_FRICTIONLOSS
+    assert record["metrics"]["reached_floor"] == 1.0
+    assert record["metrics"]["chosen_sr_1_pusher"] >= record["metrics"]["sr_floor"]
+    assert record["git_dirty"] is False
+
+
+@pytest.mark.slow
+def test_the_full_calibration_reproduces_the_committed_success_rate():
+    """The record's own number, recomputed: 60 episodes x best-of-96 at the chosen friction.
+
+    About 75 s, hence `slow`. This is the test that would catch a change to the environment's
+    dynamics, the reference plan or the episode sampler making the committed calibration stale --
+    none of which the reduced check above has the resolution to see.
+    """
+    import json
+
+    from calibrate_pusht_pixel import pixel_env, search_sr
+    record = json.loads(Path(
+        "results/_smoke/pusht-calibration/PixelPushT/"
+        f"one_pusher_bestof96_k{PIXEL_BLOCK_FRICTIONLOSS:g}/seed_0.json").read_text())
+    got = search_sr(pixel_env(PIXEL_BLOCK_FRICTIONLOSS), episodes=60, k=96, seed=0)
+    assert got["sr_1_pusher"] == pytest.approx(record["metrics"]["sr_1_pusher"])
+    assert got["best_distance_median_1_pusher"] == pytest.approx(
+        record["metrics"]["best_distance_median_1_pusher"], rel=1e-9)

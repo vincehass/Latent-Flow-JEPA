@@ -8,11 +8,13 @@
 # Whoever completes the task adds the episode counts and the rest here, and must not drop the
 # planner block while doing it.
 #
-# **This task cannot currently be run at all, and not for want of a config: see ESC-015.** `app:tasks`
-# specifies it as "As PushT-2 with a single pusher", and PushT-2's calibration (D-27) makes one
-# pusher unable to move the block -- measured at 0.00554 normalised units against the 0.08 the
-# nearest goal needs, so the scripted demonstrator scores SR 0.00 on every episode. The noise and
-# demo sweeps below are therefore recorded as the appendix states them and are not yet used.
+# **ESC-015, resolved 2026-12-16 (instruction 019 §4).** `app:tasks` specifies this task as "As
+# PushT-2 with a single pusher", and PushT-2's calibration (D-27) made one pusher unable to move the
+# block at all -- 0.00554 normalised units against the 0.08 the nearest goal needs, so the scripted
+# demonstrator scored SR 0.00 on every episode and every cell of `tab:robust` would have been 0.00
+# for every method. Vincent ruled: keep one pusher and 64x64 RGB, recalibrate the block friction.
+# `block_frictionloss` is 2.0 here and 4.3 in PushT-2 (D-52, DEV-013); every other constant is
+# PushT-2's. PushT-2 itself is unchanged.
 task:
   name: pusht_pixel
   # `app:tasks`, verbatim. Mirrored from latentflow/envs/pusht_pixel.py so a run can be checked
@@ -20,6 +22,10 @@ task:
   action_noise_levels: [0.0, 0.1, 0.2, 0.3, 0.5]
   demo_counts: [1, 5, 10, 20, 50, 100, 500]
   resolution: 64
+  # D-52. Mirrored from `PIXEL_BLOCK_FRICTIONLOSS`, which is what the environment actually uses --
+  # a table about observation noise cannot have its physics vary with a config override, so this
+  # line is for the record and `tests/test_pusht_pixel.py` fails if the two drift apart.
+  block_frictionloss: 2.0
 
 planner:
   # As in configs/tasks/pusht2.yaml and maze2d.yaml: a 64x64 image is not 500 genes, so D-39's
