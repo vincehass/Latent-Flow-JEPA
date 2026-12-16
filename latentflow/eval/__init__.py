@@ -30,6 +30,11 @@ from .metrics import (
     success_rate,
     trajectory_diversity,
 )
+from .rank_fidelity import (
+    episode_rank_fidelity,
+    spearman,
+    summarise_rank_fidelity,
+)
 from .timing import (
     TimingConfig,
     amortised_cost,
@@ -56,6 +61,7 @@ __all__ = [
     "de_genes",
     "device_report",
     "effective_rank",
+    "episode_rank_fidelity",
     "evaluate_grn",
     "f1_from_masks",
     "finite_difference_jacobian",
@@ -66,11 +72,13 @@ __all__ = [
     "nashconv_from_samplers",
     "optimality_gap",
     "predicted_population_from_mean",
+    "spearman",
     "success_grn",
     "success_maze",
     "success_maze_per_agent",
     "success_pusht",
     "success_rate",
+    "summarise_rank_fidelity",
     "time_planning_calls",
     "trajectory_diversity",
 ]

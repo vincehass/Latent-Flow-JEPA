@@ -30,8 +30,15 @@ VALIDATION_SEED = 54321
 
 
 @pytest.fixture(scope="module")
-def world():
-    graph = sample_graph(0, n_genes=N_GENES, mean_in_degree=2, n_mr=3)
+def world(tmp_path_factory):
+    """A tiny GRN, with SERGIO's scratch files kept OUT of the repository.
+
+    `sample_graph` defaults `workdir` to `Path.cwd() / f"_grn_graph_{seed}"`, so a test that omits
+    it writes `regs.txt` and `targets.txt` into whatever directory pytest was started from -- which
+    is the repository root, and which is how `_grn_graph_0/` reached a commit once.
+    """
+    work = tmp_path_factory.mktemp("grn_graph")
+    graph = sample_graph(0, n_genes=N_GENES, mean_in_degree=2, n_mr=3, workdir=work)
     pool = start_state_pool(graph, 0, n_pool=64)
     return graph, pool
 
