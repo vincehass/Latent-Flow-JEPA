@@ -180,20 +180,32 @@ def test_training_refuses_a_dataset_that_does_not_say_which_rows_a_batch_is():
 
     cfg = WorldModelConfig(obs_dim=GENES, dim_static=8, dim_int=8, action_sizes=(ACTIONS,),
                            horizon=HORIZON, info_lambda=0.1, info_k=8)
-    with pytest.raises(ValueError, match="without `rows`"):
+    # Matched on content, not on prose: the refusal has to name the offending dataset and say
+    # that `rows` is what is missing. Asserting the exact sentence would make this test a copy of
+    # the message, and it would break on a reword that kept every guarantee -- as it did when
+    # origin/main's wording of the same check merged in.
+    with pytest.raises(ValueError) as excinfo:
         train_world_model(WorldModel(cfg), _NoRows(_dataset()),
                           WMTrainConfig(steps=2, batch_size=32, log_every=0),
                           generator=torch.Generator().manual_seed(0))
+    message = str(excinfo.value)
+    assert "_NoRows" in message, f"the refusal must name the offending dataset: {message!r}"
+    assert "rows" in message, f"the refusal must say what is missing: {message!r}"
 
 
 def test_the_refusal_names_the_dataset_and_how_to_fix_it():
     """An error a reader cannot act on is only marginally better than a wrong number."""
     import inspect
+    import re
 
     from latentflow.models import train as train_mod
     src = inspect.getsource(train_mod.train_world_model)
     assert "type(train_data).__name__" in src, "the message must name the offending dataset"
-    assert "rows=idx" in src, "the message must say what to do"
+    # `rows=<something>`, not the exact expression: origin/main's wording says
+    # `rows=torch.as_tensor(idx, dtype=torch.long)` and this branch's said `rows=idx`. Both tell
+    # the caller the one thing they need to do; pinning either spelling pins nothing that matters.
+    assert re.search(r"rows=\S", src), "the message must say what to do"
+    assert "arange" in src, "the message must warn against the silent fallback it replaced"
 
 
 def test_a_dataset_without_the_info_term_needs_no_rows():
@@ -232,3 +244,71 @@ def test_training_runs_either_way(info_lambda):
                            WMTrainConfig(steps=3, batch_size=32, log_every=0),
                            generator=torch.Generator().manual_seed(0))
     assert out["steps"] == 3
+
+
+def test_a_dataset_that_does_not_set_rows_is_fatal_rather_than_falling_back_to_arange():
+    """The arange fallback *is* the bug this file exists for, and it failed silently.
+
+    A dataset whose `batch()` leaves `rows` at None used to get `arange(batch_size)` handed to
+    `rho_samples` with nothing raised. Two of the four datasets on main did exactly that
+    (`pusht_pixel`, `perturbseq`, both fixed alongside this test), so the fallback was one
+    `info_lambda` away from reintroducing report 037's defect on a new task. It now raises, and
+    the message names the dataset and the one-line fix. VERIFY report 045.
+    """
+    ds = _dataset()
+
+    class NoRows:
+        """Wraps a working dataset and strips `rows` from every batch it yields."""
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        def __len__(self):
+            return len(self._inner)
+
+        def _strip(self, b):
+            return EndPointBatch(o0=b.o0, plan=b.plan, oT=b.oT, xT=b.xT)
+
+        def batch(self, idx):
+            return self._strip(self._inner.batch(idx))
+
+        def iter_batches(self, *a, **k):
+            for b in self._inner.iter_batches(*a, **k):
+                yield self._strip(b)
+
+    cfg = WorldModelConfig(obs_dim=GENES, dim_static=8, dim_int=8, action_sizes=(ACTIONS,),
+                           horizon=HORIZON, info_lambda=0.1, info_k=8)
+    with pytest.raises(ValueError, match="does not set EndPointBatch.rows"):
+        train_world_model(WorldModel(cfg), NoRows(ds),
+                          WMTrainConfig(steps=1, batch_size=32, log_every=0),
+                          generator=torch.Generator().manual_seed(0))
+
+    # With the term off the rows are never needed, so the same dataset must still train.
+    cfg_off = WorldModelConfig(obs_dim=GENES, dim_static=8, dim_int=8, action_sizes=(ACTIONS,),
+                               horizon=HORIZON, info_lambda=0.0, info_k=8)
+    out = train_world_model(WorldModel(cfg_off), NoRows(ds),
+                            WMTrainConfig(steps=1, batch_size=32, log_every=0),
+                            generator=torch.Generator().manual_seed(0))
+    assert out["steps"] == 1
+
+
+def test_every_dataset_on_main_sets_rows():
+    """The fatal error above is a backstop; no dataset in the repo may need it."""
+    import inspect
+
+    from latentflow.data import maze, perturbseq, pusht_pixel
+    from latentflow.data import grn as grn_mod
+
+    for mod in (grn_mod, maze, pusht_pixel, perturbseq):
+        for name, obj in vars(mod).items():
+            if not (inspect.isclass(obj) and hasattr(obj, "batch")
+                    and obj.__module__ == mod.__name__):
+                continue
+            src = inspect.getsource(obj.batch)
+            assert "rows=" in src, (
+                f"{mod.__name__}.{name}.batch() does not set EndPointBatch.rows; "
+                "InfoNCE on this dataset would pair against the wrong rows"
+            )

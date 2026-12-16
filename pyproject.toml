@@ -18,6 +18,10 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.5", "matplotlib>=3.8"]
 envs = ["mujoco==4.1.0", "gymnasium>=0.29"]
 bio = ["scanpy>=1.10", "anndata>=0.10", "pandas>=2.1"]
+# E3's external proposal prior (D-3). Not in the base install: the whole suite runs without it,
+# because everything in latentflow/priors/llm.py except the weights is tested with a stand-in
+# backend. The 16 GB belongs in a cache on the machine that runs E3, not in CI.
+prior = ["transformers>=4.51", "huggingface-hub>=0.26"]
 
 [tool.setuptools.packages.find]
 include = ["latentflow*"]

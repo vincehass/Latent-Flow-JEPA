@@ -328,21 +328,16 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
                 # from a fixed slice -- the same <=256 actions at every step of every run -- while
                 # the negatives were uniform over the whole table, so a critic could separate them
                 # by WHICH action it was with no use of z_tilde at all. See report 037.
-                #
-                # It RAISES on a missing `rows` rather than falling back to `arange`, which is
-                # VERIFY report 042 note 1: the fallback is what made the original defect silent,
-                # and `PixelPushTEndPointDataset.batch()` would have reintroduced it by omission
-                # the moment main merged in -- on a task whose action space is 25 wide. Any dataset
-                # added from here on would be able to do the same. A caller whose batch genuinely
-                # IS rows 0..B-1 says so by passing them. A wrong number becomes an error.
+                # A dataset that does not set `rows` is a FATAL error, not an arange fallback:
+                # the fallback is exactly the bug above, and it fails silently. Report 045.
                 if batch.rows is None:
                     raise ValueError(
-                        f"{type(train_data).__name__} produced a batch without `rows`, and the "
-                        f"InfoNCE term (info_lambda={model.cfg.info_lambda}) needs to know which "
-                        f"dataset rows this batch is, so that `rho_samples` draws the positive "
-                        f"action for THESE examples. Set `rows=idx` in the dataset's `batch()`; "
-                        f"pass `rows=torch.arange(len(idx))` only if the batch really is the "
-                        f"dataset's first rows in order. Report 037 and VERIFY report 042 note 1.")
+                        f"{type(train_data).__name__}.batch() does not set EndPointBatch.rows, "
+                        "and info_lambda != 0 needs this batch's own rows for rho_samples. "
+                        "Set rows=torch.as_tensor(idx, dtype=torch.long) in that dataset's "
+                        "batch(); do not fall back to arange, which silently pairs InfoNCE "
+                        "against the first rows of the dataset (see report 037)."
+                    )
                 idx = batch.rows
                 rho = train_data.rho_samples(idx, n_actions, model.cfg.info_k,
                                              generator=generator)

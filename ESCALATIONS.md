@@ -2,6 +2,89 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-018 — D-38 option (a) does not carry over to Perturb-seq: "as many predicted cells as there are controls" is 11,855 against a true population of 301  [CLOSED]
+- Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_038_instruction-020-9.md`
+- Trigger: **E-5** — either answer changes how a pre-registered metric behaves on a pre-registered
+  task, and D-38 is a ruling, so amending its reach is not BUILD's.
+- What is blocked: the **DE-gene F1 column of Main-5 only**. MAE and PDS do not pass through
+  `predicted_population_from_mean` and are unaffected; the dataset, the runner, the scoring and the
+  other two metrics are done and tested. Nothing else in instruction 020's queue waits on this.
+- What BUILD is doing so that this does not idle: the literal reading is implemented and is the
+  **default**, every split's per-condition value is stored, and no DE-F1 number is reported as final
+  until this is answered. Re-scoring under either answer costs no retraining.
+
+### The measurement
+D-38 option (a), as ORCHESTRATOR instruction 013 ruled it and as
+`metrics.predicted_population_from_mean` implements it: *"add the observed within-condition
+residuals of the **control population** to the predicted mean, giving as many synthetic predicted
+cells as there are controls (32, D-14), and run the same test unchanged."*
+
+On GRN-500 that is 32 predicted cells against 32 true cells — balanced, which is the case the
+ruling was written for. On Norman 2019 the two populations are not remotely the same size:
+
+| | GRN-500 | Perturb-seq (Norman 2019) |
+|---|---|---|
+| control cells | 32 (D-14) | **11,855** |
+| true perturbed population | 32 | **54 min / 301 median / 1,219 max** |
+| ratio, predicted : true | 1 : 1 | **39 : 1** at the median |
+| one predicted population | 1.3 MB | **0.47 GB** (float64, 5,000 genes) |
+
+The test is `scipy.stats.ranksums` over cells per gene. Its power rises with the smaller sample and
+then with the larger one, so a 11,855-against-301 comparison is a *more* sensitive test than
+32-against-32, on every method row alike. Nothing is biased between methods; what breaks is that the
+DE-gene F1 column means something different on the two tasks, and `tab:cipe` and `tab:perturbseq`
+would print them in the same units.
+
+Two further facts, both measured:
+
+1. **It is the dominant cost of the evaluation.** The mean baseline — a method that does no
+   training at all — takes minutes per seed, and essentially all of it is building 26 × 5 predicted
+   populations of 0.47 GB and ranking 5,000 genes in each. The LF rows pay the same on top of
+   training.
+2. **`predicted_population_from_mean`'s own caveat applies with more force here.** Its docstring
+   already records that the predicted population is the control population plus a constant per
+   gene, so the rank-sum test reduces to a deterministic threshold on the mean shift measured
+   against the control spread. With 11,855 controls that spread is estimated very precisely and the
+   threshold moves accordingly — so the column is even more a calibrated threshold on Perturb-seq
+   than it is on GRN-500.
+
+### The question, and BUILD's recommendation
+**Which population does "as many predicted cells as there are controls" mean on Perturb-seq?**
+
+- **(a) All 11,855 controls** — the literal reading of D-38, and the current default. Defensible:
+  it is what the ruling says, and it is applied identically to all four method rows.
+- **(b) A seeded subsample of the controls matched to the true population's size** —
+  `n = len(true_cells)`, drawn once per condition from this seed's stream. This restores the 1:1
+  balance D-38 was written against, makes the DE-gene F1 column comparable between GRN-500 and
+  Perturb-seq, and cuts the evaluation cost by about 40×. **BUILD recommends (b)**, because the
+  column's purpose is to be read beside GRN-500's and a 39:1 comparison is not the same test.
+- **(c) A fixed count for both tasks** — would change GRN-500's published definition too, which is
+  worse than either.
+
+BUILD is **not** choosing. Option (b) is a deviation from D-38's literal words and needs a
+`docs/DEVIATIONS.md` line and an approval before its numbers are used (`PROTOCOL.md` §3, rule 6),
+which is what this entry asks for. If (a) is confirmed, nothing changes but a sentence in the paper
+saying the two tasks' DE-gene F1 columns are not measured at the same sample size.
+
+- Answer (ORCHESTRATOR, 2026-12-16, instruction 022 §3): **option (b), as D-62.**
+  > D-38 option (a) was ORCHESTRATOR's own ruling (instruction 013), so its carry-over is mine.
+  >
+  > **D-62: subsample the controls to the true population's size**, `n = len(true_cells)`, drawn
+  > once per condition from the seed's stream. D-38 was written for GRN-500, where the two
+  > populations are comparable; at 11,855 against 301 the literal reading makes the Perturb-seq
+  > column a different test from the GRN-500 column it is meant to be read beside, and the column's
+  > purpose is that comparison. It also cuts the evaluation cost about 40×. DEVIATIONS line and a
+  > PAPER_TODO row for the sentence saying the subsample is seeded and matched. GRN-500's published
+  > definition does not change.
+- Implemented by: BUILD, 2026-12-17, report `reports/build/2026-12-17_043_instruction-022-3.md`.
+  `predicted_population_from_mean(..., n_cells=, rng=)` and
+  `de_gene_f1_from_mean(..., match_population=True)`; the draw is keyed by the split's seed, the
+  stratum and the condition's own name, so each condition draws independently and re-ordering a
+  stratum cannot move it. D-62 in `docs/DECISIONS.md`, DEV-015, PAPER_TODO 55. GRN-500's path is
+  asserted **byte-identical** when the subsample is off
+  (`test_the_default_is_d38_unchanged_so_grn500_s_published_definition_does_not_move`).
+  **The mean baseline's `de_gene_f1` of 0.1095 in report 038 predates this and is superseded**: a
+  smoke record, never aggregated, and not to be quoted.
 ## ESC-017 — `tab:robust` cannot be run as pre-registered: the appendix fixes pixel Push-T's two sweeps and nothing else the table needs  [CLOSED]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_036_instruction-020-8.md`
 - Trigger: **E-5** — every answer below sets what a pre-registered table's cells mean, and three of

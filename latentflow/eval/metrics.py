@@ -292,7 +292,9 @@ def de_gene_f1(predicted_cells: np.ndarray, true_cells: np.ndarray,
 
 
 def predicted_population_from_mean(predicted_mean: np.ndarray,
-                                   control_cells: np.ndarray) -> np.ndarray:
+                                   control_cells: np.ndarray, *,
+                                   n_cells: int | None = None,
+                                   rng: np.random.Generator | None = None) -> np.ndarray:
     """D-38 option (a): a predicted *population* from a point prediction, `(n_cells, n_genes)`.
 
     Every world model here outputs a single `ẑ_T`, so `D ẑ_T` is one profile, and `app:metrics`'s
@@ -316,26 +318,63 @@ def predicted_population_from_mean(predicted_mean: np.ndarray,
       implicitly by the residuals rather than fitted. It is still, literally, the pre-registered
       test on the pre-registered populations, which is why it was chosen; but "FDR 0.05" in the
       caption would mislead a reader who was not told this.
+
+    **`n_cells` is D-62** (ESC-018, ORCHESTRATOR instruction 022 §3). D-38 was written for GRN-500,
+    where the control population and the true population are both 32 cells (D-14) and option (a) is
+    already matched. On Norman 2019 they are **11,855 against a median of 301**, so the literal
+    reading pits a 39x larger synthetic sample against the true one -- which makes the rank-sum
+    test's power a function of the control count rather than of the prediction, and the Perturb-seq
+    column a different test from the `tab:cipe` column it exists to be compared with. Given
+    `n_cells`, that many control rows are drawn from `rng` and their residuals used instead.
+    `None` leaves the behaviour exactly as D-38 ruled it, which is why **GRN-500's published
+    definition does not change** and its numbers are unmoved.
+
+    The residuals are taken about the **drawn** sample's own mean, not the full control mean, so
+    the predicted population's mean is exactly `predicted_mean` whatever was drawn. Centring on the
+    full mean would add a random shift of `subsample_mean - full_mean` to the very point prediction
+    the column is testing. With `n_cells=None` the drawn sample *is* the full control set and the
+    two coincide, so this is a strict generalisation and not a change to the GRN-500 path.
     """
     mean = np.asarray(predicted_mean, dtype=float).reshape(-1)
     control = np.atleast_2d(np.asarray(control_cells, dtype=float))
     if control.shape[-1] != mean.shape[0]:
         raise ValueError(f"gene counts differ: predicted mean has {mean.shape[0]}, "
                          f"controls have {control.shape[-1]}")
+    if n_cells is not None:
+        if n_cells < 1:
+            raise ValueError(f"a predicted population needs at least one cell, got {n_cells}")
+        if rng is None:
+            raise ValueError(
+                "D-62's subsample must be drawn from the seed's own stream, so `rng` is required "
+                "whenever `n_cells` is given: an unseeded draw would make the DE-gene F1 column "
+                "irreproducible from the record.")
+        replace = n_cells > control.shape[0]
+        idx = rng.choice(control.shape[0], size=int(n_cells), replace=replace)
+        control = control[idx]
     residuals = control - control.mean(axis=0, keepdims=True)
     return mean[None, :] + residuals
 
 
 def de_gene_f1_from_mean(predicted_mean: np.ndarray, true_cells: np.ndarray,
-                         control_cells: np.ndarray, fdr: float = DE_FDR) -> float:
+                         control_cells: np.ndarray, fdr: float = DE_FDR, *,
+                         match_population: bool = False,
+                         rng: np.random.Generator | None = None) -> float:
     """`tab:cipe`'s DE-gene F1 for a method whose output is a point (D-38, option (a)).
 
     The ground-truth set is called on the real perturbed population, exactly as pre-registered;
     only the *predicted* population is synthesised, and identically for all nine method rows.
     `predicted_population_from_mean` documents what that costs.
+
+    `match_population` is **D-62** (instruction 022 §3): the predicted population is subsampled to
+    `len(true_cells)`, which is the size the test is meant to be run at. The count comes from
+    `true_cells` here rather than from the caller, so the two populations cannot be matched to
+    different numbers by a caller that computes it itself. Off by default: GRN-500 keeps D-38's
+    published definition.
     """
-    return de_gene_f1(predicted_population_from_mean(predicted_mean, control_cells),
-                      true_cells, control_cells, fdr)
+    n_cells = len(np.atleast_2d(np.asarray(true_cells))) if match_population else None
+    predicted = predicted_population_from_mean(predicted_mean, control_cells,
+                                               n_cells=n_cells, rng=rng)
+    return de_gene_f1(predicted, true_cells, control_cells, fdr)
 
 
 def f1_from_masks(predicted: np.ndarray, true: np.ndarray) -> float:
