@@ -103,7 +103,9 @@ def build_one(tmp_path: Path, *, verdict="PASS", commit=SHA[:7], item="M9.9",
 # --------------------------------------------------------------------------------------------
 
 
-def test_the_five_pre_registered_tables_are_the_whole_set():
+def test_the_pre_registered_tables_are_the_whole_set():
+    # Six since tab:perturbseq (Main-5) was added with its runner; it was five while M4.4a's list
+    # from instruction 017 section 10 was the whole set.
     assert set(TABLES) == {"tab:grn", "tab:cipe", "tab:twoagent", "tab:robust", "tab:ablation",
                            "tab:perturbseq"}
 
