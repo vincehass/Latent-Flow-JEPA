@@ -555,3 +555,49 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   becomes "As PushT-2 with a single pusher and block friction recalibrated so one pusher can
   succeed", with the value, the grid and the selection rule stated, and the attribution caveat
   above printed wherever PushT-2 and pixel Push-T appear side by side.
+
+## DEV-014 — `tab:robust`'s protocol: the three quantities pixel Push-T needs and `app:tasks` does not state
+
+- Item / experiment: Main-4 (`tab:robust`, item M4.1), every cell, and E7 (P6) where it inherits the
+  same task. PushT-2 (Main-3, E6) is **unchanged**, and so is GRN-500.
+- Appendix says: `app:tasks`, pixel Push-T, in full — "As PushT-2 with a single pusher and 64×64 RGB
+  observations. Action noise σ ∈ {0, 0.1, 0.2, 0.3, 0.5}. End-point-only training sets of
+  {1, 5, 10, 20, 50, 100, 500} demonstrations." — plus `tab:robust`'s caption, "Left: success under
+  action noise σ. Right: success against the number of end-point-only demonstrations." Nothing else.
+- We do instead, and why: three quantities the table needs are **not stated anywhere**, and each one
+  changes every cell. They were raised as ESC-017 items 2–4 with a proposal each and ruled by
+  ORCHESTRATOR on 2026-12-16 (instruction 022 §2, D-59, D-60, D-61). They are gaps filled, not
+  pre-registered elements changed — which is why they are one DEVIATIONS entry and not an E-5.
+
+  **1 (D-59). Each half holds the other axis fixed at: left half 500 demonstrations, right half
+  σ = 0.** The caption varies one axis per half and names no value for the other, so without this
+  the table is not a specification. The choice is the one that lets each half isolate its own axis —
+  the most data for the noise sweep, no noise for the data sweep — and it has a property the natural
+  alternative (σ = 0 with 1 demonstration, the "hardest corner") does not: the left half's σ = 0
+  column and the right half's 500 column are then **the same configuration and must agree**. That is
+  an internal consistency check on the table, and it is enforced rather than hoped for:
+  `tests/test_pusht_pixel_run.py::test_the_two_halves_of_tab_robust_share_one_cell_and_must_agree`
+  fails if the two cells are ever computed from different settings.
+
+  **2 (D-60). A cell's demonstrations are drawn at that cell's own σ.** "Action noise σ" does not
+  say whether σ applies to the demonstrator, to the evaluation, or to both. Drawing them noiselessly
+  and evaluating under noise would make the left half a measurement of robustness to a train/test
+  mismatch, which its caption does not claim. Under part 1 this bites on the left half only: the
+  right half is at σ = 0 throughout.
+
+  **3 (D-61). Selection uses 1,000 held-out demonstrations, the same set in all twelve columns,
+  never counted in the demonstration count.** `app:common` selects on a validation split and D-18
+  (amended by D-53) names `val_end_point_relative`; this task's only stated data is the
+  demonstration counts, and the 1-demonstration column has nothing to hold out. Fixing the set
+  across columns is what makes the demonstration axis mean *training* data alone — a validation set
+  that grew with the column would move the selection metric and the training set together, and the
+  table's own metric ("the smallest demo count at which a method's SR CI overlaps LF-GFN's 5-demo
+  SR") would no longer be reading one axis. Excluding it from the count is the same point from the
+  other side: the 1-demonstration column has to really be one demonstration.
+- Scope: `tab:robust`'s twelve columns and E7. No other table, task or metric.
+- Status: **recorded before any Main-4 result is used**, which is what BUILD.md rule 6 requires.
+  PAPER_TODO rows 52, 53 and 54 carry the sentences that have to say so.
+- Not in this entry: **D-58**, what `x_T` is measured on. That is a *reading* of a pre-registered
+  sentence rather than a gap — "as PushT-2 … with 64×64 RGB observations" changes the observation
+  and nothing else, and the state measurement is what makes it true as written — so it is a
+  DECISIONS entry and PAPER_TODO 51, with no deviation to log.

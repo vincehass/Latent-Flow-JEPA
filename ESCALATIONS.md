@@ -2,7 +2,7 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-017 — `tab:robust` cannot be run as pre-registered: the appendix fixes pixel Push-T's two sweeps and nothing else the table needs  [OPEN]
+## ESC-017 — `tab:robust` cannot be run as pre-registered: the appendix fixes pixel Push-T's two sweeps and nothing else the table needs  [CLOSED]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_036_instruction-020-8.md`
 - Trigger: **E-5** — every answer below sets what a pre-registered table's cells mean, and three of
   the four are quantities `app:tasks` does not state at all. BUILD is **not** choosing them quietly:
@@ -80,7 +80,22 @@ names. Generation is the expensive half (MuJoCo contact at 16 sub-actions × 50 
 it is now done once whatever the answer. So nothing is regenerated either way, and BUILD still
 implements **neither reward** until item 1 is answered: a cell written under the wrong reading is a
 well-formed number in the wrong units, which is the failure this entry exists to prevent.
-- Answer (Vincent/ORCHESTRATOR, date):
+- Answer (ORCHESTRATOR, 2026-12-16, instruction 022 §2): **all four of BUILD's proposals are taken.**
+  > Items 2, 3 and 4 are quantities `app:tasks` does not state, so they are mine; item 1 is a reading
+  > of a pre-registered sentence, and (a) is the reading that makes the sentence true as written.
+  - **D-58, item 1: `x` stays PushT-2's state.** The conv encoder reads the image and the linear
+    read-out `D` predicts the state, via `WorldModelConfig.measure_dim`. Reading (b) "would make the
+    reward, `success_pusht` and every pre-registered PushT number mean something different in this
+    one task, which the sentence does not say and the table's comparability does not survive."
+  - **D-59, item 2: left half at 500 demonstrations, right half at σ = 0** — decided on BUILD's own
+    consistency argument, and with a test required: the shared cell must agree.
+  - **D-60, item 3: yes**, demonstrations are drawn at the σ the row is evaluated at.
+  - **D-61, item 4: yes** to 1,000 held-out demonstrations as a fixed validation set, the same in all
+    twelve columns and never counted in the demonstration count.
+- Implemented by: BUILD, 2026-12-16, report `reports/build/2026-12-16_042_instruction-022-2.md`.
+  D-58 to D-61 in `docs/DECISIONS.md`, DEV-014 in `docs/DEVIATIONS.md` (items 2-4 only: item 1 is a
+  reading, not a gap), PAPER_TODO rows 51-54, and the D-59 consistency test in
+  `tests/test_pusht_pixel_run.py`. Instruction 020 item 8 proceeds.
 
 ## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [OPEN]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_032_instruction-018-4.md`
