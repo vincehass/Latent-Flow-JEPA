@@ -255,6 +255,47 @@ start state is now quantitative.
 
 Part 3 of D-57, the paired re-simulation, still needs Fir (ESC-FIR-SSH) but no longer blocks the
 interpretation: point 1 bounds the ceiling without it.
+### Evidence added 2026-12-17 by BUILD (D-64, report `reports/build/2026-12-17_044_instruction-023-3.md`) — branch (c)
+
+Instruction 023 §3's six probes are run: configurations 7, 16 and 19 at full budget (D-55) with
+`decode_online_eta` in {0.1, 1.0}, LUMI jobs 24571595-24571601, all COMPLETED at a clean tree
+(sha `2430c2a`, `git_dirty: false`). Judged on the rollout read-out per instruction 022 section 5.1.
+
+| | eta = 0 (report 035) | eta = 0.1 | eta = 1.0 | section 3 needs |
+|---|---|---|---|---|
+| best `val_decoder_r2` | 0.2800 | 0.3692 | **0.4374** | >= 0.5 |
+| best `val_decoder_r2_rollout` | 0.0584 | 0.1010 | **0.1456** | > 0.3 |
+
+**This is branch (c)**: neither weight clears 0.5. Nothing is selected, no floor moves, and no
+DEVIATIONS entry is added -- `decode_online_eta` stays 0.0 in every config, which is eq. (wmloss)
+bit-identical. Section 3 pre-committed that the remaining candidates -- EMA, partition, `vc_gamma`
+-- are pre-registered and Vincent's, so BUILD stops here rather than widening the grid; extending
+eta past 1.0 to reach the floor would be re-tuning to change a conclusion.
+
+Three things the probes establish beyond the verdict:
+
+1. **Section 2's mechanism is real and monotone.** eta = 0 < 0.1 < 1.0 on both read-outs in all
+   three configurations, six of six with no exception. Opening a gradient path from the measurement
+   into the representation moves exactly the two numbers section 2 predicted it would, by +0.14 to
+   +0.19 on the decoder read-out. The objective's silence about decodability was correctly
+   diagnosed; it is just not the whole of the 0.5 shortfall.
+2. **At eta = 0.1 the representation collapses while the read-out improves.** Configurations 7 and
+   16 lose nearly all rank -- effective rank 14.539 -> 1.5164 and 30.546 -> 1.4433, target rank
+   43.000 -> 2.2704 and 56.228 -> 2.1206 -- and `val_decoder_r2` **rises** in both (0.2800 ->
+   0.2960, 0.2248 -> 0.2787). A read-out score improving while the representation it reads from
+   collapses means decoder R^2 alone cannot be read as evidence of representation quality, which is
+   the reason D-53 screens on rank as well. BUILD reports the pattern and does not explain it:
+   three configurations do not support a mechanism, and guessing would put a claim in the record
+   that no measurement backs.
+3. **The term does not cost the objective.** `val_end_point_relative`, D-18's own selection metric,
+   is better (lower) in five of six runs, by up to 0.23 (configuration 19 at eta = 0.1, 0.8129 ->
+   0.5872).
+
+Read with the 2026-12-16 block (D-57, report 041): a ridge on the plan alone reaches 0.7031 where
+the trained read-out reaches 0.2800, and opening the gradient path recovers about half of that gap
+(to 0.4374) without reaching the floor. Neither the data, nor `D`'s linearity, nor the missing
+gradient path is on its own the binding constraint.
+
 - Answer (Vincent, date):
 ## ESC-015 — pixel Push-T is unsolvable as pre-registered: "a single pusher" contradicts PushT-2's calibration, and every cell of `tab:robust` is 0.00  [CLOSED]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_030_m3.5.md`
