@@ -422,6 +422,16 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   Nothing is reconciled to the appendix and no condition is synthesised to reach 287. The script
   reports what it read, and `latentflow/envs/perturbseq.py` states the measured figures in its
   docstring.
+
+  **Every figure in the table above is read from a committed record**, not from a terminal
+  (instruction 019 §1): `results/_smoke/norman-preprocess/Perturb-seq/preprocess/seed_0.json`,
+  written by `scripts/preprocess_norman.py` at `c40cf1f` with `git_dirty=false`. It also carries
+  the SHA-256 of each of the four GSE133344 files it read -- so the counts name the bytes they are
+  a function of, and if GEO ever reposts the series the digests stop matching instead of quietly
+  disagreeing -- together with the label census the paragraph below argues from (290 strings, 4
+  pure controls, 105 first-half tokens against 107 whole-label tokens) and the action-space size.
+  It is under `_smoke/` because it is a property of the dataset rather than a seeded measurement of
+  a method, so `latentflow/stats/aggregate.py` can never pick it up as a one-seed result.
 - Effect on any number or prediction: **no metric and no comparison changes.** Every method sees the
   same 236 conditions, so equal treatment holds and P5's comparison is unaffected. What changes is
   the stated size of the action space — "at most 2 of 105 genes" is 1 + 105 + 5,460 = **5,566** sets
