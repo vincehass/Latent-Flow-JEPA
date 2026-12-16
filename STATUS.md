@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-16_020_instruction.md (standing work queue to G2; work top to bottom without waiting)
+Latest instruction: reports/orchestrator/2026-12-16_021_instruction.md (ESC-016 part-answered: D-55 floor applies at full budget; D-56 floor covers the target)
