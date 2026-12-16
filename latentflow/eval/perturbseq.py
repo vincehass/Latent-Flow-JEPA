@@ -38,7 +38,34 @@ from latentflow.eval.metrics import (
     perturbation_discrimination_score,
 )
 
-METRIC_NAMES = ("mae", "de_f1", "pds")
+# The table convention is one metric name with a qualifier, so these are `de_gene_f1_<stratum>`
+# and not `de_f1_<stratum>`. They are deliberately NOT the bare `de_gene_f1` that `tab:cipe` reads:
+# that column is Main-2's, on GRN-500, over a different population, and two different measurements
+# under one key is how a table prints the wrong number without anything failing.
+METRIC_NAMES = ("mae", "de_gene_f1", "pds")
+
+# Every key a Main-5 record carries, spelled out, mapped to the (metric, stratum) it is.
+# `prediction_metrics` builds its output FROM this rather than composing the names with f-strings:
+# `scripts/make_tables.py`'s `METRIC_SOURCES` claims a column comes from a runner and
+# `tests/test_make_tables.py` checks that claim by grepping for the literal key, so a key that
+# exists only as an f-string would be a column nobody can verify is written. One source of truth,
+# and it is greppable.
+RECORD_KEYS = {
+    "mae_both_singles_seen": ("mae", "both_singles_seen"),
+    "de_gene_f1_both_singles_seen": ("de_gene_f1", "both_singles_seen"),
+    "pds_both_singles_seen": ("pds", "both_singles_seen"),
+    "mae_one_single_seen": ("mae", "one_single_seen"),
+    "de_gene_f1_one_single_seen": ("de_gene_f1", "one_single_seen"),
+    "pds_one_single_seen": ("pds", "one_single_seen"),
+    "mae_neither_single_seen": ("mae", "neither_single_seen"),
+    "de_gene_f1_neither_single_seen": ("de_gene_f1", "neither_single_seen"),
+    "pds_neither_single_seen": ("pds", "neither_single_seen"),
+}
+COUNT_KEYS = {
+    "n_conditions_both_singles_seen": "both_singles_seen",
+    "n_conditions_one_single_seen": "one_single_seen",
+    "n_conditions_neither_single_seen": "neither_single_seen",
+}
 
 
 def candidate_profiles(data, conditions) -> np.ndarray:
@@ -66,7 +93,7 @@ def score_condition(data, condition, predicted_mean: np.ndarray, *,
     keys = [tuple(sorted(c)) for c in candidate_conditions]
     out = {
         "mae": float(mae_pseudobulk(predicted, true_cells)),
-        "de_f1": float(de_gene_f1_from_mean(predicted, true_cells, control_cells)),
+        "de_gene_f1": float(de_gene_f1_from_mean(predicted, true_cells, control_cells)),
     }
     if len(keys) < 2:
         # PDS is a rank: with one candidate every prediction ranks first and the number says
@@ -131,13 +158,13 @@ def prediction_metrics(split_results, suffix: str = "") -> dict:
     s = str(suffix)
     results = list(split_results)
     out: dict = {f"n_splits{s}": float(len(results))}
-    for stratum in STRATA:
-        per = [r["strata"][stratum] for r in results]
-        counts = [float(e["n"]) for e in per]
-        out[f"n_conditions_{stratum}{s}"] = float(np.mean(counts)) if counts else 0.0
-        for m in METRIC_NAMES:
-            vals = [e[f"{m}_mean"] for e in per if e["n"] > 0]
-            out[f"{m}_{stratum}{s}"] = float(np.mean(vals)) if vals else float("nan")
+    for key, stratum in COUNT_KEYS.items():
+        counts = [float(r["strata"][stratum]["n"]) for r in results]
+        out[f"{key}{s}"] = float(np.mean(counts)) if counts else 0.0
+    for key, (m, stratum) in RECORD_KEYS.items():
+        vals = [r["strata"][stratum][f"{m}_mean"] for r in results
+                if r["strata"][stratum]["n"] > 0]
+        out[f"{key}{s}"] = float(np.mean(vals)) if vals else float("nan")
     # Pooled over the strata that have conditions, weighted by how many each contributed: the paper
     # reports per stratum, and this is the single number a table caption or an abstract would use.
     for m in METRIC_NAMES:

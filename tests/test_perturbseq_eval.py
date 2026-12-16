@@ -35,7 +35,7 @@ def _constant(data):
 
 
 def test_the_metric_names_are_the_appendix_s_three():
-    assert METRIC_NAMES == ("mae", "de_f1", "pds")
+    assert METRIC_NAMES == ("mae", "de_gene_f1", "pds")
 
 
 def test_a_perfect_prediction_scores_zero_mae_and_zero_pds():
@@ -189,7 +189,7 @@ def test_the_oracle_beats_the_constant_on_all_three_metrics():
     bad = prediction_metrics([evaluate_split(data, s, _constant(data)) for s in splits])
     assert good["mae"] < bad["mae"]
     assert good["pds"] < bad["pds"]
-    assert good["de_f1"] >= bad["de_f1"]
+    assert good["de_gene_f1"] >= bad["de_gene_f1"]
 
 
 def test_a_stratum_with_one_condition_has_no_pds_but_still_has_mae():
@@ -202,4 +202,4 @@ def test_a_stratum_with_one_condition_has_no_pds_but_still_has_mae():
     for s in live:
         assert np.isnan(r["strata"][s]["pds_mean"])
         assert np.isfinite(r["strata"][s]["mae_mean"])
-        assert np.isfinite(r["strata"][s]["de_f1_mean"])
+        assert np.isfinite(r["strata"][s]["de_gene_f1_mean"])
