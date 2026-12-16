@@ -56,6 +56,13 @@ mkdir -p "$LF_WM_CACHE" slurm/logs
 # Exported, every one of them: the run happens inside `singularity exec`, in a shell that sees only
 # what is in the environment. A variable that is merely *set* would reach the container empty and
 # start the wrong sweep -- or, under `set -u` in there, none at all.
+# This template appends `_tune` itself (line ~81), so an EXP that already carries the suffix would
+# write `..._tune_tune` -- a whole array into the wrong experiment, as happened to LUMI job 24559623
+# (BUILD report 032, VERIFY 038 note 1). Refuse it here, where it costs a second, rather than there.
+case "${EXP:?submit with --export=ALL,EXP=...}" in
+  *_tune) echo "EXP=$EXP already ends in _tune; pass the base name (this template appends it)" >&2
+          exit 2 ;;
+esac
 export EXP TASK METHOD
 export J="${SLURM_ARRAY_TASK_ID:?this template is an array; submit it with --array}"
 export SEED=$(( 100 + J ))
