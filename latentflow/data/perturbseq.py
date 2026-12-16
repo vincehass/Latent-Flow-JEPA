@@ -234,7 +234,8 @@ class PerturbSeqEndPointDataset:
     def batch(self, idx: torch.Tensor) -> EndPointBatch:
         o0 = self._expression[self._start[idx]]
         oT = self._expression[self._end[idx]]
-        return EndPointBatch(o0=o0, plan=self._plans[idx], oT=oT, xT=oT)
+        return EndPointBatch(o0=o0, plan=self._plans[idx], oT=oT, xT=oT,
+                             rows=torch.as_tensor(idx, dtype=torch.long))
 
     def iter_batches(self, batch_size: int, generator: torch.Generator | None = None,
                      shuffle: bool = True, drop_last: bool = True,

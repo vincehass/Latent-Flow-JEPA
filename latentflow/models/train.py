@@ -328,7 +328,17 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
                 # from a fixed slice -- the same <=256 actions at every step of every run -- while
                 # the negatives were uniform over the whole table, so a critic could separate them
                 # by WHICH action it was with no use of z_tilde at all. See report 037.
-                idx = batch.rows if batch.rows is not None else torch.arange(b.o0.shape[0])
+                # A dataset that does not set `rows` is a FATAL error, not an arange fallback:
+                # the fallback is exactly the bug above, and it fails silently. Report 045.
+                if batch.rows is None:
+                    raise ValueError(
+                        f"{type(train_data).__name__}.batch() does not set EndPointBatch.rows, "
+                        "and info_lambda != 0 needs this batch's own rows for rho_samples. "
+                        "Set rows=torch.as_tensor(idx, dtype=torch.long) in that dataset's "
+                        "batch(); do not fall back to arange, which silently pairs InfoNCE "
+                        "against the first rows of the dataset (see report 037)."
+                    )
+                idx = batch.rows
                 rho = train_data.rho_samples(idx, n_actions, model.cfg.info_k,
                                              generator=generator)
                 payload.update({k: v.to(device) for k, v in rho.items()})
