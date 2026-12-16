@@ -285,6 +285,25 @@ def test_the_ridge_reference_on_a_linear_task_beats_the_plan_only_one():
     assert full["val_gene_space_r2"] > only["val_gene_space_r2"]
 
 
+def test_the_compared_record_s_path_is_anonymised_before_it_is_stored(monkeypatch, tmp_path: Path):
+    """Every record here is committed to a PUBLIC repository, and this path arrives from the
+    command line pointing at shared-cluster scratch. The first run wrote
+    `/scratch/project_<id>/<user>/...` into four records and the pre-push scan caught it; this is
+    the test that would have caught it first.
+    """
+    scratch = tmp_path / "scratch" / "project_1234567" / "someuser"
+    monkeypatch.setenv("SCRATCH_DIR", str(scratch))
+    rec = scratch / "esc016" / "wm.json"
+    rec.parent.mkdir(parents=True)
+    rec.write_text(json.dumps({"seed": 107, "metrics": {"val_decoder_r2": 0.28,
+                                                        "val_decoder_r2_rollout": 0.058}}))
+    got = compare_number(str(rec))
+    stored = got["world_model_record"]
+    assert "someuser" not in stored, stored
+    assert "project_1234567" not in stored, stored
+    assert "wm.json" in stored, "the informative part of the path must survive"
+
+
 def test_the_world_model_number_is_read_from_its_record_not_retyped(tmp_path: Path):
     rec = tmp_path / "seed_107.json"
     rec.write_text(json.dumps({"seed": 107, "metrics": {"val_decoder_r2": 0.2800231389927813,

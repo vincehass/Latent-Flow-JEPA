@@ -48,7 +48,7 @@ sys.path.insert(0, str(ROOT))
 
 from latentflow.data import load_grn_dataset
 from latentflow.models.train import WMTrainConfig
-from latentflow.utils.results import save_result
+from latentflow.utils.results import anonymise_path, save_result
 from latentflow.utils.seed import derive_seed
 from latentflow.utils.tuning import DECODER_R2_FLOOR
 
@@ -287,13 +287,21 @@ def run_reference(method: str, train_data, val_data, *, steps: int, width: int, 
 
 
 def compare_number(path: str | None) -> dict:
-    """The world model's own trained read-out R², read from its record -- never retyped."""
+    """The world model's own trained read-out R², read from its record -- never retyped.
+
+    The path goes through `anonymise_path` before it is stored. Every record in this repository is
+    committed and this one is given a path on a shared cluster: on LUMI that is
+    `/scratch/project_<id>/<user>/...`, which carries both the allocation and the login. The first
+    run of this script wrote exactly that into four records and the pre-push secret scan caught it
+    (report 041). `save_result` anonymises the paths it knows about; this one arrives from the
+    command line, so it is anonymised here.
+    """
     if not path:
         return {}
     rec = json.loads(Path(path).read_text())
     return {"world_model_val_decoder_r2": rec["metrics"]["val_decoder_r2"],
             "world_model_val_decoder_r2_rollout": rec["metrics"].get("val_decoder_r2_rollout"),
-            "world_model_record": str(path), "world_model_seed": rec.get("seed")}
+            "world_model_record": anonymise_path(path), "world_model_seed": rec.get("seed")}
 
 
 def main(argv=None) -> int:

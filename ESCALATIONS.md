@@ -88,6 +88,49 @@ One of:
 
 Until one of these lands, `tab:grn`'s 50 LF cells and `tab:cipe` stay `\TBD`. G2 is Sun 3 Jan and
 instruction 020 item 11 (E10) is the largest single item behind this one, so the date matters.
+
+### Evidence added 2026-12-16 by BUILD (D-57, report `reports/build/2026-12-16_041_instruction-022-5.md`)
+
+Instruction 022 §1 asked whether the end point is predictable at all on this data, and §5 sharpened
+it into three parts. Parts 1 and 2 are measured, on the same tuning graph, the same validation split
+and the same rows, under the floor's own R² definition:
+
+| reference | val gene-space R² |
+|---|---|
+| ridge, plan only | **0.7031** |
+| ridge, `(o_0, plan)` | **0.6984** |
+| MLP 2×2048, plan only | 0.3077 (**best 0.5897** at step 2,000 of 20,000) |
+| MLP 2×2048, `(o_0, plan)` | 0.2720 (**best 0.5689** at step 2,000) |
+| the world model's trained read-out `D sg[f_target(o_T)]` | 0.2800 |
+| the world model's **rollout** read-out | 0.0584 |
+
+Three things follow, and they narrow this entry's three options to one.
+
+1. **Option 3's "specification problem" reading is ruled out.** A held-out 0.7031 is a lower bound
+   on how much of `x_T`'s variance is predictable from `(o_0, plan)`, so the task's own noise floor
+   is at least 0.7031 and the 0.5 floor is reachable here with room to spare. The floor is not
+   mis-scaled.
+2. **The decoder's *linearity* is not what is costing the 0.22 R².** The reference that clears the
+   floor by the widest margin is itself linear. §5 item 2 was added to separate "the linear read-out
+   is the limit" from "nothing helps" and named the pattern for the first — "MLP clears 0.5 while
+   ridge sits near 0.28" — and the observed pattern is its inverse. So §1's pre-committed remedy
+   (replace `D` with a two-hidden-layer MLP and re-run the 20-configuration sweep) is aimed at a
+   cause this measurement speaks against. BUILD has **not** started that sweep and is reporting
+   instead; it is one instruction away.
+3. **What the gap does point at is upstream of `D`.** `val_decoder_r2` scores the decoder applied to
+   the target encoder's code of the **true** end observation, and for GRN-500 `o_T` *is* `x_T` — so
+   0.2800 is a 500→128→500 round-trip of the answer, beaten by 0.42 R² by a linear map of the plan
+   that never sees it. Report 035's `val_target_effective_rank` of 43.0 of 128 is the same
+   observation from the other side. The candidates are therefore the target encoder's capacity or
+   the terms that shape its code (`vc_gamma`, the EMA, the partition) — all pre-registered elements,
+   so BUILD is **not** choosing among them.
+
+Also measured, and relevant to `app:tasks`'s framing rather than to this entry: the plan-only
+references **beat** the ones given `x_0`, on both families. ESC-010's claim that `x_T` forgets the
+start state is now quantitative.
+
+Part 3 of D-57, the paired re-simulation, still needs Fir (ESC-FIR-SSH) but no longer blocks the
+interpretation: point 1 bounds the ceiling without it.
 - Answer (Vincent, date):
 ## ESC-015 — pixel Push-T is unsolvable as pre-registered: "a single pusher" contradicts PushT-2's calibration, and every cell of `tab:robust` is 0.00  [CLOSED]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_030_m3.5.md`
