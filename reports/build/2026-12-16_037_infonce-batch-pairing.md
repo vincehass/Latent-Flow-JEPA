@@ -6,7 +6,7 @@ item: "bug fix found while starting instruction 020 item 9"
 status: done
 branch: build/020-infonce-batch-pairing
 pr: ""
-commit: PENDING
+commit: fb95115
 instruction: reports/orchestrator/2026-12-16_020_instruction.md
 tests: "1148 passed, 4 deselected in 466.73s"
 fir_job_ids: []
