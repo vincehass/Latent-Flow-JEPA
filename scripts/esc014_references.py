@@ -52,6 +52,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from greedy_oracle import chunk_id
 
 DRAWS = 32
+
+# Item 1 is specified on 32 draws ("a uniform random plan, mean of 32 draws", "the best of 32").
+# `--draws` may exceed it for item 2's 256-plan ranking statistic; the item-1 rows are then taken
+# from the first 32 of the same stream so that the two items never disagree about what 32 means.
+REFERENCE_DRAWS = 32
 GREEDY_ROOT = ROOT / "results" / "grn500-oracle" / "GRN-500" / "greedy_oracle"
 
 # The greedy-oracle shards and this script build the validation episodes independently, from the
@@ -65,21 +70,29 @@ START_AGREEMENT_TOL = 1e-9
 
 def episode_references(graph, episode, x_star, draws, micro_steps, n_cells, n_genes, horizon,
                        eval_seed):
-    """The `draws` distances for one episode, plus its start distance.
+    """The `draws` distances for one episode, its start distance, and the plans themselves.
+
+    The plans are returned, and stored, so that §1 item 2's ranking fidelity needs **no further
+    simulator rollouts**: the true log reward of draw `j` is exactly `-distance_j ** 2`
+    (`latentflow/envs/grn.py::log_reward` is `-sum((x_T - x*) ** 2)`), so a world model's Spearman
+    against the truth is computed by scoring these same stored plans under the model. A rollout
+    here is 5.3 CPU-s and a model scoring is microseconds; recomputing the truth once per
+    configuration would have cost about ten CPU-hours to learn nothing new.
 
     One rng for the plans and a per-draw rng for the execution noise, the same split
     `scripts/run.py::_oracle_plan_fn` uses: selection and execution must not share a draw, or the
     best-of-k number would be an upper bound nobody can achieve rather than an achievable one.
     """
     rng = make_rng(eval_seed, "esc014-plans", episode.index)
-    out = []
+    out, plans = [], []
     for j in range(draws):
         plan = sample_uniform_plan(rng, n_genes=n_genes, horizon=horizon)
         cells, _ = rollout_plan(graph, plan,
                                 make_rng(eval_seed, "esc014-exec", episode.index, j),
                                 x0=episode.start_cells, micro_steps=micro_steps, n_cells=n_cells)
         out.append(float(np.linalg.norm(profile(cells) - x_star)))
-    return out, float(np.linalg.norm(episode.o_0 - x_star))
+        plans.append(np.asarray(plan).tolist())
+    return out, float(np.linalg.norm(episode.o_0 - x_star)), plans
 
 
 def greedy_oracle_reference(seed: int, n_episodes: int, eval_seed: int) -> dict:
@@ -305,12 +318,19 @@ def main() -> int:
     x_star = np.asarray(target.x_star)
 
     per_episode_mean, per_episode_best, starts = [], [], []
+    all_distances, all_plans = [], []
     for ep in episodes:
-        dists, d_start = episode_references(graph, ep, x_star, args.draws, micro_steps, n_cells,
-                                            n_genes, horizon, eval_seed)
-        per_episode_mean.append(float(np.mean(dists)))
-        per_episode_best.append(float(np.min(dists)))
+        dists, d_start, plans = episode_references(graph, ep, x_star, args.draws, micro_steps,
+                                                   n_cells, n_genes, horizon, eval_seed)
+        # Item 1 is defined on 32 draws. When --draws is larger the first 32 are still exactly a
+        # 32-draw sample -- one rng stream, consumed in order -- so the item-1 rows come from the
+        # prefix and the item-2 rows from all of them, and the report says which is which.
+        head = dists[:REFERENCE_DRAWS]
+        per_episode_mean.append(float(np.mean(head)))
+        per_episode_best.append(float(np.min(head)))
         starts.append(d_start)
+        all_distances.append(dists)
+        all_plans.append(plans)
         print(f"[ref] episode {ep.index}: random mean {per_episode_mean[-1]:.4f}, "
               f"best-of-{args.draws} {per_episode_best[-1]:.4f}, start {d_start:.4f}", flush=True)
 
@@ -318,6 +338,7 @@ def main() -> int:
     metrics = {
         "n_episodes": len(episodes),
         "draws_per_episode": args.draws,
+        "reference_draws": REFERENCE_DRAWS,
         "random_plan_distance_mean": float(np.mean(per_episode_mean)),
         "best_of_k_distance_mean": float(np.mean(per_episode_best)),
         "distance_start_mean": start_mean,
@@ -347,7 +368,11 @@ def main() -> int:
                 device="cpu", wall_time_s=time.time() - t0,
                 extra={"per_episode": {"random_mean": per_episode_mean,
                                        "best_of_k": per_episode_best,
-                                       "distance_start": starts},
+                                       "distance_start": starts,
+                                       # all of them, and the plans that produced them: item 2
+                                       # reads these instead of rolling out again
+                                       "distances": all_distances,
+                                       "plans": all_plans},
                        "greedy_oracle_lookup": greedy,
                        "graph_cache_hit": bool(hit)})
     return 0

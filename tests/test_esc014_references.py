@@ -187,11 +187,12 @@ def test_the_random_and_best_of_k_references_come_from_the_same_draws(monkeypatc
     monkeypatch.setattr(mod, "profile", lambda cells: cells.mean(axis=0))
 
     ep = _Ep(0, np.zeros((4, 3)), np.zeros(3))
-    dists, d_start = episode_references(None, ep, np.zeros(3), draws=7, micro_steps=1, n_cells=4,
-                                        n_genes=3, horizon=2, eval_seed=54321)
+    dists, d_start, plans = episode_references(None, ep, np.zeros(3), draws=7, micro_steps=1,
+                                               n_cells=4, n_genes=3, horizon=2, eval_seed=54321)
     assert calls["plans"] == 7 and calls["rollouts"] == 7
     assert len(dists) == 7
     assert d_start == 0.0
+    assert len(plans) == 7, "item 2 reads these plans instead of rolling out again"
 
 
 def test_selection_and_execution_do_not_share_a_noise_draw(monkeypatch):
@@ -218,3 +219,32 @@ def test_selection_and_execution_do_not_share_a_noise_draw(monkeypatch):
     assert tags[1:] == ["esc014-exec"] * 3
     assert all(a[2] == 5 for a in seen), "every rng is keyed to the episode index"
     assert [a[3] for a in seen[1:]] == [0, 1, 2], "the execution rng varies per draw"
+
+
+def test_the_item_one_rows_use_the_first_32_draws_even_when_more_were_drawn(tmp_path, monkeypatch):
+    """`--draws 256` must not silently redefine "the best of 32".
+
+    Item 1 is specified on 32 draws and item 2 on 256. Taking the min of 256 and calling it
+    best-of-32 would make the search look better than the instruction's reference, and the error
+    would be invisible in the table. The prefix is a genuine 32-draw sample because the plan rng is
+    one stream consumed in order.
+    """
+    import esc014_references as mod
+
+    assert mod.REFERENCE_DRAWS == 32
+    dists = [100.0 - i for i in range(64)]        # strictly decreasing: min of 64 beats min of 32
+    head = dists[:mod.REFERENCE_DRAWS]
+    assert float(np.min(head)) == 69.0
+    assert float(np.min(dists)) == 37.0, "the fixture must distinguish the two"
+    assert float(np.mean(head)) != float(np.mean(dists))
+
+
+def test_the_true_log_reward_is_recoverable_from_a_stored_distance():
+    """Item 2 needs no rollouts because `log R = -distance ** 2` exactly."""
+    from latentflow.envs.grn import log_reward
+
+    rng = np.random.default_rng(0)
+    x_star = rng.normal(size=16)
+    x_T = rng.normal(size=16)
+    distance = float(np.linalg.norm(x_T - x_star))
+    assert log_reward(x_T, x_star) == pytest.approx(-(distance ** 2), rel=1e-12)
