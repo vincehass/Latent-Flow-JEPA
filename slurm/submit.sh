@@ -233,6 +233,18 @@ case $KIND in
                "$TEMPLATE" ;;
       tune)
              TEMPLATE=$(tpl tune_array)
+             # The array task id owns `tune.config_index`, and the overrides are appended AFTER it
+             # on run.py's command line, so an OVR carrying that key would silently win -- and one
+             # `--array=0-19` would then run the SAME configuration twenty times under twenty
+             # seeds, each record naming the configuration the caller passed. Refused here rather
+             # than documented, because the records would all be well-formed.
+             case "$OVR" in
+               *tune.config_index*)
+                 echo "tune.config_index comes from the array task id, not from the overrides:" >&2
+                 echo "  $OVR" >&2
+                 echo "An array would run one configuration under every seed. Drop that key." >&2
+                 exit 8 ;;
+             esac
              # The array is sized from the method's own configuration count, not hard-coded at
              # 20: `app:common` asks for 20 per (method, task), and a method whose search grid
              # holds fewer points has fewer. SBATCH_EXTRA still wins if it sets --array itself.
@@ -317,8 +329,15 @@ case $KIND in
                *) EXTRA+=("--array=0-$((N_CONFIGS - 1))") ;;
              esac
              echo "tuning $METHOD on $TASK: $N_CONFIGS configuration(s)" >&2
+             # OVR reaches a tuning array for the same reason it reaches `seeds` and `one`:
+             # D-55 (instruction 021 section 1) re-runs a sweep at `protocol.tuning_budget_fraction=1.0`,
+             # and without a passthrough the only ways to run it were to edit the template -- which
+             # changes the commit and so invalidates every prepared graph the array needs -- or to
+             # hand-write the `sbatch --export` line, which is the path that put array 24559623's
+             # twenty records under the wrong experiment name. `tune.config_index` is still set by
+             # the template from the array task id and is NOT overridable here.
              sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \
-               --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",PHASE1="${PHASE1:-0}" \
+               --export=ALL,EXP="$EXP",TASK="$TASK",METHOD="$METHOD",PHASE1="${PHASE1:-0}",OVR="$OVR" \
                "$TEMPLATE" ;;
       one)   TEMPLATE=$(tpl gpu)
              sbatch --account="$ACCOUNT" ${EXTRA[@]+"${EXTRA[@]}"} \

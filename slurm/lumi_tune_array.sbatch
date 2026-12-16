@@ -71,6 +71,11 @@ export SEED=$(( 100 + J ))
 # run writes the world-model metrics and builds no planner. Everything else -- configuration index,
 # seed 100+J, half budget -- is unchanged, so the two sweeps stay directly comparable.
 export PHASE1="${PHASE1:-0}"
+# Extra `key=value` overrides, appended AFTER every flag because `scripts/run.py` reads them as a
+# `nargs="*"` positional and argparse cannot resume one. Empty for an ordinary sweep. D-55 uses it
+# for `protocol.tuning_budget_fraction=1.0`; it must not carry `tune.config_index`, which the array
+# task id owns.
+export OVR="${OVR:-}"
 echo "[lumi-tune] job $SLURM_JOB_ID task $J on $(hostname): $METHOD/$TASK seed $SEED phase1=$PHASE1"
 # `--require-graph-cache`: instruction 017 section 2's parity check FAILS on this cluster, and D-51
 # rules that Fir prepares and LUMI consumes. A tuning run's data seed is 100 for every
@@ -87,5 +92,5 @@ exec singularity exec "$LUMI_SIF" bash -c '
   if [ "$PHASE1" = "1" ]; then PHASE1_ARG+=(--phase1-only); fi
   exec python scripts/run.py --experiment "${EXP}_tune" --task "$TASK" --method "$METHOD" \
     --seed "$SEED" ${PHASE1_ARG[@]+"${PHASE1_ARG[@]}"} --require-graph-cache \
-    tune.config_index="$J"
+    tune.config_index="$J" $OVR
 '

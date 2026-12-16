@@ -97,7 +97,8 @@ def _record(index, value, seed=None, metric=SELECTION_METRIC, healthy=True):
     """
     metrics = {metric: value}
     if healthy:
-        metrics |= {"val_effective_rank": 40.0, "val_decoder_r2": 0.8, "val_latent_dim": 128}
+        metrics |= {"val_effective_rank": 40.0, "val_decoder_r2": 0.8, "val_latent_dim": 128,
+                    "val_target_effective_rank": 40.0}
     return {"seed": tuning_seed(index) if seed is None else seed,
             "metrics": metrics,
             "extra": {"tune": {"config_index": index}}}
