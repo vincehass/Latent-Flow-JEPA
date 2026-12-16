@@ -97,17 +97,25 @@ def test_an_unknown_graph_seed_says_so_rather_than_returning_an_empty_mean():
 
 # ------------------------------------------------------------------------------ chunking and pool
 def _shard(folder: Path, graph_seed: int, start: int, count: int, draws: int = 32,
-           validation_seed: int = 54321, index: int | None = None) -> None:
+           validation_seed: int = 54321, index: int | None = None,
+           with_draws: bool = True) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     idx = graph_seed * 1000 + start // count if index is None else index
+    per = {
+        "random_mean": [10.0 + start + i for i in range(count)],
+        "best_of_k": [9.0 + start + i for i in range(count)],
+        "distance_start": [8.0 for _ in range(count)],
+    }
+    if with_draws:
+        # The draws themselves, which is what `--rank-fidelity` reads. One plan per draw, each a
+        # list of per-agent action indices, exactly as `sample_uniform_plan` returns them.
+        per["distances"] = [[20.0 + start + i + j for j in range(draws)] for i in range(count)]
+        per["plans"] = [[[j % 4] for j in range(draws)] for _ in range(count)]
     (folder / f"shard_{idx}.json").write_text(json.dumps({
         "config": {"graph_seed": graph_seed, "episode_start": start, "episode_count": count,
                    "draws": draws, "validation_seed": validation_seed},
         "metrics": {},
-        "extra": {"per_episode": {
-            "random_mean": [10.0 + start + i for i in range(count)],
-            "best_of_k": [9.0 + start + i for i in range(count)],
-            "distance_start": [8.0 for _ in range(count)]}},
+        "extra": {"per_episode": per},
     }))
 
 
@@ -121,6 +129,51 @@ def test_pooling_reassembles_the_episodes_in_index_order(tmp_path):
     assert out["metrics"]["random_plan_distance_mean"] == pytest.approx(12.5)
     assert out["metrics"]["best_of_k_distance_mean"] == pytest.approx(11.5)
     assert out["metrics"]["random_plan_ratio_to_start"] == pytest.approx(12.5 / 8.0)
+
+
+def test_pooling_carries_the_drawn_plans_so_item_2_can_read_the_pooled_record(tmp_path):
+    """`scripts/run.py --rank-fidelity` reads `extra.per_episode.plans` and `.distances`.
+
+    The 256-draw measurement is sharded across four chunks, so the pooled record is the ONLY file
+    that holds the whole episode set; a pooling that kept the summary rows and dropped the draws
+    would produce a file that looks complete and refuses at the far end with "carries no stored
+    plans" -- after the array has finished and the chunks would have to be re-rolled at 5.3 CPU-s
+    a rollout.
+    """
+    folder = tmp_path / "exp" / "GRN-500" / "references"
+    for start in (0, 2, 4):
+        _shard(folder, 0, start, 2, draws=8)
+    out = pool_shards(tmp_path, "exp", 0, 6, 54321)
+    pe = out["per_episode"]
+    assert [len(x) for x in pe["distances"]] == [8] * 6
+    assert [len(x) for x in pe["plans"]] == [8] * 6
+    # In index order, like the summary rows: episode 4 is the first of the chunk starting at 4.
+    assert pe["distances"][4][0] == pytest.approx(24.0)
+    assert pe["distances"][0][0] == pytest.approx(20.0)
+
+
+def test_pooling_refuses_shards_written_before_the_plans_were_kept(tmp_path):
+    """Named and refused rather than silently handing back a record item 2 cannot use."""
+    folder = tmp_path / "exp" / "GRN-500" / "references"
+    for start in (0, 2):
+        _shard(folder, 0, start, 2, with_draws=False)
+    with pytest.raises(SystemExit, match="no stored plans"):
+        pool_shards(tmp_path, "exp", 0, 4, 54321)
+
+
+def test_pooling_refuses_shards_whose_episodes_hold_different_numbers_of_draws(tmp_path):
+    """`config.draws` can agree while the stored lists do not; both are checked."""
+    folder = tmp_path / "exp" / "GRN-500" / "references"
+    _shard(folder, 0, 0, 2, draws=8)
+    _shard(folder, 0, 2, 2, draws=8)
+    # Same `config.draws`, truncated lists: the kind of damage a partial write leaves behind.
+    path = folder / "shard_1.json"
+    rec = json.loads(path.read_text())
+    rec["extra"]["per_episode"]["distances"] = [x[:4] for x in
+                                                rec["extra"]["per_episode"]["distances"]]
+    path.write_text(json.dumps(rec))
+    with pytest.raises(SystemExit, match="not one sample"):
+        pool_shards(tmp_path, "exp", 0, 4, 54321)
 
 
 def test_pooling_refuses_a_partial_episode_set(tmp_path):

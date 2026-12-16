@@ -186,6 +186,13 @@ def pool_shards(results_root, experiment, seed: int, n_episodes: int, eval_seed:
     rnd: dict[int, float] = {}
     best: dict[int, float] = {}
     start: dict[int, float] = {}
+    # The draws themselves, so that the pooled record is what `scripts/run.py --rank-fidelity`
+    # reads. Without these the pooled file carries the item-1 row and nothing item 2 can use, and
+    # the 256-draw array -- the only run there is -- would have to be re-rolled chunk by chunk at
+    # 5.3 CPU-s a rollout to answer item 2. The shards already hold them; dropping them here was
+    # the whole cost.
+    dist: dict[int, list] = {}
+    plan: dict[int, list] = {}
     draws: set[int] = set()
     for path in sorted(folder.glob("shard_*.json")):
         rec = json.loads(path.read_text())
@@ -203,6 +210,10 @@ def pool_shards(results_root, experiment, seed: int, n_episodes: int, eval_seed:
             best[first + off] = float(v)
         for off, v in enumerate(pe.get("distance_start") or []):
             start[first + off] = float(v)
+        for off, v in enumerate(pe.get("distances") or []):
+            dist[first + off] = list(v)
+        for off, v in enumerate(pe.get("plans") or []):
+            plan[first + off] = list(v)
 
     missing = [i for i in range(n_episodes) if i not in rnd or i not in best or i not in start]
     if missing:
@@ -216,10 +227,26 @@ def pool_shards(results_root, experiment, seed: int, n_episodes: int, eval_seed:
     r = [rnd[i] for i in range(n_episodes)]
     b = [best[i] for i in range(n_episodes)]
     s0 = [start[i] for i in range(n_episodes)]
+    # Pooling the summary rows but not the draws would produce a file that LOOKS complete and
+    # refuses at the far end with "carries no stored plans", an hour after the array finished.
+    # Refused here, naming the episodes, unless every shard carried them.
+    missing_draws = [i for i in range(n_episodes) if i not in dist or i not in plan]
+    if missing_draws:
+        raise SystemExit(
+            f"seed {seed}: {len(missing_draws)} of {n_episodes} episodes have no stored plans "
+            f"(first: {missing_draws[:5]}). The shards were written before the plans were kept, "
+            f"so item 2 cannot be answered from them; re-run the chunks.")
+    d = [dist[i] for i in range(n_episodes)]
+    pl = [plan[i] for i in range(n_episodes)]
+    if any(len(x) != len(d[0]) for x in d):
+        raise SystemExit(
+            f"seed {seed}: the shards hold different numbers of draws per episode "
+            f"({sorted({len(x) for x in d})}); they are not one sample.")
     start_mean = float(np.mean(s0))
     metrics = {
         "n_episodes": n_episodes,
         "draws_per_episode": draws.pop(),
+        "reference_draws": REFERENCE_DRAWS,
         "random_plan_distance_mean": float(np.mean(r)),
         "best_of_k_distance_mean": float(np.mean(b)),
         "distance_start_mean": start_mean,
@@ -230,7 +257,8 @@ def pool_shards(results_root, experiment, seed: int, n_episodes: int, eval_seed:
     greedy = greedy_oracle_reference(seed, n_episodes, eval_seed)
     metrics.update(add_greedy_row(greedy, start_mean))
     return {"metrics": metrics, "per_episode": {"random_mean": r, "best_of_k": b,
-                                                "distance_start": s0}, "greedy": greedy}
+                                                "distance_start": s0,
+                                                "distances": d, "plans": pl}, "greedy": greedy}
 
 
 def main() -> int:
@@ -283,6 +311,9 @@ def main() -> int:
         save_result(args.results_root, args.experiment, task_label(cfg), "references",
                     args.seed, metrics=pooled["metrics"],
                     config={"task": args.task, "graph_seed": int(args.seed),
+                            # `draws` in the same place a shard carries it, so a reader does not
+                            # have to know which of the two kinds of record it is holding.
+                            "draws": int(pooled["metrics"]["draws_per_episode"]),
                             "validation_seed": eval_seed, "episode_set": "validation",
                             "episodes": n_episodes, "pooled_from": "shard_*.json"},
                     device="cpu", wall_time_s=0.0,
