@@ -285,7 +285,7 @@ def _trimmed(name: str) -> dict:
     elif name == "e6":
         data["methods"] = {k: v for k, v in data["methods"].items() if k in data["slope_pair"]}
         for block in data["methods"].values():
-            for field in ("cost_by_n", "sr_by_n"):
+            for field in ("cost_by_n", "sr_by_n", "sr_agent_by_n"):
                 ns = sorted(block[field], key=int)[:2]
                 block[field] = {n: block[field][n] for n in ns}
     else:
@@ -462,6 +462,9 @@ def test_the_cli_reads_a_data_file(tmp_path, name):
     assert out.with_suffix(".pdf").is_file()
     assert out.with_suffix(".png").is_file()
     assert f"[fig-{name}] wrote" in proc.stdout
+    if name == "e6":                      # D-41: both rates, counted against THIS input's methods
+        assert proc.stdout.count("SR/agent") == len(_trimmed(name)["methods"])
+        assert "joint" in proc.stdout
 
 
 @pytest.mark.slow
@@ -478,3 +481,59 @@ def test_the_cli_self_test_writes_a_figure(tmp_path, name):
     assert out.with_suffix(".pdf").is_file()
     assert out.with_suffix(".png").is_file()
     assert f"[fig-{name}] wrote" in proc.stdout
+    if name == "e6":                                 # D-41: both rates, from the real generator
+        assert proc.stdout.count("SR/agent") == len(fig_e6.synthetic()["methods"])
+
+
+# --------------------------------------------------------------------------------------------
+# D-41 / DEV-007: E6's success panel carries both rates
+# --------------------------------------------------------------------------------------------
+
+
+def test_e6_synthetic_carries_both_success_rates():
+    data = fig_e6.synthetic()
+    for block in data["methods"].values():
+        assert "sr_agent_by_n" in block, "D-41: E6's curve is read off the per-agent rate"
+        assert "sr_by_n" in block, "the joint rate is reported beside it"
+        assert sorted(block["sr_agent_by_n"]) == sorted(block["sr_by_n"])
+
+
+def test_e6_reports_both_success_series_for_every_method(built):
+    for m in built["e6"].result["methods"]:
+        assert len(m["success_agent"]) == len(m["success_joint"])
+        assert m["success"] == m["success_agent"], "the curve against N is the per-agent rate"
+        assert len(m["success_joint_ci"]) == 2
+
+
+def test_e6_joint_success_falls_below_the_per_agent_rate_as_n_grows(built):
+    """The whole reason D-41 asks for both: `p^N` collapses while `p` barely moves.
+
+    A figure showing only the joint rate reads as "the planner does nothing"; showing only the
+    per-agent rate hides that the pre-registered metric is near zero. Both, or neither is honest.
+    """
+    for m in built["e6"].result["methods"]:
+        assert m["success_joint"][-1] < m["success_agent"][-1]
+        assert m["success_joint"][0] == pytest.approx(m["success_agent"][0], rel=1e-9)  # N=1
+
+
+def test_e6_draws_eight_lines_in_the_success_panel(built):
+    """Four methods x two rates, in ONE panel -- `twinx` is still refused (both are rates on 0-1).
+
+    Counted on the figure so that dropping either series fails here, which is what VERIFY 035's
+    re-check asks for.
+    """
+    sr_ax = built["e6"].fig.axes[1]
+    plotted = [ln for ln in sr_ax.get_lines() if len(ln.get_xdata()) > 1]
+    assert len(plotted) == 2 * len(built["e6"].data["methods"])
+    hollow = [ln for ln in plotted if ln.get_markerfacecolor() in ("white", "w", (1.0, 1.0, 1.0, 1.0))]
+    assert len(hollow) == len(built["e6"].data["methods"]), "one hollow joint line per method"
+
+
+def test_e6_carries_the_rate_on_the_marker_and_never_on_a_fifth_hue(built):
+    """Eight lines, four hues: the rate must be distinguished by fill, not by a generated colour."""
+    sr_ax = built["e6"].fig.axes[1]
+    plotted = [ln for ln in sr_ax.get_lines() if len(ln.get_xdata()) > 1]
+    colours = [ln.get_color() for ln in plotted]
+    assert len(set(colours)) == len(built["e6"].data["methods"]) <= SERIES_LIMIT
+    # each colour is used exactly twice: once per rate
+    assert all(colours.count(c) == 2 for c in set(colours))

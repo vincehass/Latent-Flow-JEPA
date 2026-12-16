@@ -56,13 +56,18 @@ def synthetic(n_seeds: int = 10) -> dict:
     }
     methods = {}
     for name, (c0, c1, sr0, decay) in spec.items():
+        # `sr_agent_by_n` is the PER-AGENT rate and `sr_by_n` the JOINT one. Generated as
+        # joint = per_agent^N, which is what D-41 says the pre-registered SR is: a joint event
+        # over agents. That is why it reaches 0.000 by N = 4 on Maze2D-2 while each agent is
+        # still succeeding most of the time -- the shape this figure has to make readable.
+        agent = {n: np.clip(sr0 - decay * (n - 1) + rng.normal(0, 0.03, n_seeds), 0, 1)
+                 for n in N_VALUES}
         methods[name] = {
             "cost_by_n": {str(n): (c0 + c1 * n
                                    + rng.normal(0, 0.02 + 0.01 * n, n_seeds)).tolist()
                           for n in N_VALUES},
-            "sr_by_n": {str(n): np.clip(sr0 - decay * (n - 1)
-                                        + rng.normal(0, 0.03, n_seeds), 0, 1).tolist()
-                        for n in N_VALUES},
+            "sr_agent_by_n": {str(n): agent[n].tolist() for n in N_VALUES},
+            "sr_by_n": {str(n): (agent[n] ** n).tolist() for n in N_VALUES},
         }
     return {"methods": methods, "synthetic": True,
             "slope_pair": ["LF-GFN", "LF-CEM (pop $128N$)"]}
@@ -97,21 +102,40 @@ def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
         cost_ax.plot(ns, points, label=name, **style)
         cost_ax.fill_between(ns, los, his, color=style["color"], alpha=0.15, linewidth=0)
 
-        sr = _by_n(block["sr_by_n"])
-        sp, slo, shi = zip(*(stratified_bootstrap_ci(sr[n]) for n in ns))
-        sr_ax.plot(ns, sp, label=name, **style)
-        sr_ax.fill_between(ns, slo, shi, color=style["color"], alpha=0.15, linewidth=0)
+        # D-41 (Vincent's ESC-007 answer): the curve against N is read off the PER-AGENT rate,
+        # with the joint rate beside it. Both in this panel -- never a second y axis; they are the
+        # same quantity on the same 0-1 scale, so one axis is also the honest choice.
+        #
+        # Eight lines share four hues, so the rate is carried by the marker and the dash, not by
+        # colour: a method keeps its colour and marker for both of its lines, the per-agent line
+        # has the FILLED marker and the joint line a hollow one on a dotted stem. Fill, not
+        # "solid" -- each method already owns a dash, so only LF-GFN's per-agent line is solid.
+        # `series_style` refuses a fifth hue, so a fifth method is a decision, not a silent repeat.
+        agent = _by_n(block["sr_agent_by_n"])
+        ap, alo, ahi = zip(*(stratified_bootstrap_ci(agent[n]) for n in ns))
+        sr_ax.plot(ns, ap, label=name, **style)
+        sr_ax.fill_between(ns, alo, ahi, color=style["color"], alpha=0.15, linewidth=0)
+
+        joint = _by_n(block["sr_by_n"])
+        jp, jlo, jhi = zip(*(stratified_bootstrap_ci(joint[n]) for n in ns))
+        sr_ax.plot(ns, jp, color=style["color"], marker=style["marker"],
+                   markerfacecolor="white", markeredgecolor=style["color"],
+                   linestyle=":", linewidth=1.2, markersize=4.0, zorder=2)
 
         summary.append({"method": name, "slope": fit["slope_ci"][0],
                         "slope_ci": list(fit["slope_ci"][1:]), "cost": points,
-                        "success": list(sp)})
+                        # The joint band is not drawn -- eight ribbons in one panel is mud -- but
+                        # it is reported, because an undrawn interval is not an absent one.
+                        "success_agent": list(ap), "success_agent_ci": [list(alo), list(ahi)],
+                        "success_joint": list(jp), "success_joint_ci": [list(jlo), list(jhi)],
+                        "success": list(ap)})
 
     cost_ax.set_xlabel("$N$ agents")
     cost_ax.set_ylabel("planning cost (s)")
     cost_ax.set_title("Cost is affine in $N$")
     sr_ax.set_xlabel("$N$ agents")
     sr_ax.set_ylabel("success rate")
-    sr_ax.set_title("Success against $N$")
+    sr_ax.set_title("Per-agent (filled) vs joint (hollow)")
     sr_ax.set_ylim(0, 1)
     for ax in (cost_ax, sr_ax):
         ax.set_xticks(sorted({int(n) for b in methods.values() for n in b["cost_by_n"]}))
@@ -125,6 +149,14 @@ def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
             xy=(0.03, 0.96), xycoords="axes fraction", va="top", fontsize=7.5, color=GREY)
 
     handles, labels = cost_ax.get_legend_handles_labels()
+    # The method legend says which colour is which method; these two say which LINE is which rate,
+    # so identity is never carried by colour alone and the reader is never left to infer the dash.
+    from matplotlib.lines import Line2D
+    handles = list(handles) + [
+        Line2D([], [], color=GREY, marker="o", linestyle="-", label="per-agent SR"),
+        Line2D([], [], color=GREY, marker="o", markerfacecolor="white", linestyle=":",
+               label="joint SR")]
+    labels = list(labels) + ["per-agent SR", "joint SR"]
     if data.get("synthetic"):
         fig.suptitle("SYNTHETIC DATA -- not a result", color=GREY, fontsize=8, y=1.04)
     fig.tight_layout()
@@ -156,6 +188,12 @@ def main() -> int:
     for p in result["written"]:
         print(f"[fig-e6] wrote {p}")
     for m in result["methods"]:
+        # Both success series, because D-41 is the reason this panel has two of them: a joint rate
+        # of 0.000 next to a per-agent rate of 0.9 is the finding, and a reader of the log should
+        # see both without opening the PDF.
+        print(f"[fig-e6] {m['method']}: SR/agent "
+              f"{m['success_agent'][0]:.3f}->{m['success_agent'][-1]:.3f}, joint "
+              f"{m['success_joint'][0]:.3f}->{m['success_joint'][-1]:.3f}")
         print(f"[fig-e6] {m['method']}: c1={m['slope']:.4f} "
               f"[{m['slope_ci'][0]:.4f}, {m['slope_ci'][1]:.4f}]")
     if result["p5"]:

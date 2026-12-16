@@ -483,3 +483,45 @@ def test_the_pending_columns_are_reported_rather_than_left_silent():
     assert proc.returncode == 0, proc.stderr
     assert "columns no runner writes yet" in proc.stdout
     assert "tab:grn:cjas" in proc.stdout
+
+
+# --------------------------------------------------------------------------------------------
+# D-41 / DEV-007: the per-agent success rate sits beside the joint one
+#
+# Vincent's ESC-007 answer. The pre-registered SR is a JOINT event over agents, so it is about
+# `p^N` and reaches 0.000 by N = 4 on Maze2D-2 while each agent still succeeds most of the time.
+# Reporting only the joint column would read as "the planner does nothing", which is not what the
+# measurement says. An approved decision binds like the paper, so it is tested like the paper.
+# --------------------------------------------------------------------------------------------
+
+
+def test_the_two_agent_table_reports_per_agent_success_beside_the_joint_rate():
+    maze = [c for c in TABLES["tab:twoagent"].columns if c.task == "Maze2D-2"]
+    metrics = [c.metric for c in maze]
+    assert "success_rate" in metrics, "the joint rate is the pre-registered one"
+    assert "success_rate_agent" in metrics, "D-41 requires the per-agent rate beside it"
+    # beside, not somewhere else in the table: adjacent columns
+    assert metrics.index("success_rate_agent") == metrics.index("success_rate") + 1
+
+
+def test_the_per_agent_column_declares_where_its_number_comes_from():
+    assert "success_rate_agent" in METRIC_SOURCES
+    assert METRIC_SOURCES["success_rate_agent"].startswith("M3.1")
+
+
+def test_the_maze_group_span_counts_the_per_agent_column():
+    """A column added without updating the group span silently mis-spans every \\cmidrule."""
+    table = TABLES["tab:twoagent"]
+    spans = dict(table.groups)
+    for task, span in spans.items():
+        assert span == len([c for c in table.columns if c.task == task]), task
+    assert sum(spans.values()) == len(table.columns)
+
+
+def test_the_rendered_two_agent_header_shows_both_success_columns(tmp_path):
+    text, _ = build(TABLES["tab:twoagent"], tmp_path, {}, False)
+    header = [ln for ln in text.splitlines() if ln.startswith("Method &")]
+    assert len(header) == 1
+    assert "SR/agent" in header[0]
+    assert header[0].count("Success") == 2          # one per task group
+    assert "\\multicolumn{5}{c}{Maze2D-2}" in text

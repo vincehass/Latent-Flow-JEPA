@@ -66,6 +66,8 @@ PASSING_VERDICTS = ("PASS", "PASS-WITH-NOTES")
 # it up; until then the column is structurally blank and no amount of VERIFY passes will fill it.
 METRIC_SOURCES = {
     "success_rate": "runner",
+    # D-41: `latentflow/envs/maze2d.py:per_agent_success` computes it, but no runner records it.
+    "success_rate_agent": "M3.1 (envs.maze2d.per_agent_success exists; run.py does not record it)",
     "optimality_gap_log": "runner",
     "plan_seconds_median": "runner",
     # Pre-registered columns whose eval function exists in `latentflow/eval/` but which no runner
@@ -192,9 +194,14 @@ TAB_TWOAGENT = Table(
     experiment="main3",
     item="M3.1",
     caption="Two-agent tasks. IQM over seeds 0--9 with a 95\\% bootstrap CI.",
-    groups=(("Maze2D-2", 4), ("PushT-2", 3)),
+    groups=(("Maze2D-2", 5), ("PushT-2", 3)),
     columns=(
         Column("Success", "success_rate", "up", task="Maze2D-2"),
+        # D-41 / DEV-007, Vincent's ESC-007 answer: the pre-registered SR is a JOINT event over
+        # agents, so it is about p^N and falls to 0.000 by N = 4 however the noise constant is
+        # read. The per-agent rate is reported BESIDE it, in this column, so that a row of zeros
+        # can be read as "the joint event is rare" rather than "the planner does nothing".
+        Column("SR/agent", "success_rate_agent", "up", task="Maze2D-2"),
         Column("NashConv", "nashconv", "down", task="Maze2D-2"),
         Column("Opt.\\ gap", "optimality_gap_log", "down", task="Maze2D-2"),
         Column("Time (s)", "plan_seconds_median", "down", task="Maze2D-2"),
@@ -213,7 +220,8 @@ TAB_TWOAGENT = Table(
         Row("PLDM", "pldm"),
         Row("LatDiff", "latdiff"),
     ),
-    notes=("GRN-500-2A is reported in the text, not here.",),
+    notes=("GRN-500-2A is reported in the text, not here.",
+           "SR is the joint event over agents; SR/agent is the per-agent rate (D-41).",),
 )
 
 # `tab:robust` -- Main-4, pixel Push-T. appendix.tex l. 140.
