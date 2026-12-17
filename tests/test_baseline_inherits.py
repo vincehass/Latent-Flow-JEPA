@@ -13,6 +13,7 @@ pinned here as its own test, not left as a property of the current code.
 """
 from __future__ import annotations
 
+import ast
 import pathlib
 
 import pytest
@@ -192,9 +193,22 @@ def test_the_baseline_exemption_is_not_the_allow_flag():
     VERIFY report 048 note 2: a baseline paying phase 1 per configuration is what a baseline is
     supposed to do, so recording it as a deviation would put a false admission in the paper's
     deviation list. The exemption must therefore be unconditional on that flag.
+
+    VERIFY report 049 note 2: the first version of this test asserted the textual order of two
+    conjuncts of one `and`, which commute -- it could have failed on a reordering that changes no
+    behaviour. What is worth pinning is the *shape*: both conditions sit in the same `and` chain, so
+    neither is nested under the other, and the exemption cannot be reached only when the flag is
+    set. Read off the syntax tree, not the source text.
     """
-    src = (ROOT / "scripts/run.py").read_text()
-    guard = src[src.index("baseline_trains_its_own = args.method in BASELINES"):]
-    guard = guard[:guard.index("raise SystemExit")]
-    assert "allow_wm_train_on_planner_sweep" in guard, "the flag still governs the LF path"
-    assert guard.index("not baseline_trains_its_own") < guard.index("allow_wm_train_on_planner_sweep")
+    tree = ast.parse((ROOT / "scripts/run.py").read_text())
+    guards = [n for n in ast.walk(tree) if isinstance(n, ast.If)
+              and "baseline_trains_its_own" in ast.unparse(n.test)]
+    assert len(guards) == 1, f"expected one guard naming the exemption, found {len(guards)}"
+    test = guards[0].test
+    assert isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And), (
+        "the guard is not a flat `and` chain, so one condition may be nested under another")
+    conjuncts = [ast.unparse(c) for c in test.values]
+    assert "not baseline_trains_its_own" in conjuncts, (
+        f"the exemption is not a top-level conjunct of the guard: {conjuncts}")
+    assert "not args.allow_wm_train_on_planner_sweep" in conjuncts, (
+        f"the flag no longer governs the LF path: {conjuncts}")
