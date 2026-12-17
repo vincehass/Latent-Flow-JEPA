@@ -66,6 +66,22 @@ class WorldModelConfig:
     predictor_layers: int = 3               # tab:hparams: 3-layer MLP, width 256, GELU
     predictor_width: int = 256
     decoder_weight_eta: float = 1.0         # search {0.1, 1}
+    # D-64 (ORCHESTRATOR instruction 023 §3). Weight on a SECOND decoder term, taken on the
+    # **online** encoder and with no stop-gradient, so that the measured quantity has a gradient
+    # path into the representation:
+    #
+    #     decode_online_eta * E|| D f(o_T) - x_T ||^2
+    #
+    # Default 0.0, and the loss is then bit-identical to the published objective -- which
+    # `tests/test_decode_online.py` asserts, because `app:model` is what every number so far was
+    # measured under. Why it exists: the existing decoder term is `D sg[f_target(o_T)]`, and
+    # `target_encode` is `@torch.no_grad` by construction, so that term's gradient reaches `D` and
+    # nothing else, while the target encoder is an EMA copy and is never trained. No term in
+    # eq. (wmloss) asks the representation of `o_T` to be linearly decodable to gene space, so `D`
+    # is fitted to whatever code the other terms happen to produce -- which is a complete
+    # explanation of report 041's 0.42 R² gap and of the rank-43-of-128 target latent, and is a
+    # property of the pre-registered objective rather than a bug in it.
+    decode_online_eta: float = 0.0
     vc_gamma: float = 1.0                   # search {0.1, 1, 10}
     vc_std_target: float = 1.0              # VICReg hinge target
     info_lambda: float = 0.1                # search {1e-3, 1e-2, 1e-1, 1}; prelim. 1e-1
@@ -374,6 +390,21 @@ class WorldModel(nn.Module):
         total = end_point + c.decoder_weight_eta * decoder + c.vc_gamma * vc
         logs = {"end_point": float(end_point.detach()), "decoder": float(decoder.detach()),
                 "vc": float(vc.detach())}
+
+        if c.decode_online_eta != 0.0:
+            # D-64. `self.encode`, NOT `self.target_encode`: the whole point is that this one is
+            # differentiable, so the gradient reaches the online encoder and the representation is
+            # asked to carry the measured quantity. `D` is SHARED with the term above -- no second
+            # decoder, no new parameters -- so `val_decoder_r2` keeps measuring the same read-out
+            # on the same target and the floor's numbers stay comparable with reports 032 and 035.
+            #
+            # Guarded by `!= 0.0` rather than always added: at eta = 0 the published objective must
+            # be bit-identical, and `0.0 * term` is not bit-identical when the term is non-finite,
+            # nor free -- it would still build the graph and backpropagate through the encoder.
+            decode_online = ((self.decode(self.encode(batch["oT"])) - batch["xT"]) ** 2
+                             ).sum(dim=-1).mean()
+            total = total + c.decode_online_eta * decode_online
+            logs["decode_online"] = float(decode_online.detach())
 
         if c.info_lambda != 0.0 and "rho_action" in batch:
             info = self.info_nce(z0, batch["rho_action"], batch["rho_negatives"])

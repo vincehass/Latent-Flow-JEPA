@@ -326,3 +326,32 @@ was editing committed records so that they no longer matched the code that wrote
 
 Running total on the GPU allocation at 2026-12-16 22:43: **174 / 100,000 GPU-h (0.2 %)**, CPU
 1 / 200,000 core-h, storage 6 / 300,000 TB-h. These three jobs post after that snapshot.
+
+## D-64's decode-online probes (report 044)
+
+Instruction 023 §3's six probes, 2026-12-17, on `small-g` through the `gpu1` kind. A diagnostic:
+full budget (D-55) but under `results/_smoke/`, and branch (c) selected nothing.
+
+| job(s) | what | GCD-h |
+|---|---|---|
+| 24571595–24571601 (six) | configs 7, 16, 19 × `decode_online_eta` ∈ {0.1, 1.0}, 20,000 steps | **0.484** |
+| 24571228–24571233 (six) | died at argument parsing: `decode_online_eta` undeclared in any YAML | 0.018 |
+| 24571418–24571423 (six) | died at data loading: `data_seed` resolved to the run seed, not D-37's tuning graph | 0.022 |
+| **total GPU** | | **0.524** |
+| 24571320, 24571359 | graph preparation for the commit, CPU partition (0 GCD-h) | — |
+
+**0.484 GCD-h against instruction 023 §3's estimate of "about 0.5"** — the estimate was right, and
+the six runs each took 4m46s–4m54s for the full 20,000 steps, a graph-cache hit throughout.
+
+**0.040 GCD-h was spent on two failed submissions**, both calling-convention errors rather than
+anything in the objective: see report 044 §9. Twelve jobs, none past 16 seconds. Cheap, and the
+reason to record it is that the third error found — six runs sharing three result paths — would
+*not* have failed. It would have produced three records, no error, and a report claiming six.
+
+Job 24571320 is also a mistake's cost, at zero GCD-h: `slurm/submit.sh --cluster lumi cpu` takes
+the seed as the **array index** (`lumi_cpu_array.sbatch` ends in `exec $CMD "$TASK_ID"`), so passing
+`--seed 100` inside the command gave ten tasks each running `--seed 100 <id>`. Resubmitted as
+24571359, which built the graph in 00:01:23.
+
+Running total on the GPU allocation at 2026-12-16 23:43: **200 / 100,000 GPU-h (0.2 %)**, CPU
+2 / 200,000 core-h, storage 7 / 300,000 TB-h. These jobs post after that snapshot.
