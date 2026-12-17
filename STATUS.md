@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-17_027_instruction.md` (effective rank is not rank; D-66 the exact linear ceiling; ESC-013's refusal is unbuilt and blocks items 3-4)
+Latest instruction: `reports/orchestrator/2026-12-17_028_instruction.md` (D-67: the cache-miss refusal exempts external baselines; VERIFY 048's notes 3 and 4 taken; item 3 unblocked)
