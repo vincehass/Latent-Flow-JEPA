@@ -301,3 +301,57 @@ rather than extrapolated: a full-budget phase-1 task is **4.7 GCD-min**, against
 from the half-budget timings, so the 1.4 GCD-h figure for a 20-configuration full-budget sweep
 should read **≈ 1.6 GCD-h**. That sweep was **not** run — none of the three probes cleared the
 decoder floor, so D-55 step 3 applies and ESC-016 went back to Vincent instead.
+
+## D-57's achievable-ceiling measurement (report 041)
+
+Three LUMI jobs on 2026-12-16 and 2026-12-17, on `small-g` through the new `gpu1` kind
+(`slurm/lumi_gpu_one.sbatch`). A diagnostic: it trains no world model and its records live under
+`results/_smoke/`.
+
+| job | what | GCD-h |
+|---|---|---|
+| 24570176 | the two ridge references | 0.013 |
+| 24570177 | the two MLP references, 20,000 steps each | 0.077 |
+| 24570385 | all four re-run at a clean commit, after the path-anonymisation fix | 0.090 |
+| **total** | | **0.180** |
+
+**0.18 GCD-h to answer the question ESC-016 had been blocked on for two days**, against the 1.055
+GCD-h the re-selection sweep itself cost. Both MLP fits took 73 s and 61 s, so the 10 GCD-min D-57
+budgeted was never the binding constraint — overfitting was, and more compute makes that worse.
+
+The third job is the honest cost of a mistake: the first two wrote a shared-cluster path into their
+records, which the pre-push secret scan caught, so all four were regenerated once
+`compare_number` ran the path through `anonymise_path`. 0.09 GCD-h, and worth it — the alternative
+was editing committed records so that they no longer matched the code that wrote them.
+
+Running total on the GPU allocation at 2026-12-16 22:43: **174 / 100,000 GPU-h (0.2 %)**, CPU
+1 / 200,000 core-h, storage 6 / 300,000 TB-h. These three jobs post after that snapshot.
+
+## D-64's decode-online probes (report 044)
+
+Instruction 023 §3's six probes, 2026-12-17, on `small-g` through the `gpu1` kind. A diagnostic:
+full budget (D-55) but under `results/_smoke/`, and branch (c) selected nothing.
+
+| job(s) | what | GCD-h |
+|---|---|---|
+| 24571595–24571601 (six) | configs 7, 16, 19 × `decode_online_eta` ∈ {0.1, 1.0}, 20,000 steps | **0.484** |
+| 24571228–24571233 (six) | died at argument parsing: `decode_online_eta` undeclared in any YAML | 0.018 |
+| 24571418–24571423 (six) | died at data loading: `data_seed` resolved to the run seed, not D-37's tuning graph | 0.022 |
+| **total GPU** | | **0.524** |
+| 24571320, 24571359 | graph preparation for the commit, CPU partition (0 GCD-h) | — |
+
+**0.484 GCD-h against instruction 023 §3's estimate of "about 0.5"** — the estimate was right, and
+the six runs each took 4m46s–4m54s for the full 20,000 steps, a graph-cache hit throughout.
+
+**0.040 GCD-h was spent on two failed submissions**, both calling-convention errors rather than
+anything in the objective: see report 044 §9. Twelve jobs, none past 16 seconds. Cheap, and the
+reason to record it is that the third error found — six runs sharing three result paths — would
+*not* have failed. It would have produced three records, no error, and a report claiming six.
+
+Job 24571320 is also a mistake's cost, at zero GCD-h: `slurm/submit.sh --cluster lumi cpu` takes
+the seed as the **array index** (`lumi_cpu_array.sbatch` ends in `exec $CMD "$TASK_ID"`), so passing
+`--seed 100` inside the command gave ten tasks each running `--seed 100 <id>`. Resubmitted as
+24571359, which built the graph in 00:01:23.
+
+Running total on the GPU allocation at 2026-12-16 23:43: **200 / 100,000 GPU-h (0.2 %)**, CPU
+2 / 200,000 core-h, storage 7 / 300,000 TB-h. These jobs post after that snapshot.

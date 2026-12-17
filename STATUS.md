@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-16_023_instruction.md` (ESC-016: floor reachable; D-63 withdraws the nonlinear read-out; §2.1 PCA ceiling first, then D-64's six probes)
+Latest instruction: `reports/orchestrator/2026-12-17_025_instruction.md` (D-65: one more eta, then the grid closes; VERIFY 047 showed branch (c) measured the grid, not the term)
