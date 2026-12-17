@@ -10,7 +10,7 @@ files; `filelist.txt` carries sizes only).
 | SERGIO | github.com/PayamDiba/SERGIO | `a6190b74425112834c8fa9b4b6157d9cb3d1ab88` (2020-07-29, "SERGIO v1.0.0") | **GPL-3.0** — see the warning below | — (git commit pins it) | `third_party/SERGIO/` (git-ignored) |
 | GEARS | pip `cell-gears` (github.com/snap-stanford/GEARS) | 0.1.2 | **MIT** (`cell_gears-0.1.2.dist-info/LICENSE`, "Copyright (c) 2022 Yusuf Roohani, Kexin Huang, Jure Leskovec") — so, unlike SERGIO, a normal dependency | — (pip version pins it) | site-packages |
 | torch-geometric (GEARS' requirement) | pip `torch_geometric` | 2.8.1 | MIT | — | site-packages |
-| GEARS `gene2go_all.pkl` | Harvard Dataverse datafile 6153417, downloaded by `gears.PertData.__init__` | — **not downloaded**; see the GEARS note below | CC0 (Dataverse) — to confirm before use | — | GEARS' `data_path` |
+| GEARS `gene2go_all.pkl` | Harvard Dataverse datafile 6153417, downloaded by `gears.PertData.__init__` | — **not downloaded**; see the GEARS note below | CC0 (Dataverse) — **confirmed by Vincent 2026-12-17** (D-68) | — | GEARS' `data_path` |
 | MuJoCo | pip `mujoco` | 4.1.0 | Apache-2.0 | — | site-packages |
 | gymnasium | pip `gymnasium` | installed with MuJoCo | MIT | — | site-packages |
 | SCANPY / anndata | pip | scanpy 1.11.5, anndata 0.12.19, pandas 2.3.3 | BSD-3-Clause | — | site-packages |
@@ -88,7 +88,12 @@ about running it:
    ("Found local copy..."). Fir's compute nodes have no internet, so the file must be fetched on a
    **login node** into the shared `data_path` before any array job starts. Nothing in our code
    needs to change; it is a setup step, and `slurm/setup_env_fir.sh` is where it belongs.
-   The download has not been made: it was declined locally and is not needed until M2.3.
+   **The download is cleared (D-68, instruction 029 §1): Vincent confirmed the licence on
+   2026-12-17.** Fetch it on a login node, and record its provenance below — URL, sha256 of the
+   bytes received, byte size, date, the licence as stated at the source, and who cleared it —
+   before any GEARS row is reported. *Corrected 2026-12-17: this item previously read "The
+   download has not been made: it was declined locally and is not needed until M2.3." It was
+   declined because the licence was unconfirmed, not because it was unwanted.*
 2. **GEARS' perturbation graph is Gene Ontology, keyed by real human gene symbols.**
    `PertData.set_pert_genes` keeps `{i: gene2go[i] for i in essential_genes if i in gene2go}`,
    and `utils.make_GO` does `{i: gene2go[i] for i in pert_list}`, which raises `KeyError` for a

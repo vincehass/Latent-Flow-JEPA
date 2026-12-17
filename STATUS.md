@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-17_028_instruction.md (D-67; §8 takes VERIFY 049 notes 2-3)
+Latest instruction: reports/orchestrator/2026-12-17_029_instruction.md (D-68 GEARS licence confirmed; LUMI account verified; §2.1 to Fir)
