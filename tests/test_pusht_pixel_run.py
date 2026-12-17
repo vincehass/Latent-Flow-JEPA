@@ -1,0 +1,170 @@
+"""`tab:robust`'s grid under D-59 to D-61, and the consistency check instruction 022 §2 requires.
+
+The test this file exists for is
+`test_the_two_halves_of_tab_robust_share_one_cell_and_must_agree`: D-59 was chosen over the
+"hardest corner" alternative *because* it gives the table an internal check, and a check nobody
+enforces is not a check.
+"""
+from __future__ import annotations
+
+import pytest
+
+from latentflow.data.pusht_pixel import MEASUREMENTS, N_VAL_DEMONSTRATIONS
+from latentflow.envs.pusht_pixel import ACTION_NOISE_LEVELS, DEMO_COUNTS
+from latentflow.eval.robust_sweep import (
+    AXES,
+    LEFT_HALF_DEMOS,
+    RIGHT_HALF_SIGMA,
+    RobustCell,
+    cells,
+    left_half,
+    metric_key,
+    right_half,
+    shared_cell,
+)
+from scripts.make_tables import TABLES
+
+
+def _tab_robust():
+    return TABLES["tab:robust"]
+
+
+# ------------------------------------------------------------------ D-59, the shared cell
+def test_the_two_halves_of_tab_robust_share_one_cell_and_must_agree():
+    """ORCHESTRATOR instruction 022 §2: "Add a test that asserts those two cells agree."
+
+    They agree by construction rather than by coincidence: both printed columns name the SAME
+    `RobustCell`, so one run fills both and there is no second number to disagree. This asserts
+    that identity, which is the only way two printed cells can be guaranteed equal.
+    """
+    cell = shared_cell()
+    assert cell == RobustCell(sigma=0.0, n_demos=500)
+
+    left = [c for c in left_half() if c.sigma == 0.0]
+    right = [c for c in right_half() if c.n_demos == 500]
+    assert len(left) == 1 and len(right) == 1
+    assert left[0] == right[0] == cell, (
+        "the left half's sigma = 0 column and the right half's 500 column are the same "
+        "configuration under D-59; if they are not, tab:robust has lost its only internal check")
+
+    # And the two printed columns of the table really are the two keys this one cell fills.
+    assert metric_key(cell, "sigma") == "success_rate_sigma0.0"
+    assert metric_key(cell, "demos") == "success_rate_demos500"
+
+
+def test_the_shared_cell_is_run_once_not_twice():
+    """Twelve printed configurations, eleven distinct runs. If the shared cell were run twice it
+    could disagree with itself across seeds, which is exactly what D-59 buys protection from."""
+    assert len(left_half()) + len(right_half()) == 12
+    assert len(cells()) == 11
+    assert len(set(cells())) == 11
+    assert cells().count(shared_cell()) == 1
+
+
+def test_the_shared_cell_is_derived_from_the_two_halves_not_written_out():
+    """A regression guard with teeth: move either axis off the other's grid and `shared_cell`
+    must fail loudly rather than return a configuration the table never prints."""
+    import latentflow.eval.robust_sweep as rs
+    original = rs.LEFT_HALF_DEMOS
+    try:
+        rs.LEFT_HALF_DEMOS = 250          # not in DEMO_COUNTS
+        with pytest.raises(AssertionError, match="share exactly one cell"):
+            rs.shared_cell()
+    finally:
+        rs.LEFT_HALF_DEMOS = original
+    assert rs.shared_cell() == RobustCell(0.0, 500)
+
+
+def test_the_halves_run_at_the_values_d59_fixed():
+    assert LEFT_HALF_DEMOS == 500
+    assert RIGHT_HALF_SIGMA == 0.0
+    assert {c.n_demos for c in left_half()} == {500}
+    assert {c.sigma for c in right_half()} == {0.0}
+
+
+def test_the_sweep_covers_every_level_app_tasks_states():
+    """The grid is `app:tasks`'s own sweep, not a subset someone chose."""
+    assert tuple(c.sigma for c in left_half()) == tuple(float(s) for s in ACTION_NOISE_LEVELS)
+    assert tuple(c.n_demos for c in right_half()) == tuple(int(n) for n in DEMO_COUNTS)
+
+
+# ------------------------------------------------------------------ the keys the table reads
+@pytest.mark.parametrize("axis", AXES)
+def test_every_printed_column_of_tab_robust_is_filled_by_some_cell(axis):
+    """The generated table reads `success_rate_sigma0.1`-style keys. A cell whose key does not
+    match a declared column prints \\TBD with every seed present, which is the silent failure."""
+    declared = {c.metric for c in _tab_robust().columns if axis[:5] in c.metric}
+    produced = {metric_key(c, axis) for c in cells()}
+    assert declared <= produced, declared - produced
+
+
+def test_the_table_prints_a_subset_of_the_sweep_and_names_no_cell_that_is_not_run():
+    produced = {metric_key(c, a) for c in cells() for a in AXES}
+    declared = {c.metric for c in _tab_robust().columns}
+    assert declared <= produced, declared - produced
+
+
+def test_an_unknown_axis_is_refused():
+    with pytest.raises(ValueError, match="is not one of"):
+        metric_key(shared_cell(), "noise")
+
+
+# ------------------------------------------------------------------ D-61
+def test_the_validation_set_is_the_same_in_every_cell_and_outside_the_demo_count():
+    """D-61: 1,000 held-out demonstrations, fixed across all twelve columns, never counted."""
+    assert {c.n_val_demos for c in cells()} == {N_VAL_DEMONSTRATIONS}
+    assert N_VAL_DEMONSTRATIONS == 1_000
+    assert N_VAL_DEMONSTRATIONS not in {c.n_demos for c in cells()}, (
+        "the validation count must not double as a demonstration count")
+
+
+def test_the_one_demonstration_column_really_is_one_demonstration():
+    """The point of taking the validation set out of the count: the smallest column is honest."""
+    smallest = min(cells(), key=lambda c: c.n_demos)
+    assert smallest.n_demos == 1
+    assert smallest.n_val_demos == 1_000
+
+
+# ------------------------------------------------------------------ D-60
+def test_a_cell_carries_its_own_sigma_to_the_data_it_is_trained_on():
+    """D-60: the demonstrations for a cell are drawn at that cell's own sigma, so the override a
+    run is given must name it rather than defaulting."""
+    for cell in cells():
+        ovr = cell.overrides()
+        assert ovr["task.action_sigma"] == cell.sigma
+        assert ovr["task.n_demonstrations"] == cell.n_demos
+
+
+def test_the_right_half_is_noise_free_so_d60_only_bites_on_the_left():
+    assert all(c.overrides()["task.action_sigma"] == 0.0 for c in right_half())
+    assert {c.overrides()["task.action_sigma"] for c in left_half()} == {
+        float(s) for s in ACTION_NOISE_LEVELS}
+
+
+# ------------------------------------------------------------------ D-58
+def test_the_measurement_is_pusht2_s_state_and_the_image_is_not_the_reward():
+    """D-58 settles ESC-017 item 1. `measurement()` still refuses to have a default: the ruling
+    names "state" and the run path passes it explicitly, so a caller cannot get the other one by
+    forgetting to choose."""
+    assert MEASUREMENTS == ("state", "image")
+    import inspect
+
+    from latentflow.data.pusht_pixel import PixelPushTEndPointDataset
+    sig = inspect.signature(PixelPushTEndPointDataset.measurement)
+    assert sig.parameters["which"].default is inspect.Parameter.empty, (
+        "ESC-017 item 1 is ruled, but a default would still let a caller pick by accident")
+
+
+# ------------------------------------------------------------------ the cell itself
+def test_a_cell_refuses_a_negative_noise_level():
+    with pytest.raises(ValueError, match="cannot be negative"):
+        RobustCell(-0.1, 500)
+
+
+def test_a_cell_refuses_an_empty_training_set():
+    with pytest.raises(ValueError, match="at least one demonstration"):
+        RobustCell(0.0, 0)
+
+
+def test_a_cell_is_hashable_so_the_sweep_can_deduplicate():
+    assert len({RobustCell(0.0, 500), RobustCell(0.0, 500)}) == 1

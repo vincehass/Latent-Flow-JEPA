@@ -78,7 +78,12 @@ def test_rows_never_reach_the_loss():
 
 
 def test_a_batch_built_by_hand_without_rows_is_still_valid():
-    """`rows` is optional, so nothing that constructs a batch positionally had to change."""
+    """`rows` is an optional *field*, so nothing that constructs a batch positionally had to change.
+
+    Optional on the dataclass, **required by training with the InfoNCE term on** -- see
+    `test_training_refuses_a_dataset_that_does_not_say_which_rows_a_batch_is`. The field stays
+    optional because batches are built in plenty of places that never reach `rho_samples`.
+    """
     t = torch.zeros(4, GENES)
     b = EndPointBatch(t, torch.zeros(4, HORIZON, 1, dtype=torch.long), t, t)
     assert b.rows is None
@@ -147,6 +152,86 @@ def test_the_info_term_is_not_fed_a_constant_positive_across_steps():
                       generator=torch.Generator().manual_seed(0))
     assert len(positives) == 6
     assert any(not torch.equal(positives[0], p) for p in positives[1:])
+
+
+def test_training_refuses_a_dataset_that_does_not_say_which_rows_a_batch_is():
+    """VERIFY report 042 note 1: the `arange` fallback is what made the original defect silent.
+
+    `PixelPushTEndPointDataset.batch()` omitted `rows`, so pixel Push-T would have drawn the
+    InfoNCE positive from dataset rows 0..B-1 at every step -- the exact defect report 037 fixed,
+    on a 25-action space, reintroduced by omission and with nothing failing. Any dataset added
+    later could do the same. So the fallback is gone and a missing `rows` is an error.
+    """
+    class _NoRows:
+        """A dataset whose batches forget `rows`, which is the whole failure mode."""
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __len__(self):
+            return len(self._inner)
+
+        def rho_samples(self, *a, **k):
+            return self._inner.rho_samples(*a, **k)
+
+        def iter_batches(self, *a, **k):
+            for b in self._inner.iter_batches(*a, **k):
+                yield EndPointBatch(b.o0, b.plan, b.oT, b.xT)        # rows dropped
+
+    cfg = WorldModelConfig(obs_dim=GENES, dim_static=8, dim_int=8, action_sizes=(ACTIONS,),
+                           horizon=HORIZON, info_lambda=0.1, info_k=8)
+    # Matched on content, not on prose: the refusal has to name the offending dataset and say
+    # that `rows` is what is missing. Asserting the exact sentence would make this test a copy of
+    # the message, and it would break on a reword that kept every guarantee -- as it did when
+    # origin/main's wording of the same check merged in.
+    with pytest.raises(ValueError) as excinfo:
+        train_world_model(WorldModel(cfg), _NoRows(_dataset()),
+                          WMTrainConfig(steps=2, batch_size=32, log_every=0),
+                          generator=torch.Generator().manual_seed(0))
+    message = str(excinfo.value)
+    assert "_NoRows" in message, f"the refusal must name the offending dataset: {message!r}"
+    assert "rows" in message, f"the refusal must say what is missing: {message!r}"
+
+
+def test_the_refusal_names_the_dataset_and_how_to_fix_it():
+    """An error a reader cannot act on is only marginally better than a wrong number."""
+    import inspect
+    import re
+
+    from latentflow.models import train as train_mod
+    src = inspect.getsource(train_mod.train_world_model)
+    assert "type(train_data).__name__" in src, "the message must name the offending dataset"
+    # `rows=<something>`, not the exact expression: origin/main's wording says
+    # `rows=torch.as_tensor(idx, dtype=torch.long)` and this branch's said `rows=idx`. Both tell
+    # the caller the one thing they need to do; pinning either spelling pins nothing that matters.
+    assert re.search(r"rows=\S", src), "the message must say what to do"
+    assert "arange" in src, "the message must warn against the silent fallback it replaced"
+
+
+def test_a_dataset_without_the_info_term_needs_no_rows():
+    """The refusal is scoped to the term that uses them: `rho_samples` is only called when
+    `info_lambda` is non-zero, and a dataset for a run with it off must not be forced to supply
+    something nothing reads."""
+    class _NoRows:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __len__(self):
+            return len(self._inner)
+
+        def rho_samples(self, *a, **k):
+            raise AssertionError("rho_samples must not be called with info_lambda = 0")
+
+        def iter_batches(self, *a, **k):
+            for b in self._inner.iter_batches(*a, **k):
+                yield EndPointBatch(b.o0, b.plan, b.oT, b.xT)
+
+    cfg = WorldModelConfig(obs_dim=GENES, dim_static=8, dim_int=8, action_sizes=(ACTIONS,),
+                           horizon=HORIZON, info_lambda=0.0, info_k=8)
+    out = train_world_model(WorldModel(cfg), _NoRows(_dataset()),
+                            WMTrainConfig(steps=2, batch_size=32, log_every=0),
+                            generator=torch.Generator().manual_seed(0))
+    assert out["steps"] == 2
 
 
 @pytest.mark.parametrize("info_lambda", [0.0, 0.1])

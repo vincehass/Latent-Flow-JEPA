@@ -120,18 +120,26 @@ class PixelPushTEndPointDataset:
         return int(self.end_state.shape[1])
 
     # -------------------------------------------------------------------------- the two readings
-    def measurement(self, which: str) -> torch.Tensor:
+    def measurement(self, which: str, idx: torch.Tensor | None = None) -> torch.Tensor:
         """`x_T` under one of ESC-017 item 1's two readings, named explicitly.
 
-        There is deliberately **no default**. A default here is how a table gets written in the
-        wrong units: both readings give a tensor of the right rank, the training loop converges on
-        either, and only the caption would be wrong. Until ESC-017 item 1 is ruled, a caller has to
-        say which reading it is implementing, and `scripts/run.py` does not call this at all.
+        There is deliberately **no default for `which`**, and there still is none now that D-58 has
+        ruled it is the state. A default is how a table gets written in the wrong units: both
+        readings give a tensor of the right rank, the training loop converges on either, and only
+        the caption would be wrong. The ruling means the run path passes `"state"` explicitly; it
+        does not mean a caller may get a reading by forgetting to choose.
+
+        `idx` selects rows **before** the conversion. Without it the image reading converted the
+        whole store to float32 on every call -- 590 MB at 6,000 episodes, per training step, for a
+        batch of 256 (VERIFY report 042 note 2). D-58 makes the image path dead for `tab:robust`,
+        but it is still callable and E7 or an ablation could reach for it, so it is fixed rather
+        than left as a trap.
         """
         if which == "state":
-            return self.end_state
+            return self.end_state if idx is None else self.end_state[idx]
         if which == "image":
-            return self._as_float(self.end_image).reshape(len(self), -1)
+            frames = self.end_image if idx is None else self.end_image[idx]
+            return self._as_float(frames).reshape(frames.shape[0], -1)
         raise ValueError(
             f"measurement {which!r} is not one of {MEASUREMENTS}. ESC-017 item 1 is the question "
             f"of which of those two `tab:robust` is measured on; it has no third answer and no "
@@ -154,7 +162,12 @@ class PixelPushTEndPointDataset:
         shape machinery can be exercised before ESC-017 is answered, and a run must pass a name."""
         o0 = self._as_float(self.start_image[idx]).reshape(len(idx), -1)
         oT = self._as_float(self.end_image[idx]).reshape(len(idx), -1)
-        xT = oT if measurement is None else self.measurement(measurement)[idx]
+        # `idx` INTO `measurement`, not after it: see its docstring (VERIFY report 042 note 2).
+        xT = oT if measurement is None else self.measurement(measurement, idx)
+        # `rows=idx`: which dataset rows this batch is, for the InfoNCE positive (report 037).
+        # Without it `train_world_model` cannot pair `rho_samples` with this batch's `z0`, and it
+        # now refuses rather than silently drawing the positive from rows 0..B-1 -- which is what
+        # this task would have done, on a 25-action space (VERIFY report 042 note 1).
         return EndPointBatch(o0=o0, plan=self.plan_index[idx], oT=oT, xT=xT,
                              rows=torch.as_tensor(idx, dtype=torch.long))
 
