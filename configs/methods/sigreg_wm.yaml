@@ -21,6 +21,14 @@ world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml -- that i
   info_lambda: 0.0          # no intervention-information term: that is ours
   ema: 0.996                # unused; the paper has no EMA (Sec. 3.1, verbatim)
   variance_head: false
+world_model_inherits:       # ESC-013 option (c), instruction 018 2 / 027 3.
+  # Only the selected keys THIS objective reads. Verified against latentflow/baselines/sigreg.py.
+  - decoder_weight_eta       # loss() line ~124: `+ cfg.decoder_weight_eta * decoder`
+  # NOT inherited, and why:
+  #   ema         -- ema_update is a no-op (the paper has no EMA, Sec. 3.1); cfg.ema is never read
+  #   vc_gamma    -- the anti-collapse term here is SIGReg, with its own weight
+  #   info_lambda -- the intervention-information term is ours
+  #   info_sigma  -- likewise ours; not declared in the block above at all
 baseline:
   # Sec. 3.1, verbatim: "we use M=1024 projections and lambda=0.1".
   n_projections: 1024
