@@ -156,3 +156,59 @@ def test_a_per_gene_reward_on_a_task_that_never_measured_it_is_refused():
     assert per_gene_reward({"planner": {"log_reward_per_gene": False},
                             "task": {"name": "maze2d"}}) is False
     assert per_gene_reward({"task": {"name": "pusht2"}}) is False
+
+
+def _coefficients_the_loss_reads():
+    """The `WorldModelConfig` fields `WorldModel.loss` actually reads, found in its source.
+
+    Parsed rather than listed so that a term added to the objective cannot quietly stay off this
+    list -- which is the whole point of the test below.
+    """
+    import ast
+    import inspect
+    import textwrap
+
+    from latentflow.models.world_model import WorldModel, WorldModelConfig
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(WorldModel.loss)))
+    read = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        base = node.value
+        is_local_alias = isinstance(base, ast.Name) and base.id == "c"
+        is_self_cfg = isinstance(base, ast.Attribute) and base.attr == "cfg"
+        if is_local_alias or is_self_cfg:
+            read.add(node.attr)
+    return read & set(WorldModelConfig.__dataclass_fields__)
+
+
+def _declared_world_model_keys(path):
+    wm = load(path)["world_model"]
+    declared = set(wm)
+    if "predictor" in wm:                      # `world_model_kwargs` flattens this one block
+        declared |= {"predictor_layers", "predictor_width"}
+    return declared
+
+
+@pytest.mark.parametrize("path", METHOD_FILES, ids=lambda p: p.name)
+def test_every_coefficient_the_objective_reads_is_declared_in_the_config(path):
+    """A loss term nobody can address is a term nobody can turn on.
+
+    `latentflow/utils/config.py` refuses an override that "names a key no config file declares",
+    on the sound ground that "a key nothing reads is silent". The mirror image is just as silent
+    and is not checked anywhere else: a coefficient can be a `WorldModelConfig` field, reach
+    `world_model_kwargs`, reach the cache key and change the loss, and still be unreachable from
+    the command line because no YAML names it. Tests that construct `WorldModelConfig` directly
+    all pass; only a real run fails, at argument-parsing time, before anything is logged.
+
+    That is exactly how D-64's `decode_online_eta` reached LUMI as six jobs that each died in
+    eleven seconds (report 044). Parametrised over every method file because a baseline that
+    pins our term to 0.0 has to be able to say so.
+    """
+    if "world_model" not in load(path):
+        pytest.skip(f"{path.name} declares no world model block")
+    missing = sorted(_coefficients_the_loss_reads() - _declared_world_model_keys(path))
+    assert not missing, (
+        f"{path.name}'s world_model block does not declare {missing}, so "
+        f"`--method {path.stem} world_model.{missing[0]}=...` cannot be set from the command line")
