@@ -173,17 +173,36 @@ class ActionEmbedding(nn.Module):
 
 
 # ---------------------------------------------------------------------------------- the model
-def world_model_kwargs(cfg: dict, n_genes: int, horizon: int) -> dict:
+def world_model_kwargs(cfg: dict, obs_dim: int, horizon: int, *,
+                       action_sizes: tuple[int, ...] | None = None,
+                       measure_dim: int | None = None) -> dict:
     """The shared architecture, identical for every method -- that is the equal-treatment rule.
 
     Lives here rather than in `scripts/run.py` because the world-model cache keys on it
     (`latentflow/utils/wm_cache.py`), and `scripts/wm_cache_plan.py` derives the same keys
     without running anything: two copies of this mapping would be two different keys.
+
+    `obs_dim` was `n_genes` while GRN-500 was the only task with a run path. It is the observation
+    width, which on GRN-500 is the gene count because "the observation *is* the expression profile"
+    (`latentflow/data/grn.py`) and on pixel Push-T is the flattened image.
+
+    **`action_sizes` and `measure_dim` default to GRN-500's derivation so that task's kwargs -- and
+    therefore its cache key, and therefore every checkpoint and record already written -- do not
+    move.** `action_sizes` defaults to `(obs_dim + 1,)`, which is GRN-500's "one action per gene
+    plus the no-op", and that identity is a coincidence of this task rather than a general rule, so
+    a task whose action space is not its observation width passes its own. `measure_dim` is left out
+    of the dict entirely when it is None, rather than set to the dataclass default, because a key
+    present with its default value is a *different* cache key from a key absent:
+    `tests/test_task_dims.py::test_grn500_s_world_model_kwargs_have_not_moved` pins the exact dict.
     """
     wm = dict(cfg.get("world_model", {}))
     pred = wm.pop("predictor", {}) or {}
     kw = {k: v for k, v in wm.items() if k in WorldModelConfig.__dataclass_fields__}
-    kw.update(obs_dim=n_genes, action_sizes=(n_genes + 1,), horizon=horizon)
+    kw.update(obs_dim=obs_dim,
+              action_sizes=(obs_dim + 1,) if action_sizes is None else tuple(action_sizes),
+              horizon=horizon)
+    if measure_dim is not None:
+        kw["measure_dim"] = int(measure_dim)
     if "layers" in pred:
         kw["predictor_layers"] = int(pred["layers"])
     if "width" in pred:

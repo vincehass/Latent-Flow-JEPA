@@ -81,6 +81,7 @@ from latentflow.utils.selected_wm import (
     load_world_model_selection,
     refuse_hand_typed_world_model_overrides,
 )
+from latentflow.utils.task_dims import task_dims
 from latentflow.utils.tuning import (
     PLANNER_SELECTION,
     WORLD_MODEL_SELECTION,
@@ -125,8 +126,15 @@ def resolve_data_root(cfg: dict, override: str | None) -> Path:
 
 def build_world_model(cfg: dict, n_genes: int, horizon: int,
                       method: str = "lf_gfn") -> WorldModel:
-    """Ours, or an external baseline's -- both at the same encoder size (`app:impl`, M2.1)."""
-    kw = world_model_kwargs(cfg, n_genes, horizon)
+    """Ours, or an external baseline's -- both at the same encoder size (`app:impl`, M2.1).
+
+    `n_genes` and `horizon` are ignored in favour of `task_dims(cfg)`, which is the ONE place a
+    task's widths are resolved (`latentflow/utils/task_dims.py`); they stay in the signature
+    because callers and tests pass them positionally and on GRN-500 they are the same numbers.
+    `tests/test_task_dims.py` pins that GRN-500's kwargs dict is unchanged, so no cache key moves.
+    """
+    dims = task_dims(cfg)
+    kw = world_model_kwargs(cfg, dims.obs_dim, dims.horizon, **dims.kwargs())
     if method in BASELINES:
         return build_baseline(method, {**cfg, "world_model": kw})
     return WorldModel(WorldModelConfig(**kw))
@@ -627,6 +635,9 @@ def main() -> None:
         print(f"[run +{time.time() - t0:7.1f}s] {msg}", flush=True)
 
     task = cfg["task"]
+    # The task's world-model widths, from the one resolver `scripts/wm_cache_plan.py` also uses,
+    # so this run's cache key and that plan's cannot come apart.
+    _dims = task_dims(cfg)
     n_genes, horizon = int(task["n_genes"]), int(task["horizon"])
     micro_steps, n_cells = int(task["micro_steps"]), int(task.get("n_cells", 32))
     protocol = cfg["protocol"]
@@ -714,7 +725,7 @@ def main() -> None:
     # key covers and why a hit is re-measured rather than trusted.
     spec = world_model_spec(
         model_class(args.method, BASELINES),
-        world_model_kwargs(cfg, n_genes, horizon),
+        world_model_kwargs(cfg, _dims.obs_dim, _dims.horizon, **_dims.kwargs()),
         cfg.get("baseline", {}) if args.method in BASELINES else {},
         {k: getattr(wm_cfg, k) for k in TRAIN_KEY_FIELDS},
         {"root": anonymise_path(data_root), "seed": int(data_seed),
