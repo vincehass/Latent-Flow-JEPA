@@ -18,6 +18,7 @@ import pathlib
 import pytest
 import yaml
 
+from latentflow.baselines import BASELINES
 from latentflow.utils.selected_wm import scope_selection_to_inherits
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -31,7 +32,9 @@ SELECTION = (
     "world_model.info_lambda=1.0",
     "world_model.info_sigma=0.1",
 )
-EXTERNAL = ("hwm", "sigreg_wm", "pldm", "latdiff", "dino_wm")
+# Imported, not hand-written, so a baseline added later is covered without anyone remembering
+# to add it here. VERIFY report 048 note 3.
+EXTERNAL = BASELINES
 
 
 def _cfg(name: str) -> dict:
@@ -138,3 +141,60 @@ def test_run_py_scopes_before_it_applies():
     apply_at = src.index("for item in scoped_overrides:")
     assert scope_at < apply_at
     assert "for item in wm_selection.overrides:\n                apply_override" not in src
+
+
+@pytest.mark.parametrize("name", EXTERNAL)
+def test_every_external_baseline_config_says_it_is_external(name):
+    """The fatal case keys on `method.external`, so the flag itself must be pinned.
+
+    VERIFY report 048 note 3: all five configs carry it today, but only DINO-WM's was asserted
+    anywhere. A baseline added to `BASELINES` whose config omits the flag falls through to the LF
+    path and inherits all five keys in silence -- the exact failure the fatal case exists to stop,
+    reached by forgetting a different line. Verified by stripping the flag from `sigreg_wm.yaml`:
+    all five selected keys apply, `info_lambda` among them, with `scoped: False`.
+    """
+    assert _cfg(name)["method"]["external"] is True
+
+
+def test_the_test_list_is_the_real_baseline_list():
+    """If `BASELINES` grows, these tests must grow with it rather than silently not."""
+    assert tuple(EXTERNAL) == BASELINES
+    assert set(EXTERNAL) == {p.stem for p in CONFIGS.glob("*.yaml")
+                             if (yaml.safe_load(p.read_text()).get("method") or {}).get("external")}
+
+
+def test_the_cache_miss_refusal_exempts_a_baseline_and_still_stops_an_lf_sweep():
+    """D-67, instruction 028 §1, on VERIFY report 048 note 1.
+
+    With the scoping in place a baseline tuning run gets past `info_sigma` and dies four lines
+    later at D-45's cache-miss refusal, which is right for an LF planner sweep -- budgeted at 0
+    trainings and 20 hits -- and wrong for an external baseline, where a miss is certain by
+    construction: `model_class` returns the baseline's own class and `world_model_spec` hashes the
+    `baseline` block, so no `--phase1-only` sweep of ours has ever cached the entry it asks for.
+
+    Checked on the source, because reaching the guard itself needs a dataset and a selection. The
+    two properties: the exemption is by `BASELINES` membership, and the guard still fires without
+    it.
+    """
+    src = (ROOT / "scripts/run.py").read_text()
+    assert "baseline_trains_its_own = args.method in BASELINES" in src
+    guard = src[src.index("baseline_trains_its_own = args.method in BASELINES"):]
+    guard = guard[:guard.index("raise SystemExit")]
+    assert "not baseline_trains_its_own" in guard
+    assert "wm_selection is not None and cached is None" in guard
+    # The spec seed stays the run's own for a baseline, so a stored entry describes its own weights.
+    assert "if args.method not in BASELINES:\n                wm_spec_seed" in src
+
+
+def test_the_baseline_exemption_is_not_the_allow_flag():
+    """`--allow-wm-train-on-planner-sweep` would cost a DEVIATIONS entry that is not a deviation.
+
+    VERIFY report 048 note 2: a baseline paying phase 1 per configuration is what a baseline is
+    supposed to do, so recording it as a deviation would put a false admission in the paper's
+    deviation list. The exemption must therefore be unconditional on that flag.
+    """
+    src = (ROOT / "scripts/run.py").read_text()
+    guard = src[src.index("baseline_trains_its_own = args.method in BASELINES"):]
+    guard = guard[:guard.index("raise SystemExit")]
+    assert "allow_wm_train_on_planner_sweep" in guard, "the flag still governs the LF path"
+    assert guard.index("not baseline_trains_its_own") < guard.index("allow_wm_train_on_planner_sweep")
