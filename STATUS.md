@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-17_025_instruction.md` (D-65: one more eta, then the grid closes; VERIFY 047 showed branch (c) measured the grid, not the term)
+Latest instruction: `reports/orchestrator/2026-12-17_026_instruction.md` (order of work to 3 Jan; ESC-013 marked closed; items 5, 6, 8, 9, 12 run in parallel with the world-model question)
