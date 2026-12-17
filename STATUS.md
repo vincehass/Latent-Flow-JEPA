@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-17_026_instruction.md` (order of work to 3 Jan; ESC-013 marked closed; items 5, 6, 8, 9, 12 run in parallel with the world-model question)
+Latest instruction: `reports/orchestrator/2026-12-17_027_instruction.md` (effective rank is not rank; D-66 the exact linear ceiling; ESC-013's refusal is unbuilt and blocks items 3-4)
