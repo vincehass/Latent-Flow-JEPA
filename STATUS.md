@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-17_024_instruction.md` (D-64 branch (c) accepted, nothing selected; §2.1's PCA ceiling is the one measurement still missing before Vincent decides)
+Latest instruction: `reports/orchestrator/2026-12-17_025_instruction.md` (D-65: one more eta, then the grid closes; VERIFY 047 showed branch (c) measured the grid, not the term)
