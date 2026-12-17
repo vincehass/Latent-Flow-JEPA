@@ -18,6 +18,15 @@ world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
   info_lambda: 0.0
   ema: 0.996
   variance_head: false
+world_model_inherits:       # ESC-013 option (c), instruction 018 2 / 027 3.
+  # Only the selected keys THIS objective reads. Verified against latentflow/baselines/hwm.py.
+  - decoder_weight_eta       # loss() line ~203: `+ cfg.decoder_weight_eta * decoder`
+  - ema                      # loss() reads target_encode(); no ema_update override, so the
+                             # parent's uses cfg.ema (world_model.py line ~276)
+  # NOT inherited, and why:
+  #   vc_gamma    -- no VICReg term in this loss; App. A.4 applies it to the Maze low level, via PLDM
+  #   info_lambda -- the intervention-information term is ours
+  #   info_sigma  -- likewise ours; not declared in the block above at all
 baseline:
   # App. A.4: the Maze macro-action is 8-D; Sec. 3.1: Franka's is 4-D.
   macro_dim: 8

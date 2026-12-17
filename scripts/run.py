@@ -80,6 +80,7 @@ from latentflow.utils.seed import derive_seed, seed_everything
 from latentflow.utils.selected_wm import (
     load_world_model_selection,
     refuse_hand_typed_world_model_overrides,
+    scope_selection_to_inherits,
 )
 from latentflow.utils.tuning import (
     PLANNER_SELECTION,
@@ -569,7 +570,16 @@ def main() -> None:
                     f"part of the selected phase-1 configuration. The selection would overwrite "
                     f"it and the run would not be the one that was typed. Remove it, or re-run "
                     f"the world-model sweep.")
-            for item in wm_selection.overrides:
+            # ESC-013 / instruction 027 3: scope the selection to the keys this method's
+            # objective uses BEFORE applying any of it. The order matters and is tested: the
+            # overrides apply in sequence, so an unscoped loop sets world_model.info_lambda on a
+            # baseline before the info_sigma key further down raises anything.
+            scoped_overrides, inherit_record = scope_selection_to_inherits(
+                cfg, args.method, wm_selection.overrides)
+            if inherit_record.get("withheld"):
+                print(f"[run] {args.method} inherits {inherit_record['inherits']}; withheld "
+                      f"{inherit_record['withheld']} (ESC-013 option (c))")
+            for item in scoped_overrides:
                 apply_override(cfg, item)
             # The seed in the world-model cache key is the SELECTED model's, not this planner
             # configuration's 100+j. Keyed on 100+j every configuration misses and retrains:
@@ -582,7 +592,8 @@ def main() -> None:
             tune_record["world_model_selection"] = {
                 "source": wm_selection.source, "config_index": wm_selection.config_index,
                 "seed": wm_selection.seed, "metric": wm_selection.metric,
-                "value": wm_selection.value, "overrides": list(wm_selection.overrides)}
+                "value": wm_selection.value, "overrides": list(wm_selection.overrides),
+                "inheritance": inherit_record}
 
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
     # Instruction 016 §3. SIGUSR1 arrives 60 s before Slurm's kill (`--signal=B:USR1@60`); the

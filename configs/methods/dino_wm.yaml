@@ -26,6 +26,15 @@ world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml, as for e
   ema: 0.0                  # no EMA target -- a frozen encoder cannot drift from itself.
                             # `DINOWMWorldModel.ema_update` is a no-op, so this value is inert.
   variance_head: false
+world_model_inherits: []    # ESC-013 option (c), instruction 018 2 / 027 3.
+  # Deliberately EMPTY, which is not the same as absent: this objective reads NONE of the five
+  # keys the world-model sweep selects over. Verified against latentflow/baselines/dino_wm.py.
+  #   decoder_weight_eta -- loss() line ~181 is `total = pred + readout`, with no coefficient on
+  #                         the read-out at all, so cfg.decoder_weight_eta is inert here
+  #   ema         -- ema_update is a no-op; a frozen encoder cannot drift from itself
+  #   vc_gamma    -- no variance-covariance regulariser
+  #   info_lambda -- no InfoNCE; and the intervention-information term is ours
+  #   info_sigma  -- likewise ours; not declared in the block above at all
 baseline:
   # Which representation the dynamics are learned against. The paper's answer is "frozen DINOv2",
   # which has no analogue at our encoder size, so the two readings below are both available and
