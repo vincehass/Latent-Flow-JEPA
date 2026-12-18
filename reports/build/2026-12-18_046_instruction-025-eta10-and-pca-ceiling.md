@@ -219,6 +219,15 @@ neighbour's rate:
 | **tuning, 4 external baselines (phase 1 per configuration)** | **68** | **68** | **13.86** | **measured** |
 | **GRN-500 total** | **211** | **138** | **50.64** | |
 
+**Every rate here was measured on LUMI and the projection assumes LUMI throughout, so the arithmetic
+stands — but moving any item to another cluster invalidates that item's cached-hit rows**, because
+`world_model_spec` keys on `device_type` and `torch_version` (deliberately: `wm_cache.py:75-78`) and
+on a file hash of the data shards, which is not reproducible across zlib builds (D-74, after VERIFY
+052 note 1). The row above that this bites is *tuning, 5 LF methods' planners (cache hits)* — 33
+runs priced at 0 world models and 2.65 GPU-h. Run those on Fir instead of LUMI and they are 33
+misses, not 33 hits, and the row is re-priced at the full phase-1 rate rather than the planner rate.
+Added 2026-12-18 per instruction 031 §2.3.
+
 ### 5.3 D-67's line, which instruction 028 §8 note 3 requires explicitly
 
 Note 3's concern is that D-67 makes a baseline pay phase 1 **per configuration**, "in GPU-hours
