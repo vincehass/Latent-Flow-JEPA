@@ -130,3 +130,92 @@ def test_a_numpy_log_reward_is_accepted():
     scorer = tilted_log_reward_fn(lambda p: _log_r(p).numpy(), beta=1.0,
                                   log_p0=_log_p0(), beta0=0.5)
     assert scorer(plans).shape == (plans.shape[0],)
+
+
+# ------------------------------------- the wiring: the prior reaching the three builders (item 9)
+#
+# `latentflow/planners/interface.py` is where E3's prior meets each planner. Three properties
+# matter, and the first is the one that protects everything already measured.
+
+def test_beta0_zero_returns_the_scorer_itself_not_a_wrapper():
+    """A run with no prior must be bit-identical to one built before E3 existed, not merely equal.
+
+    `tab:grn` and `tab:cipe` are already measured with `beta0 = 0`, so the no-prior path must not
+    acquire a tensor conversion, a dtype promotion or a device move that it did not have before.
+    Identity of the object is the strongest available statement of that.
+    """
+    from latentflow.planners.interface import _tilt
+
+    def scorer(plans):
+        return _log_r(plans)
+
+    assert _tilt(scorer, object(), None, 16.0, 0.0) is scorer
+
+
+def test_a_prior_with_beta0_zero_is_still_the_untilted_scorer():
+    """E3's own first column: the prior is loaded and its strength is zero."""
+    from latentflow.planners.interface import _tilt
+
+    plans = _plans()
+    tilted = _tilt(_log_r, object(), lambda _ep: _log_p0(), 16.0, 0.0)
+    assert torch.allclose(tilted(plans), tempered_log_reward(_log_r(plans), 16.0))
+
+
+def test_the_prior_is_asked_for_once_per_episode_not_once_per_candidate():
+    """The spec computes P0 once per episode from (o_0, x*); a per-call lookup would be 8B of
+    transformer per CEM iteration."""
+    from latentflow.planners.interface import _tilt
+
+    calls = []
+
+    def prior_fn(ep):
+        calls.append(ep)
+        return _log_p0()
+
+    episode = object()
+    tilted = _tilt(_log_r, episode, prior_fn, 16.0, 1.0)
+    for _ in range(5):
+        tilted(_plans())
+    assert calls == [episode], "the prior was rebuilt per scoring call"
+
+
+def test_the_three_builders_take_the_same_prior_arguments():
+    """Equal treatment: one spelling of the prior across the planners, not three."""
+    import inspect
+
+    from latentflow.planners.interface import cem_plan_fn, gfn_plan_fn, shoot_plan_fn
+
+    for fn in (cem_plan_fn, shoot_plan_fn, gfn_plan_fn):
+        params = inspect.signature(fn).parameters
+        for name in ("prior_fn", "beta0", "beta"):
+            assert name in params, f"{fn.__name__} is missing {name}"
+        assert params["beta0"].default == 0.0, f"{fn.__name__} must default to no prior"
+
+
+def test_the_non_annealing_planners_weight_the_prior_as_lf_gfn_does():
+    """`beta` defaults to BETA_END, not 1.0, so `beta0` means one thing across E3's table.
+
+    CEM and Shoot rank, so `beta` cannot change which plan they return — the only thing it controls
+    is `beta0 / beta`, the prior's weight relative to the reward. LF-GFN finishes training at
+    `beta_end`, so a default of 1.0 would give these two planners 16x the prior weight LF-GFN has.
+    """
+    import inspect
+
+    from latentflow.planners.gfn import BETA_END
+    from latentflow.planners.interface import cem_plan_fn, gfn_plan_fn, shoot_plan_fn
+
+    for fn in (cem_plan_fn, shoot_plan_fn, gfn_plan_fn):
+        assert inspect.signature(fn).parameters["beta"].default == BETA_END
+
+
+def test_fit_amortised_gfn_forwards_the_prior_rather_than_applying_it():
+    """`train_tb` tilts at the ANNEALED beta; pre-tilting at a fixed beta would be a different
+    objective, with the prior's weight drifting as beta goes 1 -> 16."""
+    import inspect
+
+    from latentflow.planners.interface import fit_amortised_gfn
+
+    assert "log_prior_fn" in inspect.signature(fit_amortised_gfn).parameters
+    src = inspect.getsource(fit_amortised_gfn)
+    assert "log_prior_fn=log_prior_fn" in src, "the prior is not forwarded to train_tb"
+    assert "tilted_log_reward_fn" not in src, "the GFN path must not tilt twice"
