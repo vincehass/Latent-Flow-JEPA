@@ -108,33 +108,43 @@
     }
   },
   "config_hash": "f43b40969dab",
-  "created": "2026-12-18T04:49:00+0200",
+  "created": "2026-12-18T18:17:37+0200",
   "device": "cpu",
   "experiment": "esc016_decoder_ceiling/eta0",
   "extra": {
     "fitted_on": "the rows it scores, without an intercept, as D has no bias",
+    "provenance": {
+      "n_shards": 24,
+      "shard_split_sha256_values": [
+        "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
+      ],
+      "shards_without_split_sha256": 0,
+      "shards_without_split_sha256_names": [],
+      "split_sha256_applied": "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
+    },
     "source_record": "results/_smoke/main1_tune/GRN-500/world_model/seed_119.json",
+    "split_file": "data/splits/grn500_compositional.npz",
     "wm_cache_key": "f87e760972a0c64277c205d98ae4c4c2"
   },
   "git_dirty": false,
-  "git_sha": "0a65cf7ec3d64155fbb21e2aa4d3496070ec8f73",
-  "host": "uan01",
+  "git_sha": "4b8bb4036534eaf38128f448b62fd68abbc0ae91",
+  "host": "uan02",
   "index_kind": "seed",
   "method": "decoder_ceiling",
   "metrics": {
     "code_width": 128,
-    "decoder_r2_exact": 0.3515110443423577,
-    "decoder_r2_recomputed": 0.25417245238947994,
+    "decoder_r2_exact": 0.3512273562068774,
+    "decoder_r2_recomputed": 0.2504362042020809,
     "decoder_r2_recorded": 0.2504362511638295,
     "graph_seed": 100,
     "n_genes": 500,
     "n_rows": 5000,
-    "read_out_headroom": 0.09733859195287775,
-    "recompute_drift": 0.0037362012256504373
+    "read_out_headroom": 0.10079115200479649,
+    "recompute_drift": -4.696174860097102e-08
   },
   "seed": 119,
   "slurm_array_task_id": null,
   "slurm_job_id": null,
   "task": "GRN-500",
-  "wall_time_s": 3.521017074584961
+  "wall_time_s": 2.6894829273223877
 }

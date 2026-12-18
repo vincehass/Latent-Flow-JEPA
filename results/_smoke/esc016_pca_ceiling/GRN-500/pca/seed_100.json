@@ -8,38 +8,48 @@
         43,
         128
       ],
-      "n_val": 5000
+      "n_val": 5000,
+      "split_file": "data/splits/grn500_compositional.npz"
+    },
+    "provenance": {
+      "n_shards": 24,
+      "shard_split_sha256_values": [
+        "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
+      ],
+      "shards_without_split_sha256": 0,
+      "shards_without_split_sha256_names": [],
+      "split_sha256_applied": "666156d2a8ba21c74163e5c55322d1be2b1b2385276d8f0683a18dea4ca2ec07"
     },
     "task": {
       "n_genes": 500,
       "name": "grn500"
     }
   },
-  "config_hash": "0e022001f025",
-  "created": "2026-12-17T19:29:05-0700",
+  "config_hash": "c41eb2c2886f",
+  "created": "2026-12-18T18:18:44+0200",
   "device": "cpu",
   "experiment": "esc016_pca_ceiling",
   "git_dirty": false,
-  "git_sha": "d40bed69557c267fcf034525204c30c2091bb945",
-  "host": "fc30563",
+  "git_sha": "4b8bb4036534eaf38128f448b62fd68abbc0ae91",
+  "host": "uan02",
   "index_kind": "seed",
   "method": "pca",
   "metrics": {
     "pca_components_for_0.5": 93,
-    "pca_components_for_0.9": 325,
+    "pca_components_for_0.9": 324,
     "pca_components_for_0.99": 460,
-    "pca_explained_variance_k128": 0.5984084839966084,
-    "pca_explained_variance_k2": 0.030213451527909604,
-    "pca_explained_variance_k43": 0.31294326680019097,
+    "pca_explained_variance_k128": 0.5988706391740146,
+    "pca_explained_variance_k2": 0.029230610969989086,
+    "pca_explained_variance_k43": 0.3136859662050087,
     "pca_n_genes": 500,
     "pca_n_rows": 5000,
-    "pca_r2_k128": 0.5984084839966086,
-    "pca_r2_k2": 0.03021345152790944,
-    "pca_r2_k43": 0.3129432668001909
+    "pca_r2_k128": 0.5988706391740147,
+    "pca_r2_k2": 0.029230610969988913,
+    "pca_r2_k43": 0.31368596620500877
   },
   "seed": 100,
   "slurm_array_task_id": null,
-  "slurm_job_id": "11432177",
+  "slurm_job_id": null,
   "task": "GRN-500",
-  "wall_time_s": 4.88124942779541
+  "wall_time_s": 4.422568082809448
 }

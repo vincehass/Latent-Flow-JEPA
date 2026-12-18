@@ -133,18 +133,27 @@ What changes, and what does not:
 
 ## 4. §2.1 — the rank-k ceiling, read as instruction 027 §1 corrects it
 
-Ran on **Fir**, job `11432177`, clean tree at `d40bed695`, `device: cpu`, 4.9 s, `check_record`
-passes. 5,000 validation rows × 500 genes at graph seed 100, PCA fitted on the rows it reconstructs
-(deliberate — that is what makes it a ceiling rather than a generalisation score).
+**Re-run 2026-12-18 on the runs' own validation split** (instruction 030 §4, after VERIFY 051).
+LUMI login node `uan02`, clean tree at `4b8bb403`, `device: cpu`, 4.4 s, `check_record` passes.
+5,000 validation rows × 500 genes at graph seed 100, PCA fitted on the rows it reconstructs
+(deliberate — that is what makes it a ceiling rather than a generalisation score). The record now
+carries `config.provenance.split_sha256_applied = 666156d2a8ba…`, so it says on its face which split
+produced it.
 
-| k | what k was chosen as | R² |
-|---|---|---|
-| 2 | where the η = 0.1 runs' `val_target_effective_rank` sits (2.12–2.27) | **0.030213** |
-| 43 | configuration 7's `val_target_effective_rank` (43.00, report 035) | **0.312943** |
-| 128 | the latent's full width | **0.598408** |
+| k | what k was chosen as | R² | first run, wrong rows |
+|---|---|---|---|
+| 2 | where the η = 0.1 runs' `val_target_effective_rank` sits (2.12–2.27) | **0.029231** | 0.030213 |
+| 43 | configuration 7's `val_target_effective_rank` (43.00, report 035) | **0.313686** | 0.312943 |
+| 128 | the latent's full width | **0.598871** | 0.598408 |
 
-`x_T`'s spectrum, the same run: **93** components for 50 % of the variance, **325** for 90 %, **460
+`x_T`'s spectrum, the same run: **93** components for 50 % of the variance, **324** for 90 %, **460
 of 500** for 99 %.
+
+The shift here is small and unsigned — +0.0005 at k = 128, −0.001 at k = 2 — which is what §3 of
+VERIFY 051 predicted for this row: PCA is fitted on the rows it reconstructs either way, so changing
+*which* 5,000 profiles makes it a statement about a different 5,000 rather than a contaminated one.
+The reason to re-run it was not the figure but §7.3's ratios, which divide one measurement by the
+other and must be taken on one row set.
 
 ### 4.1 Instruction 027 §1 withdrew the reading I would otherwise have applied
 
@@ -166,10 +175,10 @@ bias, so the k = 128 figure is **slightly generous** as a ceiling for `D`.
 
 ### 4.2 What the hard row does say
 
-**A 128-wide linear read-out of this data tops out at 0.5984** (slightly less, per the caveat).
+**A 128-wide linear read-out of this data tops out at 0.5989** (slightly less, per the caveat).
 
 * The pre-registered **0.5 floor is attainable** — it is not impossible by construction, which was
-  worth establishing. But it sits at **83.6 %** of the hard ceiling, with ≈ 0.098 of headroom above
+  worth establishing. But it sits at **83.5 %** of the hard ceiling, with ≈ 0.099 of headroom above
   it, and less than that once the mean-for-free caveat is applied. The floor was set close to what
   the architecture's own width allows at all.
 * **The best figure any run has reached, 0.4374** (η = 1, configuration 19, §2), is **73.1 %** of that
@@ -328,39 +337,58 @@ jointly with four other terms, and `r2_of` holds `SS_tot` fixed, so maximising `
 linear maps **is** minimising `‖x − yW‖²`, which `lstsq` solves exactly. `scripts/decoder_ceiling.py`
 computes that optimum, without an intercept because `D` has none.
 
-All twelve checkpoints survived, so this ran over the **whole** grid rather than §2's three points.
-Twelve records, `check_record` all pass, one `git_sha` (`0a65cf7ec`), `git_dirty: false`, `device:
-cpu`, ~3.5 s each — **0.0117 CPU-h for the whole table**.
+**Re-run 2026-12-18 on the runs' own validation split** (instruction 030 §4, after VERIFY 051 —
+the first pass scored ~75 % training rows). All twelve checkpoints survived, so this ran over the
+**whole** grid rather than §2's three points. Twelve records, `check_record` all pass, one `git_sha`
+(`4b8bb403`), `git_dirty: false`, `device: cpu`, LUMI login node `uan02`, 1.7–2.7 s each —
+**0.0082 CPU-h for the whole table**. Every record carries
+`extra.provenance.split_sha256_applied = 666156d2a8ba…` and `extra.split_file`, which is what was
+missing the first time: nothing in the committed evidence said which split produced which number.
 
-| η | cfg | recorded `D` | re-scored `D` | **exact `W*`** | read-out headroom |
-|---|---|---|---|---|---|
-| 0 | 7 | 0.280023 | 0.282005 | **0.366385** | +0.0844 |
-| 0 | 16 | 0.224791 | 0.226663 | **0.320784** | +0.0941 |
-| 0 | 19 | 0.250436 | 0.254172 | **0.351511** | +0.0973 |
-| 0.1 | 7 | 0.295966 | 0.298569 | **0.416348** | +0.1178 |
-| 0.1 | 16 | 0.278654 | 0.281403 | **0.403188** | +0.1218 |
-| 0.1 | 19 | 0.369159 | 0.372208 | **0.443835** | +0.0716 |
-| 1.0 | 7 | 0.418899 | 0.422495 | **0.482210** | +0.0597 |
-| 1.0 | 16 | 0.401848 | 0.405702 | **0.461040** | +0.0553 |
-| 1.0 | 19 | 0.437393 | 0.440396 | **0.495748** | +0.0554 |
-| 10 | 7 | 0.432028 | 0.435674 | **0.493009** | +0.0573 |
-| 10 | 16 | 0.417275 | 0.421093 | **0.477485** | +0.0564 |
-| 10 | 19 | 0.434804 | 0.437780 | **0.498140** | +0.0604 |
+| η | cfg | recorded `D` | re-scored `D` | **exact `W\*`** | read-out headroom | first run's exact |
+|---|---|---|---|---|---|---|
+| 0 | 7 | 0.280023 | 0.280023 | **0.367694** | +0.0877 | 0.366385 |
+| 0 | 16 | 0.224791 | 0.224791 | **0.322900** | +0.0981 | 0.320784 |
+| 0 | 19 | 0.250436 | 0.250436 | **0.351227** | +0.1008 | 0.351511 |
+| 0.1 | 7 | 0.295966 | 0.295966 | **0.414610** | +0.1186 | 0.416348 |
+| 0.1 | 16 | 0.278654 | 0.278654 | **0.402132** | +0.1235 | 0.403188 |
+| 0.1 | 19 | 0.369159 | 0.369159 | **0.442393** | +0.0732 | 0.443835 |
+| 1.0 | 7 | 0.418899 | 0.418899 | **0.480585** | +0.0617 | 0.482210 |
+| 1.0 | 16 | 0.401848 | 0.401848 | **0.459100** | +0.0573 | 0.461040 |
+| 1.0 | 19 | 0.437393 | 0.437393 | **0.494151** | +0.0568 | 0.495748 |
+| 10 | 7 | 0.432028 | 0.432028 | **0.490914** | +0.0589 | 0.493009 |
+| 10 | 16 | 0.417275 | 0.417275 | **0.475466** | +0.0582 | 0.477485 |
+| 10 | 19 | 0.434804 | 0.434804 | **0.496712** | +0.0619 | 0.498140 |
+
+**The `recorded` and `re-scored` columns are now the same column**, and that is the acceptance test
+instruction 030 §4.3 set: same weights on same rows must reproduce. `recompute_drift` is **0.0 in
+eight of twelve and −4.70e-08 in the other four**, against 0.0019–0.0039 before — so the drift §7.4
+could not explain was the split, exactly as VERIFY diagnosed, and nothing else survives it.
 
 ### 7.1 The finding
 
 **Not one of the twelve codes supports the 0.5 floor, even with a perfect linear read-out.** The best
-exact ceiling anywhere is **0.498140** (η = 10, configuration 19) — short of the floor by **0.00186**.
+exact ceiling anywhere is **0.496712** (η = 10, configuration 19) — short of the floor by
+**0.003288**.
+
+*This replaces the withdrawn figure.* §7.1 first reported the best ceiling as 0.498140, "short of the
+floor by **0.00186**", and instruction 030 §2 withdrew that margin because it was smaller than the
+contamination in the same measurement. The corrected margin is **0.003288**, now comfortably larger
+than the 4.7e-08 that remains, so the claim rests on something again. VERIFY predicted the exact
+ceiling would move **down** to ≈ 0.495 and the direction is right in 10 of 12 cells; the two
+exceptions are η = 0 at configurations 7 and 16, which moved **up** by +0.0013 and +0.0021. Worth
+stating rather than smoothing: the contamination biased the measurement systematically in direction
+but not uniformly cell by cell, and the two codes it favoured least are the two weakest in the grid.
 
 Against instruction 027 §2's three pre-named outcomes, the answer is "well above 0.28" **and** the
 floor is still out of reach, which §2 did not anticipate as a single case and which is more
 informative than either branch alone:
 
 * **There is real read-out headroom**, so "the joint objective fails to extract what the code holds"
-  is *partly* true: at η = 0 a perfectly fitted `D` would score 0.3664 where the trained one scores
-  0.2820, a gain of +0.0844 for free. D-18's SGD read-out is leaving something on the table.
+  is *partly* true: at η = 0 a perfectly fitted `D` would score 0.3677 where the trained one scores
+  0.2800, a gain of +0.0877 for free. D-18's SGD read-out is leaving something on the table.
 * **Closing all of it still misses the floor.** That is the decisive part. Even granting every run
-  its optimal decoder, the grid tops out at 0.4981. **So no fix to how `D` is fitted can clear
+  its optimal decoder, the grid tops out at 0.4967. **So no fix to how `D` is fitted can clear
   D-53(b)'s floor** — and that is the half of ESC-016 that would have been ORCHESTRATOR's.
 * **The code is therefore the binding limit**, which makes the live candidates the ones that shape
   the code — `vc_gamma`, the EMA, the partition — and instruction 026 §2 makes those **Vincent's
@@ -369,42 +397,54 @@ informative than either branch alone:
 ### 7.2 Two refinements this adds to §2 and §4
 
 * **The ceiling does not turn over, although the fitted read-out does.** η 1 → 10 raises the exact
-  ceiling in 3 of 3 (+0.0108, +0.0164, +0.0024) while the *fitted* decodability moved +0.013 / +0.015
+  ceiling in 3 of 3 (+0.0103, +0.0164, +0.0026) while the *fitted* decodability moved +0.013 / +0.015
   / −0.003 and the rollout, both ranks and the end-point loss all moved the wrong way (§2). So the
   precise statement is: **more decoder weight keeps making the code marginally more linearly
   readable, at a rate that has collapsed to near nothing, while degrading everything else.** §2's
   "turns over" is right about the read-outs it names and about the best figure anywhere; it is not
   true of the code's own linear readability, and this report should not be read as claiming it is.
-* **The headroom shrinks as η rises** — 0.084–0.097 at η = 0, 0.055–0.060 at η = 1 and 10. The term
+* **The headroom shrinks as η rises** — 0.088–0.101 at η = 0, 0.057–0.062 at η = 1 and 10. The term
   is doing exactly what it was added to do, closing the gap between `D` and the best `D` there is.
   The trouble is the ceiling it converges to.
 
 ### 7.3 Against the PCA row, which measures something else
 
-§4's hard k = 128 row says a 128-wide linear read-out of **this data** tops out at 0.5984. The best
-**code** in the grid admits 0.4981, or **83.2 %** of that. The pre-registered floor sits at **83.6 %**
-of it. So the floor is, to within a fifth of a percentage point, exactly where the best code in the
-grid already reaches — and the ≈ 0.10 between 0.4981 and 0.5984 is the margin a *better code*, rather
-than a better read-out, could still recover.
+§4's hard k = 128 row says a 128-wide linear read-out of **this data** tops out at 0.5989. The best
+**code** in the grid admits 0.4967, or **82.9 %** of that. The pre-registered floor sits at **83.5 %**
+of it. **Both figures are now measured on the same 5,000 rows**, which they were not before:
+instruction 030 §2 withdrew this ratio for that reason, and it is reinstated here rather than
+carried over. The floor is, to within six tenths of a percentage point, where the best code in the
+grid already reaches — and the ≈ 0.102 between 0.4967 and 0.5989 is the margin a *better code*,
+rather than a better read-out, could still recover. The best *fitted* read-out, 0.4374, is
+**73.0 %** of the ceiling on the same rows.
 
 ### 7.4 What I checked, including what did not come out clean
 
-* **The re-scored figure is not the recorded figure.** `D` re-scored here lands 0.0019–0.0037 **above**
-  what each record reports, in the same direction in all twelve. That is a small systematic
-  difference, not noise, and it is almost certainly the row set: this script takes
-  `eval_index(len(val))` over a `max_examples=5000` validation split, and a run's `latent_health`
-  takes its own `batch_size`/`n_batches` truncation. **It does not affect the finding** — the
-  comparison that matters, exact against re-scored, is computed on identical rows within each
-  invocation — but it is reported rather than buried, and the record carries it as
-  `recompute_drift`. Both figures are in every record so a reader can see the size of it.
+* **The re-scored figure now IS the recorded figure**, to 4.7e-08. This bullet first said the
+  re-scored `D` landed 0.0019–0.0037 above each record "in the same direction in all twelve",
+  called that "a small systematic difference, not noise", and attributed it to a `batch_size` /
+  `n_batches` truncation against `eval_index(len(val))`. **That explanation was wrong and checkable,
+  and VERIFY 051 checked it**: the runs record `n_val_examples: 5000`, `latent_health` is called
+  with `batch_size` 256 and `eval_batches` 20 so it scores `min(5000, 5120)` = all 5,000, and
+  `eval_index(5000, 256, 20)` returns those same 5,000 in the same order. Count and order agreed
+  exactly, so the difference could only be **which** 5,000 — and it was: the script loaded
+  `"validation"` with no `split_file` while every run it ceilings is loaded with one, which put
+  ~3,750 of its 5,000 rows inside the run's training set. The right reading of "the same direction
+  in all twelve" was one observation repeated, since the twelve share one contaminated row set, not
+  twelve independent confirmations — and I wrote the opposite. With the split passed, the drift is
+  0.0 in eight cells and −4.70e-08 in four, which is float32 accumulation order and nothing else.
 * The exact figure is never below the re-scored one, in any of the twelve, as it must not be.
 * `load_state_dict(strict=True)` passed for all twelve, so the architecture rebuilt from each record
   is the architecture its checkpoint holds.
-* **The §2.1 ceiling reproduced on two platforms.** LUMI's job `24595325_100` had in fact
-  COMPLETED in 16 s before my `scancel` reached it, so the same measurement exists from Fir and from
-  LUMI, both clean at `d40bed695`, both `device: cpu`: all eleven metrics agree to **1e-12**
-  (`pca_r2_k128` 0.5984084839966086 against 0.5984084839966085). Two CPU architectures, one answer.
-  Only Fir's record is committed, since the paths are the same; the agreement is recorded here.
+* **The §2.1 ceiling reproduced on two platforms** — on the *first* row set. LUMI's job
+  `24595325_100` had in fact COMPLETED in 16 s before my `scancel` reached it, so that measurement
+  exists from Fir and from LUMI, both clean at `d40bed695`, both `device: cpu`: all eleven metrics
+  agreed to **1e-12** (`pca_r2_k128` 0.5984084839966086 against 0.5984084839966085). Two CPU
+  architectures, one answer. **What that cross-check established was reproducibility, not
+  correctness** — both platforms loaded the same wrong rows, so they agreed on a figure neither
+  should have produced. It is left in the record because the reproducibility claim still holds and
+  because it is a clean example of two independent runs agreeing and both being wrong about which
+  rows they scored. The committed k = 128 figure is now the re-run's 0.598871, from `uan02` alone.
 
 ## 8. Flagged, not changed
 
