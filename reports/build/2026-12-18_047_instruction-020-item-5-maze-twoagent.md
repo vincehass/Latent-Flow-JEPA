@@ -8,11 +8,11 @@ branch: build/020-5-maze-twoagent
 pr: ""
 commit: b37e044
 instruction: reports/orchestrator/2026-12-17_026_instruction.md
-tests: "1668 passed, 4 deselected in 518.73s"
+tests: "1670 passed, 4 deselected (full suite re-run after §4a)"
 fir_job_ids: []
 gpu_hours_requested: 0
 gpu_hours_used: 0
-cpu_hours_used: 0.004
+cpu_hours_used: 0.012
 budget_item: "Main-3"
 results_written: []
 deviations: []
@@ -158,6 +158,68 @@ Two things I will **not** decide for it, and will ask about rather than guess:
    (`tab:twoagent`)". One of those is wrong and I have not touched either.
 
 Also unblocked and M1-only: **E5's coordination game**, whose NashConv is exact and needs no task.
+
+## 4a. GRN-500-2A, measured rather than assumed (added after §4 was written)
+
+§4 said I would ask about GRN-500-2A rather than guess. Two of the three things I would have asked
+turned out to be answerable by measurement, so I measured them; the third is now a priced go/no-go
+rather than an open question.
+
+**One horn of the action-space question falls away.** `scripts/fig_e5.py:64`'s `[501, 501]` is
+inside its `--self-test` generator, which the docstring marks "**This is not data**" and whose figure
+carries a SYNTHETIC stamp. It is a plausible-looking number for a synthetic figure and carries no
+authority on the task spec. The appendix sentence is the authority: "GRN-500-2A splits the genes
+1-250 / 251-500 between two agents", i.e. **no-op plus 250 genes = 251 choices per agent**, which is
+also exactly what `sample_uniform_plan` draws. What is left is a representation question —
+`(251, 251)` with a local→global map, versus `(501, 501)` with the partition enforced by a mask —
+and only the first makes an out-of-partition action *unrepresentable*. I have not implemented either:
+it sets the world-model cache key, so a reversal costs phase 1 for 10 seeds × 9 methods, and it is
+cheap to settle before that and expensive after.
+
+**The dynamics need no ruling at all.** `rollout_plan` flattens its plan, so a two-agent plan of
+horizon 5 applies the two moves at step *t* in sequence with a full 1,000-micro-step relaxation
+between them — **10 `integrate()` calls, not 5** (counted, not inferred). That could have been a
+specification gap: it makes the game sequential rather than simultaneous, and NashConv is defined for
+simultaneous moves. It is not one, because D-47 already ruled on exactly this property. Measured at
+the real settings (500 genes, 1,000 micro-steps, 32 cells, 3 plans, common graph and start pool):
+
+| | |
+|---|---|
+| ‖flattened − simultaneous‖ | 17.27, 16.26, 16.48 |
+| CLE noise floor, same schedule twice | 17.34, 16.81, 17.48 |
+| ratio | 0.996, 0.967, 0.943 — **mean 0.97, max 1.00** |
+
+The schedule effect is **not separable from the noise**: re-drawing the CLE noise moves `x_T` as far
+as changing the schedule does. Stated honestly, this bounds the effect above by about one noise
+floor rather than showing it is zero — which is all that is needed, and is what ESC-010's "order
+effect is 0.1–1.2 % of the noise floor" already implied. **The existing `rollout_plan` is correct for
+GRN-500-2A and no new environment code is needed.** Two tests pin the exact half of this (the 5-vs-10
+integration count, and that flattening loses no intervention because knockouts are a persisting set).
+
+**What it costs, which was in no table.** The 2× integration count is the whole of 2A's data cost, and
+nobody had priced it. From the measured single-agent basis — 3.6054 CPU-s per plan over 200 array
+tasks at 5 integrations, so 0.72108 per integration, with the 39.33 CPU-s per-task graph and
+start-state pool counted separately and **not** doubling:
+
+| | |
+|---|---|
+| per 2A plan | **7.2108 CPU-s** |
+| per seed (1,750 × 20) | **70.32 CPU-h** |
+| 10 seeds + tuning seed 100 (D-37) | **773.6 CPU-h**, no compositional top-up assumed |
+
+GRN-500-2A needs its own shards: `docs/DATA.md` re-uses the same **graphs**, but the shipped shards'
+plans are `(horizon, 1)` and a 2A world model needs `(horizon, 2)`.
+
+**This is not an E-4.** Ruling 002 §3's go-ahead is 2,000 CPU-h and GRN-500 uniform has spent 413.3,
+so the projected total of **1,186.9** stays inside it. But the line is **48.8 % of what remains**, and
+`scripts/make_tables.py:236` says GRN-500-2A is "reported in the text, not here" — so about half the
+remaining CPU go-ahead would buy a task that is not a column of `tab:twoagent`. Recorded as a row in
+`docs/BUDGET.md` **before any call site**, per PAPER_TODO 49's pattern, and flagged here as a go/no-go
+rather than acted on.
+
+A second inconsistency I did not touch: `make_tables.py:236` calls GRN-500-2A text-only while
+`docs/DEVIATIONS.md:154` calls it "Main-3's GRN-500-2A **column** (`tab:twoagent`)". One is wrong,
+and which one it is changes whether the 773.6 CPU-h buys a table column or a sentence.
 
 ## 5. Bookkeeping fault of my own
 I ran `ruff check latentflow/ --fix`, which rewrote `latentflow/stats/aggregate.py` — the one file

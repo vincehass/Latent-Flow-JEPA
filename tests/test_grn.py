@@ -7,6 +7,7 @@ content lives, is checked against SERGIO's own `calculate_prod_rate_` gene by ge
 """
 import contextlib
 import io
+import itertools
 
 import numpy as np
 import pytest
@@ -328,3 +329,73 @@ def test_uniform_plan_shapes_and_two_agent_split():
     # GRN-500-2A: genes 1-250 to agent 1, 251-500 to agent 2 (0 is the shared no-op)
     assert np.all((a1 == 0) | ((a1 >= 1) & (a1 <= 250)))
     assert np.all((a2 == 0) | ((a2 >= 251) & (a2 <= 500)))
+
+
+# --------------------------------------------- GRN-500-2A: what the two-agent rollout costs and is
+# Instruction 020 item 5 (Main-3). `rollout_plan` flattens its plan, which for two agents means the
+# two moves at step t are applied in sequence with a full 1,000-micro-step relaxation between them,
+# and a horizon-5 plan therefore buys 10,000 micro-steps rather than 5,000. Both facts have
+# consequences -- one for the budget, one for whether NashConv's simultaneous-move game is the game
+# being played -- so both are pinned here rather than left to be rediscovered.
+
+def test_a_two_agent_plan_integrates_twice_as_often_as_a_one_agent_plan(small_graph):
+    """The budget fact. `docs/BUDGET.md`'s GRN-500-2A row scales the measured per-plan cost by this.
+
+    If `rollout_plan` ever stops flattening -- applying both agents' actions and integrating once --
+    this fails, and that row's 773.6 CPU-h halves. It is the only thing the projection rests on.
+    """
+    import latentflow.envs.grn as grn_mod
+
+    calls = {"n": 0}
+    original = grn_mod.integrate
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return original(*args, **kwargs)
+
+    x0 = initial_cells(small_graph, 4)
+    seen = {}
+    grn_mod.integrate = counting
+    try:
+        for n_agents in (1, 2):
+            calls["n"] = 0
+            grn_mod.rollout_plan(small_graph, np.zeros((5, n_agents), dtype=int),
+                                 np.random.default_rng(1), x0=x0, micro_steps=2, n_cells=4)
+            seen[n_agents] = calls["n"]
+    finally:
+        grn_mod.integrate = original
+    assert seen == {1: 5, 2: 10}, f"expected 5 and 10 integrations, got {seen}"
+
+
+def test_both_agents_knockouts_land_whichever_way_the_plan_is_read(small_graph):
+    """The semantic fact: flattening loses no intervention.
+
+    Knockouts persist and are a set, so the sequential reading and the simultaneous one reach the
+    same knocked-out set. That is why the schedule can only act through the extra relaxation time,
+    and `docs/BUDGET.md`'s GRN-500-2A row reports that effect as 0.97x the CLE noise floor at the
+    real 500 genes and 1,000 micro-steps -- too small to separate from noise, as D-47's ESC-010
+    finding predicts. Measuring that here would cost minutes; this pins the part that is exact.
+    """
+    import latentflow.envs.grn as grn_mod
+
+    # the fixture's graph has 60 genes, so these stand in for the 1-250 / 251-500 halves; the
+    # point is that both columns of a row land, not where the split falls
+    plan = np.array([[1, 31], [2, 32]])
+    knocked = []
+    original = grn_mod.integrate
+
+    def capture(x, graph, micro_steps, rng, knocked_mask, *args, **kwargs):
+        knocked.append(np.flatnonzero(knocked_mask).tolist())
+        return original(x, graph, micro_steps, rng, knocked_mask, *args, **kwargs)
+
+    grn_mod.integrate = capture
+    try:
+        grn_mod.rollout_plan(small_graph, plan, np.random.default_rng(0),
+                             x0=initial_cells(small_graph, 4), micro_steps=1, n_cells=4)
+    finally:
+        grn_mod.integrate = original
+    # four actions, four integrations, and the set only grows
+    assert len(knocked) == 4
+    assert knocked[-1] == [0, 1, 30, 31], knocked[-1]      # action_to_gene is 1-based
+    for earlier, later in itertools.pairwise(knocked):
+        assert set(earlier) <= set(later), "a knockout was undone"
