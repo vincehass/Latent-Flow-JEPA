@@ -91,8 +91,10 @@ from latentflow.utils.task_dims import task_dims
 from latentflow.utils.tuning import (
     PLANNER_SELECTION,
     WORLD_MODEL_SELECTION,
+    apply_probe_overrides,
     config_overrides,
     grid_size,
+    refuse_overrides_the_sampler_owns,
     sample_configs,
     sampler_seed,
     scale_budget,
@@ -264,6 +266,24 @@ def build_world_model(cfg: dict, n_genes: int, horizon: int,
     if method in BASELINES:
         return build_baseline(method, {**cfg, "world_model": kw})
     return WorldModel(WorldModelConfig(**kw))
+
+
+def _parsed_probe_overrides(items) -> list[str]:
+    """Check `--probe-override` is key=value before anything is trained, and refuse an empty set.
+
+    `apply_override` would raise on a malformed item anyway, but only after the sampler has run
+    and (for a chained run) after a checkpoint has been read, so the message would arrive late and
+    beside unrelated output. Checking here costs nothing and keeps the failure next to the typo.
+    """
+    out = []
+    for item in items:
+        text = str(item)
+        if "=" not in text or not text.split("=", 1)[0].strip():
+            raise SystemExit(
+                f"--probe-override must be KEY=VALUE, got {text!r}. It names a key of the sampled "
+                f"tuning configuration to vary, e.g. --probe-override world_model.vc_gamma=0.1")
+        out.append(text)
+    return out
 
 
 def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
@@ -613,11 +633,27 @@ def main() -> None:
                          "the record and stop. The world-model tuning sweep of instruction 013: "
                          "no planner is built and no episode is evaluated, so the record cannot "
                          "carry a planner's reward even by accident.")
+    # ORCHESTRATOR instruction 034 1's probe needs to vary ONE key of a sampled tuning
+    # configuration and hold the other four, and a plain override cannot: the sampled
+    # configuration is applied after the command line and silently wins
+    # (latentflow/utils/tuning.py::refuse_overrides_the_sampler_owns says what that cost).
+    # This is applied AFTER the sampler and recorded in the result, so the record says
+    # "configuration 7, with vc_gamma 10.0 -> 0.1" instead of leaving it to the directory name.
+    ap.add_argument("--probe-override", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a key the sampled tuning configuration sets, applied after it "
+                         "and recorded under tune.probe_overrides. For a diagnostic probe of a "
+                         "tuned axis; a selected run must not carry one. Repeatable.")
     ap.add_argument("--smoke", action="store_true",
                     help="cut every budget and write under results/_smoke/")
     ap.add_argument("--dry-run", action="store_true", help="resolve config and exit")
     ap.add_argument("overrides", nargs="*")
     args = ap.parse_args()
+
+    # Format only, here: whether there is a configuration to probe is not known until the config
+    # layers are resolved (tune.config_index can come from --extra-config, not just an override),
+    # and that refusal is below, beside the sampler.
+    if args.probe_override:
+        _parsed_probe_overrides(args.probe_override)
 
     if args.require_graph_cache and args.no_graph_cache:
         ap.error("--require-graph-cache and --no-graph-cache ask for opposite things: one refuses "
@@ -674,6 +710,15 @@ def main() -> None:
     # the selected model's, which is the whole of instruction 015 4.
     wm_spec_seed = args.seed
     tune_index = cfg.get("tune", {}).get("config_index")
+    # A --probe-override with no configuration to probe has nothing to apply itself after: the
+    # block below is skipped entirely and the flag would be silently ignored, which is the same
+    # silent class the flag exists to close. Refuse rather than accept and discard.
+    if args.probe_override and tune_index is None:
+        raise SystemExit(
+            f"--probe-override {list(args.probe_override)} applies on top of a sampled tuning "
+            f"configuration, and this run has none (tune.config_index is unset). Pass "
+            f"tune.config_index=<j>, or set the value with a plain override -- with no sampler "
+            f"there is nothing to overwrite it.")
     if tune_index is not None:
         tune_index = int(tune_index)
         n_configs = int(cfg["protocol"]["tuning_configs"])
@@ -692,10 +737,19 @@ def main() -> None:
                 f"{args.seed}. The submitter passes both; they have come apart.")
         chosen = configs[tune_index]
         data_seed = int(cfg["tune"]["data_seed"])
+        # Parsed before the guard runs, because the guard needs to know which keys were asked for
+        # deliberately -- and before the sampler is applied, because a malformed --probe-override
+        # should cost nothing.
+        probe_asked = dict(
+            item.split("=", 1) for item in _parsed_probe_overrides(args.probe_override))
+        refuse_overrides_the_sampler_owns(args.overrides, chosen, probe_asked)
         for item in config_overrides(chosen):
             apply_override(cfg, item)
+        # AFTER the sampler: that is the whole point of the flag.
+        probe_overrides = apply_probe_overrides(cfg, chosen, probe_asked) if probe_asked else {}
         fraction = float(cfg["protocol"]["tuning_budget_fraction"])
         tune_record = {"config_index": tune_index, "n_configs": len(configs),
+                       "probe_overrides": probe_overrides,
                        "grid_size": grid_size(space), "requested_configs": n_configs,
                        "sampler_seed": sampler_seed(args.method, args.task),
                        "budget_fraction": fraction, "chosen": chosen,

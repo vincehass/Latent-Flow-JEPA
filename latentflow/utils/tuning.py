@@ -32,6 +32,7 @@ import numpy as np
 
 # `app:common`'s "one tuning seed 100+j each" already has one implementation, in utils.seed; this
 # module re-exports it rather than writing a second.
+from latentflow.utils.config import apply_override
 from latentflow.utils.seed import tuning_seed
 
 __all__ = [
@@ -46,11 +47,13 @@ __all__ = [
     "WORLD_MODEL_SELECTION_METRIC",
     "NoEligibleConfiguration",
     "SelectionRule",
+    "apply_probe_overrides",
     "config_overrides",
     "grid_size",
     "latent_floor_violations",
     "load_tuning_records",
     "partition_by_latent_floor",
+    "refuse_overrides_the_sampler_owns",
     "rule_from_records",
     "sample_configs",
     "sampler_seed",
@@ -250,6 +253,77 @@ def sample_configs(search_space: dict[str, Sequence[Any]], n: int, seed: int) ->
 def config_overrides(chosen: dict[str, Any]) -> list[str]:
     """{dotted key: value} -> the `key=value` strings `load_config` and the sbatch templates take."""
     return [f"{k}={json.dumps(v) if not isinstance(v, str) else v}" for k, v in chosen.items()]
+
+
+def refuse_overrides_the_sampler_owns(overrides, chosen: dict[str, Any],
+                                      probe_overrides: dict[str, Any] | None = None) -> None:
+    """Stop a tuning run whose command line sets a key the sampled configuration also sets.
+
+    The silent failure this closes, found while preparing ORCHESTRATOR instruction 034 §1's
+    `vc_gamma` probe (build report 049). `scripts/run.py` resolves the command-line overrides
+    first and applies the sampled configuration **on top**, so
+
+        scripts/run.py ... --phase1-only tune.config_index=7 world_model.vc_gamma=0.1
+
+    accepts `vc_gamma=0.1`, trains at the sampled `vc_gamma=10.0`, and writes a record whose
+    experiment directory says 0.1. Every log reads normally and the number is of the baseline.
+    `refuse_hand_typed_world_model_overrides` already covers the planner sweep; nothing covered
+    this, because that refusal sits inside `if not args.phase1_only` and a phase-1 sweep is
+    exactly where the search space lives.
+
+    The guard is on the **intersection**, not on `world_model.*`: a key outside the sampled
+    configuration (`world_model.decode_online_eta`, which no search space holds) survives the
+    sampler intact, and that is how reports 044 and 046 measured D-64's term. Refusing those too
+    would reject six runs that were correct.
+
+    `probe_overrides` is the sanctioned way to say it anyway -- see `--probe-override` in
+    `scripts/run.py` -- so a key passed there is not an offender.
+    """
+    owned = set(chosen)
+    allowed = set(probe_overrides or {})
+    offenders = {}
+    for item in overrides:
+        key = str(item).split("=", 1)[0]
+        if key in owned and key not in allowed:
+            offenders[key] = str(item).split("=", 1)[1] if "=" in str(item) else ""
+    if offenders:
+        lines = ", ".join(
+            f"{k}={v!r} would be overwritten by the sampled {chosen[k]!r}"
+            for k, v in sorted(offenders.items()))
+        raise SystemExit(
+            f"this tuning configuration already sets {sorted(offenders)}: {lines}. The sampled "
+            f"configuration is applied AFTER the command line, so the run would train the "
+            f"sampled value and the record would name yours. To vary a sampled key on purpose "
+            f"-- a probe -- pass it as --probe-override {min(offenders)}=..., which is "
+            f"applied after the sampler and recorded in the result. To change the grid itself, "
+            f"edit the method config's search_space.")
+
+
+def apply_probe_overrides(cfg: dict, chosen: dict[str, Any],
+                          probe_overrides: dict[str, Any]) -> dict[str, Any]:
+    """Apply a probe's overrides on top of the sampled configuration; return what changed.
+
+    Returned as `{key: {"sampled": old, "probe": new}}` so the record can say the run was
+    configuration *j* **with named departures**, rather than leaving a reader to infer it from an
+    experiment directory's name. ORCHESTRATOR instruction 034 §1 asks for exactly this -- two
+    values of `vc_gamma` on three configurations -- and D-53's floor is judged on the result, so
+    which configuration it departs from has to be in the record and not only in the path.
+    """
+    changed: dict[str, Any] = {}
+    for key, value in probe_overrides.items():
+        before = chosen.get(key, _read_dotted(cfg, key))
+        apply_override(cfg, f"{key}={value}")
+        changed[key] = {"sampled": before, "probe": _read_dotted(cfg, key)}
+    return changed
+
+
+def _read_dotted(cfg: dict, key: str) -> Any:
+    node: Any = cfg
+    for part in key.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
 
 
 def scale_budget(steps: int, fraction: float) -> int:
