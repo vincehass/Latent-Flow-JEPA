@@ -130,3 +130,64 @@ def refuse_hand_typed_world_model_overrides(overrides) -> None:
             f"by the --phase1-only sweep's selected.json (instruction 013, 015 4); overriding it "
             f"here would key the cache to a model that sweep did not choose. Change the "
             f"world-model sweep's search space instead, or re-select.")
+
+
+def scope_selection_to_inherits(cfg: dict, method: str, overrides) -> tuple[tuple[str, ...], dict]:
+    """Scope a selected phase-1 configuration to the keys a method's objective actually uses.
+
+    ESC-013, answered by ORCHESTRATOR instruction 018 §2 as option (c) and made a blocking
+    precondition by instruction 027 §3. D-45 applies `selected.json` whole, which is right for the
+    five LF methods -- they share one world model by construction (D-42, DEV-008) -- and wrong for
+    the four external baselines, whose objectives are not ours. The sharpest case is
+    `world_model.info_lambda`: the intervention-information term is ours, and a baseline that
+    trained with it would not be an external baseline at all, while every log would read normally.
+
+    The rule, from instruction 018 §2:
+
+    * A baseline config declares `world_model_inherits: [...]`, naming the keys it takes. Every
+      other selected key is **not applied**, and the baseline keeps its own value -- "rather than
+      crashing on it", which is what that instruction asks for and why an unlisted key is dropped
+      here rather than fatal. The drop is returned so the caller can print it and put it in the
+      record: a key quietly dropped would be as hard to see as one quietly taken.
+    * A method with no list inherits everything, as now. That is the LF path and is unchanged.
+    * **An external method with no list is fatal.** It is the only way a fifth baseline added later
+      cannot default into taking our term in silence, and the reason this function exists.
+    * A listed key the config's `world_model` block does not declare is fatal: the list names
+      something that is not there, so the run would not be the one the list describes.
+
+    Returns `(applied, record)` -- the overrides to apply, in their original order, and a dict for
+    the tuning record naming what was applied, what was withheld and why.
+    """
+    inherits = cfg.get("world_model_inherits")
+    external = bool((cfg.get("method") or {}).get("external"))
+    if inherits is None:
+        if external:
+            raise SystemExit(
+                f"{method} is an external baseline (`method.external: true`) and declares no "
+                f"`world_model_inherits`, so there is nothing that says which selected "
+                f"world-model keys its objective uses. Applying the selection whole would give it "
+                f"every key, `world_model.info_lambda` among them -- the intervention-information "
+                f"term is ours, and a baseline trained with it is not an external baseline. "
+                f"Declare the list in configs/methods/{method}.yaml (ESC-013, instruction 018 2; "
+                f"instruction 027 3).")
+        return tuple(str(o) for o in overrides), {"scoped": False, "reason": "no list; inherits all"}
+
+    listed = [str(k) for k in inherits]
+    declared = cfg.get("world_model") or {}
+    undeclared = [k for k in listed if k not in declared]
+    if undeclared:
+        raise SystemExit(
+            f"{method}'s `world_model_inherits` names {undeclared}, which its `world_model` block "
+            f"does not declare. The list is meant to name keys that method's objective uses, so a "
+            f"name that is not in the block is either a typo or a key that was removed, and either "
+            f"way the run would not be the one the list describes (instruction 027 3).")
+
+    applied, withheld = [], []
+    for item in overrides:
+        item = str(item)
+        key = item.split("=", 1)[0]
+        short = key.split(".", 1)[1] if key.startswith("world_model.") else key
+        (applied if short in listed else withheld).append(item)
+    return tuple(applied), {
+        "scoped": True, "inherits": listed, "applied": applied, "withheld": withheld,
+        "reason": "ESC-013 option (c), instruction 018 2"}

@@ -1,0 +1,45 @@
+{
+  "config": {
+    "pca": {
+      "fitted_on": "the rows it reconstructs",
+      "graph_seed": 100,
+      "k_values": [
+        2,
+        43,
+        128
+      ],
+      "n_val": 5000
+    },
+    "task": {
+      "n_genes": 500,
+      "name": "grn500"
+    }
+  },
+  "config_hash": "0e022001f025",
+  "created": "2026-12-17T19:29:05-0700",
+  "device": "cpu",
+  "experiment": "esc016_pca_ceiling",
+  "git_dirty": false,
+  "git_sha": "d40bed69557c267fcf034525204c30c2091bb945",
+  "host": "fc30563",
+  "index_kind": "seed",
+  "method": "pca",
+  "metrics": {
+    "pca_components_for_0.5": 93,
+    "pca_components_for_0.9": 325,
+    "pca_components_for_0.99": 460,
+    "pca_explained_variance_k128": 0.5984084839966084,
+    "pca_explained_variance_k2": 0.030213451527909604,
+    "pca_explained_variance_k43": 0.31294326680019097,
+    "pca_n_genes": 500,
+    "pca_n_rows": 5000,
+    "pca_r2_k128": 0.5984084839966086,
+    "pca_r2_k2": 0.03021345152790944,
+    "pca_r2_k43": 0.3129432668001909
+  },
+  "seed": 100,
+  "slurm_array_task_id": null,
+  "slurm_job_id": "11432177",
+  "task": "GRN-500",
+  "wall_time_s": 4.88124942779541
+}
