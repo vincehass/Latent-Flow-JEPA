@@ -253,3 +253,96 @@ def test_variance_penalty_matches_the_trace_formula():
     D = wm.decoder.weight.detach()
     want = torch.stack([torch.trace(D @ torch.diag(s) @ D.T) for s in sigma])
     assert torch.allclose(got, want, atol=1e-5)
+
+
+# ------------------------------------------------------------------ the pixel encoder's input
+#
+# `tab:hparams` fixes a 64x64x3 ConvNet, and `PixelPushTEndPointDataset.batch()` hands the model a
+# flat `(B, 12288)` row -- the same shape `EndPointBatch`, `obs_dim`, the world-model cache key,
+# `end_point_metrics` and `latent_health` all speak. Before item 8 the conv encoder took only
+# `(B, C, H, W)`, so the first pixel Push-T run would have died in `conv2d` on the first batch.
+# These tests pin both halves: the flat row is accepted, and it means the same thing as the frame.
+
+PIXEL_OBS_DIM = 3 * 64 * 64
+
+
+def pixel_cfg(**kw) -> WorldModelConfig:
+    return make_cfg(obs_dim=PIXEL_OBS_DIM, measure_dim=9, action_sizes=(25,),
+                    encoder="conv", **kw)
+
+
+def test_the_conv_encoder_takes_the_flat_row_the_batch_actually_carries():
+    wm = WorldModel(pixel_cfg())
+    z = wm.encode(torch.zeros(4, PIXEL_OBS_DIM))
+    assert z.shape == (4, wm.cfg.latent_dim)
+
+
+def test_flattening_a_frame_does_not_change_what_the_encoder_sees():
+    """The reshape must be the inverse of the flatten, not merely a shape that fits.
+
+    A `.reshape` to the wrong axis order gives a tensor of exactly the right shape and a different
+    picture, which trains without complaint. Encoding the same frame both ways is what catches it.
+    """
+    wm = WorldModel(pixel_cfg())
+    frame = torch.rand(4, 3, 64, 64)
+    both = wm.encode(frame), wm.encode(frame.reshape(4, -1))
+    assert torch.equal(*both), "flat and framed encodings of one frame differ"
+
+
+def test_a_flat_row_of_the_wrong_width_is_refused_and_says_why():
+    wm = WorldModel(pixel_cfg())
+    with pytest.raises(ValueError, match="cannot be a 3x64x64 frame"):
+        wm.encode(torch.zeros(4, PIXEL_OBS_DIM - 1))
+
+
+def test_a_rank_three_batch_is_refused_rather_than_guessed_at():
+    wm = WorldModel(pixel_cfg())
+    with pytest.raises(ValueError, match=r"expected a flat"):
+        wm.encode(torch.zeros(4, 3, 64 * 64))
+
+
+def test_the_resolution_comes_from_obs_dim_so_the_64_is_written_once():
+    from latentflow.models.world_model import conv_resolution
+
+    assert conv_resolution(PIXEL_OBS_DIM) == 64
+    wm = WorldModel(pixel_cfg())
+    assert wm.encoder.resolution == 64 and wm.encoder.obs_dim == PIXEL_OBS_DIM
+
+
+def test_an_observation_that_is_not_a_square_frame_is_refused():
+    """A width that is not `C * s * s` must fail, not round to the nearest side and train anyway."""
+    from latentflow.models.world_model import conv_resolution
+
+    with pytest.raises(ValueError, match="not a square frame"):
+        conv_resolution(3 * 35)          # 35 per channel: divides by 3, is not a square
+
+
+def test_grn500s_width_is_refused_too_rather_than_read_as_a_picture():
+    """500 genes must not quietly become a frame if someone sets `encoder: conv` on GRN-500."""
+    from latentflow.models.world_model import conv_resolution
+
+    with pytest.raises(ValueError, match="not 3 equal channels"):
+        conv_resolution(500)
+
+
+def test_the_conv_head_is_sized_from_the_resolution_not_a_written_in_four():
+    """Four stride-2 blocks take `s` to `s/16`; the old head had the 4 for 64x64 written in."""
+    from latentflow.models.world_model import ConvEncoder
+
+    enc = ConvEncoder(16, resolution=32)
+    assert enc(torch.zeros(2, 3 * 32 * 32)).shape == (2, 16)
+    assert enc.head.in_features == 32 * 8 * (32 // 16) ** 2
+
+
+def test_a_resolution_four_stride_two_blocks_cannot_halve_cleanly_is_refused():
+    from latentflow.models.world_model import ConvEncoder
+
+    with pytest.raises(ValueError, match="multiple of 16"):
+        ConvEncoder(16, resolution=40)
+
+
+def test_the_mlp_path_is_untouched_by_any_of_this():
+    """GRN-500 is the task with results on disk; its encoder must still be the MLP it was."""
+    wm = WorldModel(make_cfg())
+    assert not hasattr(wm.encoder, "resolution")
+    assert wm.encode(torch.zeros(4, 12)).shape == (4, wm.cfg.latent_dim)

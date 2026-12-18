@@ -168,3 +168,59 @@ def test_a_cell_refuses_an_empty_training_set():
 
 def test_a_cell_is_hashable_so_the_sweep_can_deduplicate():
     assert len({RobustCell(0.0, 500), RobustCell(0.0, 500)}) == 1
+
+
+# ------------------------------------------ the config's mirrored episode counts (item 8)
+#
+# `configs/tasks/pusht_pixel.yaml` states the counts so a run can be checked against the table it
+# feeds, and says in as many words that the modules are the source of truth and that these tests
+# fail if the two drift apart. That promise is only worth the line if the tests exist.
+
+def _pixel_cfg() -> dict:
+    from latentflow.utils.config import load_config
+
+    return load_config("configs/base.yaml", "configs/methods/world_model.yaml",
+                       "configs/tasks/pusht_pixel.yaml")
+
+
+def _pixel_task() -> dict:
+    return _pixel_cfg()["task"]
+
+
+def test_the_configs_validation_count_mirrors_the_data_module():
+    assert _pixel_task()["n_val_demonstrations"] == N_VAL_DEMONSTRATIONS
+
+
+def test_the_configs_training_count_is_the_top_of_the_demo_axis():
+    """D-59 runs the left half at this count, so it has to BE `max(demo_counts)`.
+
+    If it were anything else the left half's sigma = 0 column and the right half's 500 column
+    would stop being one configuration, and `tab:robust` would lose the internal check D-59 was
+    chosen for over the hardest-corner alternative.
+    """
+    task = _pixel_task()
+    assert task["n_train_demonstrations"] == max(DEMO_COUNTS) == LEFT_HALF_DEMOS
+
+
+def test_the_configs_horizon_and_pusher_count_mirror_the_environment():
+    from latentflow.envs.pusht_pixel import PixelPushTConfig
+
+    base, task = PixelPushTConfig().base, _pixel_task()
+    assert task["horizon"] == base.horizon
+    assert task["n_pushers"] == base.n_pushers
+
+
+def test_the_mirrored_counts_agree_with_the_widths_the_world_model_is_built_at():
+    """The config's `n_pushers` and `task_dims`'s `measure_dim` must not be able to disagree.
+
+    `measure_dim` is `7 + 2N` (D-58). It is derived from the environment, and `n_pushers` here is
+    mirrored from the same object, so this asserts the mirror rather than re-deriving it -- the
+    failure it guards against is someone "fixing" a drift by editing the config instead of the
+    module.
+    """
+    from latentflow.utils.task_dims import task_dims
+
+    cfg = _pixel_cfg()
+    dims = task_dims(cfg)
+    assert dims.measure_dim == 7 + 2 * cfg["task"]["n_pushers"]
+    assert dims.horizon == cfg["task"]["horizon"]
