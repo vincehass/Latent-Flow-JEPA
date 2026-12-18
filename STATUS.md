@@ -14,4 +14,4 @@ Last updated: 2026-12-11 20:30 (Helsinki) · Deadline 2027-01-15 · Results free
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-18_031_instruction.md (VERIFY 052-054 notes ruled; #43 held until its re-runs land)
+Latest instruction: reports/orchestrator/2026-12-18_032_instruction.md (GRN-500-2A go, budget clause, E5 resolution marker, ESC-019 figures, baseline agent-count test)
