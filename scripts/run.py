@@ -286,6 +286,27 @@ def _parsed_probe_overrides(items) -> list[str]:
     return out
 
 
+def _collapse_metrics(health: dict | None) -> dict:
+    r"""`latent_health`'s three columns under the names the phase-1 sweep already records.
+
+    `tab:collapse` (instruction 034 §3) reads one metric name per column across all nine methods,
+    so a full run must spell them the way a `--phase1-only` record does -- otherwise the table
+    would need two spellings of one measurement and a baseline's row could silently read `\TBD`
+    while the number was in the record under another key. `{}` when there is no validation split,
+    which is the same thing the sweep records: absent, not zero.
+    """
+    if not health:
+        return {}
+    return {"val_effective_rank": health["effective_rank"],
+            "val_target_effective_rank": health["target_effective_rank"],
+            "val_decoder_r2": health["decoder_r2"],
+            "val_decoder_r2_rollout": health["decoder_r2_rollout"],
+            "val_latent_dim": health["latent_dim"],
+            "val_per_dim_std_min": health["per_dim_std_min"],
+            "val_per_dim_std_median": health["per_dim_std_median"],
+            "val_per_dim_std_max": health["per_dim_std_max"]}
+
+
 class _PixelPlannerEpisode:
     """A pixel episode in the shape every plan builder expects: `o_0`, `goal`, `index`.
 
@@ -1227,6 +1248,26 @@ def main() -> None:
     # `tests/test_run_end_to_end.py::test_phase_2_is_identical_on_a_cache_hit_and_a_cache_miss`
     # pins. (That file, not `tests/test_wm_cache.py`, which covers the key and the
     # round-trip: the test needs two whole runs, so it belongs with the end-to-end ones.)
+    # ------------------------------- the collapse diagnostics on a FULL run (instruction 034 §3)
+    # `tab:collapse` compares all nine GRN-500 methods on effective rank, decoder R^2 and rollout
+    # R^2. Instruction 034 §3 says this "costs nothing because the diagnostics already run in
+    # every method's phase 1" -- which was true of the `--phase1-only` sweep and NOT of a full run:
+    # `measure_latent()` was called inside that branch alone, so an external baseline, which trains
+    # its own phase 1 inside a full run and never appears in a sweep (D-67), recorded none of the
+    # three. Called here as well, so Main-1's own budgeted runs carry the columns and the table
+    # needs no run of its own, which is the rule §3 sets.
+    #
+    # Placed BEFORE the phase-2 re-seed below and left out of the sweep branch above rather than
+    # hoisted above it, for two separate reasons:
+    #  * before the re-seed, so whatever this draws cannot reach phase 2 -- the next statement
+    #    overwrites the global streams from `derive_seed(seed, "phase2")`;
+    #  * not hoisted, so the sweep's call keeps its position after `--rank-fidelity`'s scoring.
+    #    Swapping those two would reorder any global draw they make, and report 046's ceiling
+    #    numbers are recorded from that path.
+    # It is one pass over the validation split with the model already frozen, so it changes no
+    # weight and no measured quantity.
+    full_run_health = measure_latent()
+
     seed_everything(derive_seed(args.seed, "phase2"))
 
     # ------------------------------------------- pixel Push-T's phase 2 (instruction 020 item 8)
@@ -1331,6 +1372,7 @@ def main() -> None:
             "wm_steps": wm_out["steps"],
             "n_train_examples": len(train_data),
             "n_val_examples": len(val_data),
+            **_collapse_metrics(full_run_health),
             # The same two keys the GRN record carries, by the same names, so a reader does not
             # have to learn two spellings of one measurement.
             "plan_seconds_median": timing["median_s"],
@@ -1462,6 +1504,7 @@ def main() -> None:
             "wm_steps": wm_out["steps"],
             "n_train_examples": len(train_data),
             "n_val_examples": len(val_data),
+            **_collapse_metrics(full_run_health),
             "plan_seconds_median": timing["median_s"],
             "plan_seconds_iqr": timing["iqr_s"],
             "goal_dim": float(len(slots)),
@@ -1615,6 +1658,7 @@ def main() -> None:
         "phase2_seconds": phase2_seconds, "eval_seconds": eval_seconds,
         "plan_seconds_median": timing["median_s"], "plan_seconds_iqr": timing["iqr_s"],
         "n_train_examples": len(train_data), "n_val_examples": len(val_data),
+        **_collapse_metrics(full_run_health),
         **phase2,
     }
     extra = {

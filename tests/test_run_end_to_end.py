@@ -72,6 +72,13 @@ def test_a_whole_run_writes_a_result_with_full_provenance(method, data_root, tmp
     for key in ("distance_mean", "log_reward_mean", "distance_ratio_to_start",
                 "val_end_point_relative", "plan_seconds_median", "n_episodes"):
         assert key in m, key
+    # `tab:collapse`'s three columns (instruction 034 section 3). A FULL run has to carry them,
+    # not only a `--phase1-only` one: the four external baselines train their own phase 1 inside a
+    # full run and never appear in a sweep (D-67), so without this the comparative audit could
+    # only ever hold our own five rows -- the one shape an audit must not have.
+    for key in ("val_effective_rank", "val_decoder_r2", "val_decoder_r2_rollout",
+                "val_target_effective_rank"):
+        assert key in m, f"{key} missing from a full run; tab:collapse reads it"
     assert m["n_episodes"] == 2
     assert "success_rate" not in m          # no tau until ESC-003 is answered
     assert "optimality_gap_log" not in m    # and no expert reward
