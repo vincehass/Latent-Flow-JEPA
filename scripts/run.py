@@ -32,7 +32,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from latentflow.baselines import BASELINES, baseline_plan_fn, build_baseline
+from latentflow.baselines import (
+    BASELINES,
+    baseline_plan_fn,
+    build_baseline,
+    trains_its_own_phase1,
+)
 from latentflow.data import load_grn_dataset
 from latentflow.envs.grn_cache import cache_key as graph_cache_key
 from latentflow.envs.grn_cache import cache_path as graph_cache_path
@@ -864,7 +869,7 @@ def main() -> None:
     # no --phase1-only sweep of ours has ever cached, or could cache, the entry it asks for. A
     # baseline trains its own phase 1 by design, which is the opposite of the state D-45's guard
     # infers from a miss. VERIFY report 048 note 1.
-    baseline_trains_its_own = args.method in BASELINES
+    baseline_trains_its_own = trains_its_own_phase1(args.method)
     if (wm_selection is not None and cached is None and not baseline_trains_its_own
             and not args.allow_wm_train_on_planner_sweep):
         # Instruction 015 4 budgets a planner sweep at "0 new world-model trainings and 20 cache

@@ -51,6 +51,25 @@ BASELINES = ("hwm", "sigreg_wm", "pldm", "latdiff", "dino_wm")
 # config can be checked against it instead of a reader being trusted to remember.
 PIXEL_ONLY_BASELINES = ("dino_wm",)
 
+
+def trains_its_own_phase1(method: str) -> bool:
+    """Whether `method` pays for its own phase 1 rather than reading ours from the cache.
+
+    D-67 (instruction 028 1). An external baseline builds its world model from its own class
+    and hashes its own `baseline` block into the spec, so no `--phase1-only` sweep of ours has
+    ever written, or could write, the cache entry it asks for: a miss there is certain and
+    correct, and D-45's refusal -- which reads a miss as the symptom of a misconfigured sweep --
+    must not fire. The five LF methods do read our cache, and the refusal stays theirs.
+
+    Extracted on instruction 029 4's rider so that the guard reads a predicate rather than a
+    spelling. `tests/test_baseline_inherits.py` used to assert the literal text
+    `args.method in BASELINES` in `scripts/run.py`, and the `ast` test beside it pinned only the
+    guard's shape: `in LF_METHODS` would have inverted the exemption -- exempting the five
+    methods the refusal is FOR and refusing the five it is not -- while satisfying every shape
+    that test checks. A predicate can be asked what it answers, which is the thing worth pinning.
+    """
+    return str(method) in BASELINES
+
 __all__ = [
     "BASELINES",
     "PIXEL_ONLY_BASELINES",
@@ -70,6 +89,7 @@ __all__ = [
     "epps_pulley",
     "n_macro_steps",
     "sigreg",
+    "trains_its_own_phase1",
 ]
 
 
