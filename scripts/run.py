@@ -286,14 +286,45 @@ def _parsed_probe_overrides(items) -> list[str]:
     return out
 
 
+class _PixelPlannerEpisode:
+    """A pixel episode in the shape every plan builder expects: `o_0`, `goal`, `index`.
+
+    `PixelPushTEpisode` renders `o_0` on demand (`observation(env)`) rather than holding it, so
+    that an episode list does not depend on the resolution it was built at, while every plan
+    builder reads `episode.o_0` -- GRN-500's episodes carry it as a field. One adapter here is
+    better than an `hasattr` in each builder, and much better than giving the episode a field whose
+    value is a 12,288-float frame.
+
+    **The scaling is the dataset's own**, not a second `/255` written here:
+    `PixelPushTEndPointDataset._as_float` is documented as "the only place the scaling happens",
+    and the pool latents phase 2 is amortised over come through it. If this divided by 255 itself
+    the two could drift, and the encoder would then see evaluation frames from a different
+    distribution than the start latents it was trained on -- which would show up as a bad success
+    rate and nothing else.
+    """
+
+    __slots__ = ("goal", "index", "o_0")
+
+    def __init__(self, episode, env, as_float):
+        self.index = int(episode.index)
+        frame = torch.as_tensor(np.asarray(episode.observation(env)))
+        self.o_0 = as_float(frame).reshape(-1).numpy()
+        self.goal = np.asarray(episode.goal, dtype=np.float32)
+
+
 def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
                  action_sizes: tuple[int, ...], tb_steps: int, rule: str, generator,
-                 chaining=None):
+                 chaining=None, goals=None, goal_log_r=None):
     """The method's planning call, plus whatever phase-2 history it produced.
 
     Returns `(plan_fn, diag, planner, curves)`. `diag` holds only numbers, because every metric is
     bootstrapped by `latentflow/stats/aggregate.py`; `curves` holds the per-step phase-2 series
     that VERIFY report 011 note 2 asks for and goes into the record's `extra`.
+
+    `goals` and `goal_log_r` are D-72/D-73's, and they are passed or omitted **together**: a pool
+    of per-episode goals for the amortised policy to be conditioned on, and the matching
+    per-episode reward for every planner to be scored by. On GRN-500 both are `None` and nothing
+    below changes, which is what keeps every measured GRN number reproducible from this function.
 
     `action_sizes` comes from `latentflow/utils/task_dims.py`, one size per agent, and is the only
     place the number of agents is decided. This used to take a gene count and derive
@@ -314,6 +345,13 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
     # model reward. It is a no-op for every rank-based planner and not for PLDM's MPPI, so it is
     # read once here and passed to all of them rather than only where it changes a number.
     per_gene = per_gene_reward(cfg)
+    if (goals is None) != (goal_log_r is None):
+        raise ValueError(
+            "pass `goals` and `goal_log_r` together or not at all. A goal pool with no "
+            "goal-conditioned reward trains a policy that reads a goal it is not graded on, and a "
+            "goal reward with no pool grades a goal-blind policy per episode -- the first is "
+            "ESC-019's failure mode and the second is a planner that cannot act on what it is "
+            "scored by.")
     if method in ("lf_gfn", "lf_gfn_product", "lf_joint"):
         variant = {"lf_gfn": "centralised", "lf_gfn_product": "product",
                    "lf_joint": "joint"}[method]
@@ -324,7 +362,8 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         tb = TBTrainConfig(steps=tb_steps)
         planner, history = fit_amortised_gfn(model, pool_z, x_star, pcfg, tb,
                                              generator=generator, per_gene=per_gene,
-                                             chaining=chaining)
+                                             chaining=chaining, goals=goals,
+                                             goal_log_reward=goal_log_r)
         tail = history[-20:]
         diag = {"phase2_steps": len(history), "log_reward_per_gene": float(per_gene)}
         if tail:                      # `tb_steps=0` builds the planner without training it,
@@ -363,7 +402,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         curves = {k: [float(h[k]) for h in history]
                   for k in curve_keys if all(k in h for h in history)}
         return (gfn_plan_fn(planner, model, x_star, rule=rule, generator=generator,
-                            per_gene=per_gene),
+                            per_gene=per_gene, goal_log_r=goal_log_r),
                 diag, planner, curves)
     m = cfg.get("method", {})
     if method == "lf_cem":
@@ -375,20 +414,23 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                          smoothing=float(m.get("smoothing", 0.1)),
                          variance_floor=float(m.get("variance_floor", 1e-3)),
                          execution="mean" if m.get("execute") == "mean" else "best_elite")
-        return (cem_plan_fn(model, x_star, ccfg, generator=generator, per_gene=per_gene),
+        return (cem_plan_fn(model, x_star, ccfg, generator=generator, per_gene=per_gene,
+                            goal_log_r=goal_log_r),
                 {"log_reward_per_gene": float(per_gene)}, None, {})
     if method == "lf_shoot":
         scfg = ShootingConfig(horizon=horizon, n_agents=n_agents, space="categorical",
                               action_sizes=action_sizes,
                               n_shoots=int(m.get("n_shoots", 32)))
-        return (shoot_plan_fn(model, x_star, scfg, generator=generator, per_gene=per_gene),
+        return (shoot_plan_fn(model, x_star, scfg, generator=generator, per_gene=per_gene,
+                              goal_log_r=goal_log_r),
                 {"log_reward_per_gene": float(per_gene)}, None, {})
     if method in BASELINES:
         # The external baselines have no phase 2: each paper's planner reads the frozen world
         # model directly, so there is no amortised policy to train and no history to record.
         # `app:cost`'s per-step time is still measured the same way, by the timing harness.
         plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, action_sizes,
-                                   generator=generator, per_gene=per_gene)
+                                   generator=generator, per_gene=per_gene,
+                                   goal_log_r=goal_log_r)
         return plan_fn, {"phase2_steps": 0.0,
                          "log_reward_per_gene": float(per_gene)}, None, {}
     raise ValueError(f"unknown method {method!r}; expected one of {METHODS}")
@@ -858,21 +900,27 @@ def main() -> None:
             f"task {args.task!r} has no run path here; this knows "
             f"{sorted(TASKS_WITH_A_RUN_PATH)}.")
     is_grn = args.task == "grn500"
-    if not is_grn and not args.phase1_only:
-        evaluator = {"pusht_pixel": "latentflow/eval/pusht_pixel.py::evaluate_pusht_pixel",
-                     "maze2d": "latentflow/eval/maze2d.py::evaluate_maze"}[args.task]
-        item = {"pusht_pixel": "8", "maze2d": "5"}[args.task]
+    # Pixel Push-T's phase 2 is below (instruction 034 §6.3: "implement on pixel Push-T, then
+    # Maze2D-N"), so only Maze2D-N still stops here. ESC-019 -- the reason the refusal covered both
+    # -- is answered: D-72 conditions the policy on the goal and D-73 fixes which slots the reward
+    # scores, so phase 2 has a specified form now. Maze2D-N is ruled the same way and is next; the
+    # refusal stays until it is built, because a planner with GRN-500's shapes would raise
+    # somewhere less obvious.
+    if args.task == "maze2d" and not args.phase1_only:
+        evaluator = {"maze2d": "latentflow/eval/maze2d.py::evaluate_maze"}[args.task]
+        item = {"maze2d": "5"}[args.task]
         raise SystemExit(
             f"task {args.task!r} has phase 1 but not phase 2 yet: pass --phase1-only. The planner "
             f"and the {int(cfg['protocol']['episodes_per_seed'])}-episode evaluation are the rest "
             f"of instruction 020 item {item}; `{evaluator}` is ready and is not yet called from "
             f"here. Refusing rather than half-running: a planner built on GRN-500's shapes would "
             f"raise somewhere less obvious.\n"
-            f"This is not merely unfinished: both tasks draw a NEW GOAL EVERY EPISODE while every "
-            f"planner binds one x* at construction, which is ESC-019 and is open. Phase 2 has no "
-            f"specified form until it is answered, so there is nothing here to finish yet. The "
-            f"action space, which every resolution needs, is done: make_plan_fn and "
-            f"baseline_plan_fn take action_sizes from latentflow/utils/task_dims.py.")
+            f"ESC-019 -- this task draws a NEW GOAL EVERY EPISODE -- is answered: D-72 conditions "
+            f"the policy on the goal and D-73 fixes the scored slots, and pixel Push-T's phase 2 "
+            f"is built on them. Maze2D-N needs the same wiring with its own reward mask "
+            f"(`reward_slots(cfg[\"task\"])`, 2N slots) and `maze_config_from` for the task block. "
+            f"The action space is done: make_plan_fn and baseline_plan_fn take action_sizes from "
+            f"latentflow/utils/task_dims.py.")
 
     t0 = time.time()
 
@@ -1202,6 +1250,144 @@ def main() -> None:
     # pins. (That file, not `tests/test_wm_cache.py`, which covers the key and the
     # round-trip: the test needs two whole runs, so it belongs with the end-to-end ones.)
     seed_everything(derive_seed(args.seed, "phase2"))
+
+    # ------------------------------------------- pixel Push-T's phase 2 (instruction 020 item 8)
+    if args.task == "pusht_pixel":
+        from latentflow.envs.pusht_pixel import PixelPushT, PixelPushTConfig
+        from latentflow.eval.pusht_pixel import (
+            evaluate_pusht_pixel,
+            make_pusht_pixel_episodes,
+            pusht_pixel_metrics,
+        )
+        from latentflow.planners.interface import goal_conditioned_log_reward
+        from latentflow.utils.reward_mask import reward_slots
+
+        # The env a plan is executed in is the CELL's env: D-60 puts the cell's own sigma on the
+        # demonstrations AND on the evaluation, so reading it from `args` rather than from a
+        # default is what keeps a column measuring what its caption says.
+        env = PixelPushT(PixelPushTConfig(action_sigma=float(args.action_sigma)))
+
+        # ESC-008 again, for the same two reasons it holds on GRN-500: a tuning run is scored on a
+        # VALIDATION episode set drawn from `validation_seed`, which is disjoint from `eval_seed`,
+        # from the ten run seeds and from the tuning seeds.
+        if tune_record is not None:
+            episode_seed = int(protocol["validation_seed"])
+            n_eval_episodes = args.episodes or (SMOKE["episodes"] if args.smoke
+                                                else int(protocol["validation_episodes"]))
+        else:
+            episode_seed = int(cfg["eval_seed"])
+            n_eval_episodes = n_episodes
+        episodes = make_pusht_pixel_episodes(env, episode_seed, n_episodes=n_eval_episodes)
+
+        # D-72's pool. The goals come from the TRAINING split, row for row with the start frames
+        # they were generated beside, which is the pairing `train_tb` needs and checks: a start
+        # latent must meet the goal from its own episode or phase 2 is trained on (start, goal)
+        # pairs the task never presents. Taking them from the test episodes would be training on
+        # the test set, which is the one thing the protocol cannot allow -- and it would make the
+        # 100 episodes no longer a held-out measurement of anything.
+        n_pool = min(SMOKE["pool"] if args.smoke else 4096, len(train_data))
+        pool_rows = torch.arange(n_pool)
+        pool_z = start_latents(model, train_data.batch(pool_rows).o0.numpy(), device=device)
+        goals = train_data.goal[:n_pool].to(device)
+
+        # D-73: the reward scores the block's x and y and nothing else. `x_dim` is the MEASURE
+        # width (9, the PushT-2 state under D-58), not the 12,288-wide frame: `D` decodes the
+        # latent to the state, and `reward_slots` names which of its nine slots the task scores.
+        slots = reward_slots(task)
+        goal_log_r = goal_conditioned_log_reward(model, slots, model.cfg.x_dim, device=device,
+                                                 per_gene=per_gene_reward(cfg))
+        if goals.shape[-1] != len(slots):
+            raise SystemExit(
+                f"the training split's goals are {goals.shape[-1]} wide and this task scores "
+                f"{len(slots)} slot(s) {slots}. The goal carries the scored slots only (D-73), so "
+                f"the two are one number by construction; they have come apart, which means the "
+                f"data and `latentflow/utils/reward_mask.py` disagree about what Push-T rewards.")
+
+        # `x_star` is a zero vector of the measure width and is **not** the target: with
+        # `goal_log_r` given, every planner scores through it instead. It is passed because the
+        # builders take it positionally and because `model_log_reward` is still constructed inside
+        # them; nothing reads its value on this path. A real `x*` here would be the ESC-019 bug.
+        x_star_unused = np.zeros(int(model.cfg.x_dim), dtype=np.float32)
+        stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents, "
+              f"conditioned on {tuple(goals.shape)} goals (D-72)")
+        t_p2 = time.time()
+        plan_fn, phase2, planner, phase2_curves = make_plan_fn(
+            args.method, model, cfg, x_star_unused, pool_z, horizon, _dims.action_sizes, tb_steps,
+            args.rule, gen_plan, chaining=chaining if chaining.enabled else None,
+            goals=goals, goal_log_r=goal_log_r)
+        if chaining.enabled and bool(chaining.stop):
+            stage("phase 2 stopped on signal; the next job in the chain resumes it")
+            return 0
+        phase2_seconds = time.time() - t_p2
+
+        stage(f"phase 2 done in {phase2_seconds:.1f}s; evaluating {len(episodes)} episodes")
+        t_eval = time.time()
+        # `plan_kind="grid"`: every planner here searches the 5x5 command grid, because
+        # `action_sizes` is (25,) and the CEM and shooting configs are built `space="categorical"`.
+        # Passed rather than inferred -- VERIFY report 042 note 4 -- so the (T, 2) ambiguity the
+        # evaluator's docstring describes is unreachable by construction and not merely unreached.
+        as_float = type(train_data)._as_float
+        outcome = evaluate_pusht_pixel(
+            episodes, lambda ep: plan_fn(_PixelPlannerEpisode(ep, env, as_float)), env,
+            plan_kind="grid")
+        eval_seconds = time.time() - t_eval
+
+        stage(f"evaluation done in {eval_seconds:.1f}s; timing the planning call")
+        tcfg = TimingConfig(n_warmup=int(cfg["timing"]["warmup_calls"]),
+                            n_calls=SMOKE["timed_calls"] if args.smoke
+                            else int(cfg["timing"]["timed_calls"]))
+        components = {"world_model": model}
+        if planner is not None:
+            components["planner"] = planner
+        first = _PixelPlannerEpisode(episodes[0], env, as_float)
+        timing = time_planning_calls(lambda: plan_fn(first), tcfg, modules=components)
+
+        # One cell of `tab:robust`, named by its own axes. `suffix` is empty here: a run IS one
+        # cell, and `pusht_pixel_metrics`' suffix exists for a run that evaluates several.
+        metrics = {
+            **pusht_pixel_metrics(outcome),
+            **{k: float(v) for k, v in phase2.items()},
+            "phase2_seconds": phase2_seconds,
+            "eval_seconds": eval_seconds,
+            "wm_train_seconds": wm_seconds,
+            "wm_steps": wm_out["steps"],
+            "n_train_examples": len(train_data),
+            "n_val_examples": len(val_data),
+            # The same two keys the GRN record carries, by the same names, so a reader does not
+            # have to learn two spellings of one measurement.
+            "plan_seconds_median": timing["median_s"],
+            "plan_seconds_iqr": timing["iqr_s"],
+            "goal_dim": float(len(slots)),
+            "n_start_latents": float(n_pool),
+        }
+        extra = {
+            "device_report": device_report(components),
+            "timing": timing,
+            "phase2_curves": phase2_curves,
+            "goal_conditioning": {
+                "scored_slots": list(goal_log_r.scored_slots),
+                "goal_dim": len(slots),
+                "pool_rows": int(n_pool),
+                "goals_from": "the training split, row for row with the start frames",
+                "decision": "D-72 (policy conditioned on the goal), D-73 (reward masked)",
+            },
+            "episodes": {"seed": episode_seed, "n": len(episodes),
+                         "set": "validation" if tune_record is not None else "test"},
+            "cell": {"action_sigma": float(args.action_sigma), "n_demos": int(args.demos)},
+            "wm_history_tail": wm_out["history"][-5:],
+        }
+        if tune_record is not None:
+            extra["tune"] = tune_record
+        stage("writing the result")
+        path = save_result(results_root, args.experiment, task_label(cfg), method_row, args.seed,
+                           metrics, cfg, device=describe_device(device),
+                           wall_time_s=time.time() - t0, extra=extra)
+        release_checkpoints(chaining)
+        print(json.dumps({"result": str(path),
+                          **{k: metrics[k] for k in ("success_rate", "log_reward_mean",
+                                                     "success_rate_noop")
+                             if k in metrics}}, indent=2))
+        return 0
 
     # ------------------------------------------- phase 2 and the evaluation episodes
     stage(f"phase 1 done in {wm_seconds:.1f}s; building the task target and episodes")
