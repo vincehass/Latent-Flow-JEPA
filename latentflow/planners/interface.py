@@ -83,7 +83,7 @@ def _frozen_step(model: WorldModel):
 
 
 def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, device=None,
-                     per_gene: bool = False):
+                     per_gene: bool = False, mask=None):
     """`log R_hat(z_0, u) = -||D g(z_0, u) - x*||^2`, as a callable `(z0, plans) -> (B,)`.
 
     Accepts `z0` of shape (B, d) or (d,) and `plans` (B, T, N). With `use_variance`, subtracts
@@ -99,7 +99,21 @@ def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, devi
     """
     device = device or next(model.parameters()).device
     x_star_t = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
-    scale = float(x_star_t.reshape(-1).shape[0]) if per_gene else 1.0
+    mask_t = (None if mask is None
+              else torch.as_tensor(np.asarray(mask), dtype=torch.float32, device=device))
+    if mask_t is not None and mask_t.shape[-1] != x_star_t.shape[-1]:
+        raise ValueError(
+            f"the reward mask is {tuple(mask_t.shape)} and x* is {tuple(x_star_t.shape)}; they "
+            f"must describe the same measurement vector. The mask comes from "
+            f"latentflow/utils/reward_mask.py and x* from the task's target, so a mismatch means "
+            f"one of them is for a different task or a different agent count.")
+    # `per_gene` divides by the measurement width. With a mask, the width that matters is the
+    # number of slots actually scored -- dividing 2 scored slots by 9 would make the per-gene
+    # scale a statement about the seven the task ignores. D-39 only ever applies to GRN-500,
+    # which is unmasked, so the two cannot both be on today; the branch is written out anyway
+    # because a silent disagreement here would move beta's effective temperature.
+    width = float(x_star_t.reshape(-1).shape[0]) if mask_t is None else float(mask_t.sum())
+    scale = width if per_gene else 1.0
 
     def log_r(z0: torch.Tensor, plans: torch.Tensor) -> torch.Tensor:
         z0 = z0.reshape(1, -1) if z0.dim() == 1 else z0
@@ -108,7 +122,7 @@ def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, devi
         with torch.no_grad():
             z_T = model.rollout(z0, plans)
             sigma = model.predicted_variance(z0, z_T=z_T) if use_variance else None
-            return model.log_reward(z_T, x_star_t, sigma_diag=sigma) / scale
+            return model.log_reward(z_T, x_star_t, sigma_diag=sigma, mask=mask_t) / scale
 
     return log_r
 
@@ -139,7 +153,8 @@ def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
                       tb_cfg: TBTrainConfig | None = None, use_variance: bool = False,
                       generator: torch.Generator | None = None,
                       per_gene: bool = False,
-                      chaining=None, log_prior_fn=None) -> tuple[GFlowNetPlanner, list]:
+                      chaining=None, log_prior_fn=None,
+                      mask=None) -> tuple[GFlowNetPlanner, list]:
     """Phase 2 on a pool of start latents: train the planner once, for reuse (`app:cost`).
 
     The planner's `step_fn` is the frozen predictor, which is what makes a centralised head see
@@ -159,7 +174,8 @@ def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
         cfg = replace_logz_head(cfg)
     planner = GFlowNetPlanner(cfg, step_fn=_frozen_step(model)).to(pool.device)
     history = train_tb(planner, pool, model_log_reward(model, x_star, use_variance,
-                                                       pool.device, per_gene=per_gene),
+                                                       pool.device, per_gene=per_gene,
+                                                       mask=mask),
                        tb_cfg, log_prior_fn=log_prior_fn, generator=generator,
                        **({} if chaining is None else chaining.kwargs("phase2")))
     return planner, history
@@ -193,7 +209,7 @@ def _tilt(scorer, episode, prior_fn, beta: float, beta0: float):
 def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str = "S",
                 k: int | None = None, use_variance: bool = False,
                 generator: torch.Generator | None = None, per_gene: bool = False,
-                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END):
+                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None):
     """One planning call: encode `o_0`, then rule S (one sample) or rule B (best of K).
 
     `per_gene` is passed on so that the planner is scored at the scale it was trained at (D-39).
@@ -208,7 +224,7 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
     among its proposals would be made under `log R_hat` alone. `beta` is `BETA_END` for the reason
     `cem_plan_fn` gives.
     """
-    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
+    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene, mask=mask)
 
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
@@ -223,7 +239,7 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
 # ------------------------------------------------------------- LF-CEM and LF-Shoot
 def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: bool = False,
                 generator: torch.Generator | None = None, per_gene: bool = False,
-                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END):
+                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None):
     """CEM over plans, scored by the same frozen world model (`prop:cem`, E9).
 
     CEM keeps an elite *set* by rank, so `per_gene` (D-39) cannot change a single elite or a
@@ -247,7 +263,7 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
     045 §5; if ORCHESTRATOR rules the other way it is this default and nothing else.
     """
     freeze(model)
-    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
+    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene, mask=mask)
     planner = CEMPlanner(cem_cfg)
 
     def plan_fn(episode) -> np.ndarray:
@@ -263,7 +279,7 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
 def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
                   use_variance: bool = False, generator: torch.Generator | None = None,
                   per_gene: bool = False,
-                  prior_fn=None, beta0: float = 0.0, beta: float = BETA_END):
+                  prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None):
     """Random shooting: `n_shoots` plans, execute the best the model scores.
 
     An argmax over `n_shoots` plans, so `per_gene` (D-39) changes nothing it returns; see
@@ -286,7 +302,7 @@ def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
     045 §5; if ORCHESTRATOR rules the other way it is this default and nothing else.
     """
     freeze(model)
-    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
+    log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene, mask=mask)
     planner = ShootingPlanner(shoot_cfg)
 
     def plan_fn(episode) -> np.ndarray:

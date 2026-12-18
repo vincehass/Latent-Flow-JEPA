@@ -123,21 +123,29 @@ def build_baseline(name: str, cfg: dict) -> WorldModel:
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")
 
 
-def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = False):
-    """`log R_hat(z) = -|| D z - x* ||^2` as a function of a **latent**, not of a plan.
+def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = False,
+                      mask=None):
+    """`log R_hat(z) = -|| M(D z - x*) ||^2` as a function of a **latent**, not of a plan.
 
     HWM's high level proposes macro-actions and rolls them out in latent space, so it needs to
     score a latent directly; `planners/interface.model_log_reward` scores plans. `per_gene`
     divides by the observation width, exactly as that function does, so that HWM is scored by
     the same reward as every other method on GRN-500 (D-39).
+
+    `mask` is D-73's, and it is here for the same reason `per_gene` is: equal treatment is about
+    the reward every method is given. A goal-conditioned LF scored on two slots against a
+    baseline scored on nine would be a comparison of reward definitions, not of methods.
     """
     device = device or next(model.parameters()).device
     x = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
-    scale = float(x.reshape(-1).shape[0]) if per_gene else 1.0
+    mask_t = (None if mask is None
+              else torch.as_tensor(np.asarray(mask), dtype=torch.float32, device=device))
+    width = float(x.reshape(-1).shape[0]) if mask_t is None else float(mask_t.sum())
+    scale = width if per_gene else 1.0
 
     def log_r(z: torch.Tensor) -> torch.Tensor:
         with torch.no_grad():
-            return model.log_reward(z, x) / scale
+            return model.log_reward(z, x, mask=mask_t) / scale
 
     return log_r
 
@@ -145,7 +153,7 @@ def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = F
 def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: int,
                      action_sizes: tuple[int, ...],
                      generator: torch.Generator | None = None,
-                     per_gene: bool = False):
+                     per_gene: bool = False, mask=None):
     """The planner each paper specifies, as the `plan_fn` the evaluation loop calls.
 
     * `hwm`: App. B's two-level CEM (`HierarchicalPlanner`).
@@ -187,7 +195,7 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
         pcfg = HWMPlanConfig.from_dict({**b, "horizon": horizon, "n_agents": len(action_sizes),
                                         "action_sizes": action_sizes})
         planner = HierarchicalPlanner(model, pcfg)
-        log_r = latent_log_reward(model, x_star, per_gene=per_gene)
+        log_r = latent_log_reward(model, x_star, per_gene=per_gene, mask=mask)
 
         def plan_fn(episode) -> np.ndarray:
             z0 = encode_profile(model, episode.o_0)
@@ -200,7 +208,7 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
         mcfg = MPPIConfig.from_dict({**b, "horizon": horizon, "n_agents": len(action_sizes),
                                      "action_sizes": action_sizes})
         planner = MPPIPlanner(mcfg)
-        log_r = model_log_reward(model, x_star, per_gene=per_gene)
+        log_r = model_log_reward(model, x_star, per_gene=per_gene, mask=mask)
 
         def plan_fn(episode) -> np.ndarray:
             z0 = encode_profile(model, episode.o_0)
@@ -226,6 +234,6 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
                                     "n_agents": len(action_sizes),
                                     "space": "categorical", "action_sizes": action_sizes})
         return cem_plan_fn(model, x_star, ccfg, generator=generator,
-                           per_gene=per_gene)
+                           per_gene=per_gene, mask=mask)
 
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")
