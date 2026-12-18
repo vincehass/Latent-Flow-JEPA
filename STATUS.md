@@ -18,4 +18,4 @@ Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-18_035_instruction.md (D-74 LLM usage statement + the E3 exception it needs; docs/FINDINGS.md is where a finding goes)
+Latest instruction: reports/orchestrator/2026-12-18_036_instruction.md (the untested ceiling fix, report 046 §7's count, BUDGET provenance, and the renumber rule)
