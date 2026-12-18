@@ -426,10 +426,14 @@ both of these; neither is a code defect and neither changes a ruling.
   free there and both claims to it are outstanding.
 
 ORCHESTRATOR's is the one already published in a merged instruction and referenced by its own §4
-ordering, so **BUILD will renumber its own to the next free number** rather than leave instruction
-027 §2's reference dangling. That is a fix-up on `build/020-9c-perturbseq-planning` as a new commit,
-never a force-push (PROTOCOL §3). Flagged here rather than done silently because a D-number appears
-in `docs/PAPER_TODO.md` row 56 as well, which moves with it.
+ordering, so it keeps the number. **Done:** BUILD's β decision is renumbered to **D-69** on
+`build/020-9c-perturbseq-planning` (commit `5beec15`, a new commit, never a force-push — PROTOCOL
+§3), the row records the move and why, and `docs/PAPER_TODO.md`'s row went with it from 56 to **58**
+(57 being instruction 028 §4's on the item-8 branch). **Instruction 027 §2's D-66 is now written
+into `docs/DECISIONS.md`** on this branch, with its three pre-named outcomes and §7's answer, in the
+same form D-65 uses for an ORCHESTRATOR ruling that BUILD implements. `docs/DECISIONS.md` on this
+branch now runs **D-1 to D-68 with no gaps, no duplicates and in order** — checked, as instruction
+016 §4 requires.
 
 ### 8.2 The inheritance asymmetry still has no DEVIATIONS entry
 
@@ -471,8 +475,8 @@ Instruction 027 §4 reorders the queue ahead of instruction 026 §3, and this re
 3. §2.1's rows are **done** (§4). Nothing further is owed there.
 4. **So the queue is now instruction 026 §3's**, with every measurement §2 and §2.1 asked for in
    hand: items **8 and 9 to completion, then 5 and 6**. What remains owed from the instructions read
-   today is small and is listed above — **DEV-017** (§9.2), the **D-66 renumbering** (§9.1), and
-   GEARS' setup when M2.3 is reached (§8).
+   today is **done** — DEV-017 (§9.2) and the D-66 renumbering (§9.1) both landed with this
+   report — apart from GEARS' setup, which waits for M2.3 (§8).
 
 **ESC-019 still blocks item 8's phase 2** and is unanswered — pixel Push-T draws a new goal per
 episode while every planner binds one `x*` at construction. Item 8's data, encoder, cell selection
