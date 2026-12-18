@@ -364,10 +364,17 @@ Running total on the GPU allocation at 2026-12-16 23:43: **200 / 100,000 GPU-h (
 for the seed-100 graph prep (`24584869_100`, 79 s). Instruction 026 §2 budgeted ~0.24 GCD-h; it cost
 0.2364. That closes the η grid, so **this line does not recur**.
 
-**0.0014 CPU-h** for §2.1's rank-k ceiling on Fir (job `11432177`, 4.9 s, `device: cpu`). It needs no
-world model and no GPU: `--data-root`, `load_grn_dataset`, a 5,000 × 500 SVD. A duplicate submitted on
-LUMI's CPU partition (`24595325_[100]`) was **cancelled** once Fir's returned, so the shared
-allocation was charged once for one answer.
+**0.0014 CPU-h** for §2.1's rank-k ceiling, which needs no world model and no GPU: `--data-root`,
+`load_grn_dataset`, a 5,000 × 500 SVD. **The committed figure comes from the LUMI login node `uan02`
+alone** — the record says so (`host: uan02`, `slurm_job_id: null`), and build report 046 §7 says the
+LUMI array job `24595325_[100]` **completed before the `scancel`** rather than being stopped by it.
+*Provenance corrected by ORCHESTRATOR 2026-12-18 on VERIFY report 056's note (instruction 036 §3). This
+passage first read: "for §2.1's rank-k ceiling on Fir (job `11432177`, 4.9 s, `device: cpu`) … A
+duplicate submitted on LUMI's CPU partition (`24595325_[100]`) was **cancelled** once Fir's returned, so
+the shared allocation was charged once for one answer." The cost is right and does not move; what was
+wrong is which machine produced the committed number and what became of the other job. Fir's job
+`11432177` did run and did agree, which is why the error was invisible — an agreeing duplicate is the
+easiest provenance to get wrong.*
 
 Worth recording for planning rather than for billing: **Fir's CPU queue started this job while
 LUMI's was still `(Priority)`**. ESC-011 is about Fir's *GPU* queue; it says nothing about its CPU
