@@ -6,7 +6,7 @@ item: M3.1 (instruction 020 item 5) and instruction 034 §3
 status: done
 branch: build/034-1-esc016-probe
 pr: ""
-commit: PLACEHOLDER
+commit: 46eb179
 instruction: reports/orchestrator/2026-12-18_034_instruction.md
 tests: "1865 passed, 4 deselected (full suite, 654.16s)"
 fir_job_ids: []
