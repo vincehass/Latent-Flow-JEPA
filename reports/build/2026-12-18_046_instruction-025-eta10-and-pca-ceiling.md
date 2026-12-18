@@ -343,18 +343,33 @@ code that enforces it.
 
 Instruction 027 §4 reorders the queue ahead of instruction 026 §3, and this report adopts that order.
 
-1. **`world_model_inherits` does not exist anywhere in the code** (instruction 027 §3) — not in the
-   four baseline configs, not in `scripts/run.py`, not in the tests, while `run.py` still applies
-   every selected override to every tuning run. **This is first**, on its own branch, because it is
-   the only open item that can corrupt a result rather than merely delay one: the moment ESC-016
-   produces a `selected.json`, a baseline tuning run inherits `info_lambda` — applied *before* the
-   `info_sigma` crash that currently masks it — and the four baseline rows of `tab:grn` quietly stop
-   being external baselines. Declaration, a refusal that fires before any override is applied, tests
-   in both directions, and §8.2's DEVIATIONS entry.
-2. **D-66, the exact ceiling** (instruction 027 §2) — closed form, 128 features, seconds of CPU, on
-   the three configurations report 035 probed and on report 044's η = 1.0 runs **if** instruction
-   016 §3's checkpoints survived. It is a re-score, not a retrain; if no checkpoint survived I will
-   say so and stop rather than retrain for it. This is the measurement that separates "the code is
+1. **Instruction 027 §3's refusal is already built — this is not BUILD's to do.** §3 was written on
+   2026-12-17 saying `world_model_inherits` "does not exist anywhere in the code", and that was true
+   when it was written. PR **#40** then built it and merged as `b1015e1`, which this report's merge
+   of `origin/main` brought in, and **VERIFY 048 passed it**. Checked rather than assumed: all five
+   baseline configs declare the list (`dino_wm` as `[]`, deliberately), `scripts/run.py` calls
+   `refuse_hand_typed_world_model_overrides` and then `scope_selection_to_inherits` **before** any
+   override is applied, `latentflow/utils/selected_wm.py` holds the scoping, and
+   `tests/test_baseline_inherits.py` covers both directions in 15 tests — including
+   `test_no_external_baseline_inherits_our_intervention_information_term` for all four baselines and
+   `test_the_scoping_happens_before_any_override_is_applied`, which is the ordering the hazard turns
+   on. **The `info_lambda` hazard §3 describes is closed.**
+
+   I had written this item up as outstanding on the strength of §3's own words and was wrong; the
+   merge is what corrected it. What genuinely remains of §3 is only its **second** item: the
+   DEVIATIONS asymmetry entry (§8.2 above), which is **DEV-017**, the next free number. DEV-008's
+   contradicting clause has already been corrected on main by ORCHESTRATOR, with the old wording
+   quoted in place.
+
+2. **D-66, the exact ceiling** (instruction 027 §2) — closed form, 128 features, seconds of CPU.
+   **The checkpoints survived, and more of them than §2 asks for.** §2 asks for report 035's three
+   configurations and for report 044's η = 1.0 runs "if their phase-1 state survived". Checked
+   against `$FLASH_DIR/wm_cache` on LUMI by the `world_model_cache.key` each record carries: **all
+   twelve are present** — configurations 7, 16 and 19 at η = 0 (report 035's `main1_tune` records,
+   keys `3958866d…`, `3d70da1b…`, `f87e7609…`), at η = 0.1 and η = 1.0 (report 044) and at η = 10
+   (§1 above), out of 82 cached checkpoints. So D-66 can be run over the **whole** grid rather than
+   the three points, at no extra training cost, and the read-out headroom can be read as a function
+   of η beside the decodability it was supposed to buy. It is a re-score, not a retrain. This is the measurement that separates "the code is
    the limit" (≈ 0.28 → Vincent's `vc_gamma` / EMA / partition) from "the joint objective fails to
    extract it" (well above 0.28 → ORCHESTRATOR's, since D-18's read-out is not pre-registered).
    §4 above cannot separate those and does not claim to.

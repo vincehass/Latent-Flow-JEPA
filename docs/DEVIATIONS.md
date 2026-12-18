@@ -684,3 +684,19 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Status: **recorded before the η = 10 results are used.** BUILD did not extend this grid on its own
   initiative — report 044 §5.2 named the η = 10 question and deliberately left it unanswered for
   want of a ruling, and instruction 025 §2 states that refusal was correct.
+- **Outcome, 2026-12-18 (report 046): the extension is measured and the grid is closed.** η = 10 on
+  configurations 7 / 16 / 19 returned decoder R² 0.4320 / 0.4173 / 0.4348 and rollout 0.1395 /
+  0.1320 / 0.1332; the best figures anywhere on the three-decade grid remain η = 1's 0.4374 and
+  0.1456, against a 0.5 floor and a 0.3 bar. **Branch (c), as pre-committed in instruction 025 §2.**
+
+  The deviation bought a real answer, which is the thing a reader should weigh it by. Report 044
+  could only say that *the grid* did not reach the floor, because the best point sat at the grid's
+  top. It is now interior: η 1 → 10 moves the trained read-out by **+0.01** against the **+0.12 to
+  +0.14** that η 0.1 → 1 bought, and over the same step the rollout read-out falls in 3 of 3 runs,
+  the latent effective rank falls in 3 of 3, the target effective rank falls in 3 of 3 and the
+  end-point loss worsens in 3 of 3. So **the term saturates below the floor**. A reader who wants to
+  know whether widening the search changed the conclusion can see that it did not change the
+  *branch* — (c) both times — and did change what the branch means, from "we did not look far
+  enough" to "looking further does not help".
+
+  **No η = 100 was run and none will be**, per (ii) above.
