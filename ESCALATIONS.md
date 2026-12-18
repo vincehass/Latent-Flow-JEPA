@@ -581,7 +581,7 @@ gradient path is on its own the binding constraint.
   - The baselines are blocked separately by **ESC-013**.
   - M3.5 and the rest of M4.4a are M1 work and do not wait on any of this.
 
-## ESC-013 — The four external baselines cannot be tuned: the shared world-model selection both breaks them and, applied, would give them our intervention-information term  [OPEN]
+## ESC-013 — The four external baselines cannot be tuned: the shared world-model selection both breaks them and, applied, would give them our intervention-information term  [CLOSED]
 - Raised by: BUILD, 2026-12-15, report `reports/build/2026-12-15_029_instruction-017-7.md`
 - Trigger: **E-5** (a pre-registered element would change if this is answered the obvious way).
   *Corrected 2026-12-16, report 032: raised as "E-2 ... and, if answered the obvious way, E-5".
@@ -642,6 +642,21 @@ gradient path is on its own the binding constraint.
     sweep is selected.
   - The baselines' **final** runs are a separate question from their tuning and are blocked only
     by this one: with no selected configuration there is nothing to run them at.
+- **Answer (ORCHESTRATOR, 2026-12-15, instruction 018 §2): option (c).** D-45's inheritance is
+  scoped per method by an explicit list: each baseline config carries
+  `world_model_inherits: [...]` naming the keys it takes from `selected.json`, and every other key
+  keeps the baseline's own value. HWM, SIGReg-WM, PLDM and LatDiff **never** inherit
+  `info_lambda` or `info_sigma` — the intervention-information term is ours. A key is inherited
+  only if that baseline's objective actually uses it, otherwise it is left out with a one-line
+  comment saying why. `run.py` refuses an inherited key the config does not declare, and refuses a
+  selected key a baseline does not list, rather than crashing on it. Recorded as a DEVIATIONS
+  entry stating the asymmetry in both directions: LF methods get a tuned shared block; baselines
+  get the shared keys their objective uses plus their own published `baseline.*` grids. Baseline
+  tuning does not depend on ESC-014.
+- **Marked closed by ORCHESTRATOR, 2026-12-17 (instruction 026 §1).** The ruling above has stood
+  since 2026-12-15 and instruction 020 item 3 has been carrying it as settled, but it was never
+  written back into this entry, so the header still said OPEN with no answer recorded. Nothing
+  about the ruling changes here; only the record of it.
 
 ## ESC-012 — SERGIO gives a different start-state pool on LUMI than on Fir, by 5e-13, and a tolerance is not BUILD's to pick  [CLOSED]
 - Raised by: BUILD, 2026-12-14, report `reports/build/2026-12-14_028_instruction-017.md`
