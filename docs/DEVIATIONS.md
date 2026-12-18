@@ -261,7 +261,12 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   artefact that a constant could lift. A pre-registered experiment whose every cell reads 0.000
   distinguishes no method, which is what made this E-5 rather than a reporting choice. The
   per-agent rate on the same episodes is 0.225 / 0.147 / 0.158 / 0.149, so E6 has a quantity that
-  methods can differ on at every N.
+  methods can differ on at every N. **Provenance correction (VERIFY report 057, 2026-12-18):** those
+  per-agent figures were planned at `epsilon=0.0` (`scripts/diagnose_maze_noise.py:78`) while the
+  data is generated at `EPSILON = 0.1` (`scripts/gen_maze_data.py:54`, D-26). The conclusion stands
+  — the joint rate is 0.000 at N=4 and N=8 either way, including with no noise at all — but the
+  0.147 is not an independent confirmation of any figure quoted at epsilon = 0.1, and any later use
+  of it must name the epsilon it was planned at.
 - What it costs, honestly: `SR_agent` is a **different** claim from the one P5 makes, and it is
   nearly flat in N, so it does not rescue a prediction that performance degrades as agents are
   added — it makes that prediction testable and, on this evidence, probably unsupported. It also
