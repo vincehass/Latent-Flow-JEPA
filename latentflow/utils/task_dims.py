@@ -124,6 +124,39 @@ def _pusht_pixel(task: dict) -> TaskDims:
     )
 
 
+def _pusht2(task: dict) -> TaskDims:
+    """PushT-2's widths: the state-based two-pusher task, `tab:twoagent`'s second group.
+
+    Unlike pixel Push-T, the observation **is** the measurement here -- `PushTState.observe()`
+    returns the `7 + 2N` floats D-58 calls the state, and there is no image in front of it -- so
+    `measure_dim` stays `None` and the decoder's output width is `obs_dim`, as on GRN-500 and
+    Maze2D-N. Setting it to the same `7 + 2N` instead would be the same number arrived at twice,
+    and `WorldModel.x_dim` would stop being a single source for it.
+    """
+    from latentflow.envs.pusht import HORIZON, N_ACTIONS, N_PUSHERS, PushTConfig
+
+    n_pushers = int(task.get("n_pushers", N_PUSHERS))
+    if n_pushers < 1:
+        raise ValueError(f"pusht2 needs at least one pusher, got {n_pushers}")
+    horizon = int(task.get("horizon", HORIZON))
+    if horizon != HORIZON:
+        raise ValueError(
+            f"configs/tasks/pusht2.yaml says horizon {horizon} and the environment is built at "
+            f"{HORIZON} (D-27's calibrated step budget). The config mirrors the module and the "
+            f"module is the source of truth; the two have drifted apart.")
+    # Asked of the environment rather than computed, so a change to `observe()`'s layout is a test
+    # failure here and not a silently mis-sized decoder.
+    width = int(PushTConfig(n_pushers=n_pushers).n_pushers) * 2 + 7
+    return TaskDims(
+        obs_dim=width,
+        horizon=horizon,
+        # One 25-cell grid per pusher. This is the second task with more than one agent; the first,
+        # Maze2D-N, is what made `action_sizes` a tuple at all.
+        action_sizes=(int(N_ACTIONS),) * n_pushers,
+        measure_dim=None,
+    )
+
+
 def _maze2d(task: dict) -> TaskDims:
     # Imported here rather than at module scope for the same reason `_pusht_pixel` is: a GRN-500
     # node should not import another task's environment to learn its own widths.
@@ -180,6 +213,7 @@ _RESOLVERS = {
     "grn500": _grn500,
     "pusht_pixel": _pusht_pixel,
     "maze2d": _maze2d,
+    "pusht2": _pusht2,
 }
 
 
