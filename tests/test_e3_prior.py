@@ -12,6 +12,8 @@ to say so for each.
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 import yaml
@@ -81,11 +83,34 @@ def _episode(seed: int = 0):
 
 # ------------------------------------------------------------------------------- the spec
 
-def test_the_shipped_spec_is_still_unpinned_and_is_refused():
-    """The guard that stops an E3 run against a moving repository."""
+def test_the_shipped_spec_is_pinned_to_one_commit():
+    """D-3: the revision is pinned before any E3 run, and the paper states this sha.
+
+    Rewritten on 2026-12-18, when the pin was written by `scripts/pin_e3_prior.py` (build report
+    046 §11). It previously asserted that the shipped spec was *still* the placeholder and was
+    refused -- correct while nothing had been pinned, and obsolete the moment something was. The
+    property worth keeping is not "the shipped file is unpinned"; it is **"a placeholder is
+    refused"**, which the next test now pins against a synthetic spec so that it keeps holding
+    after the real one is pinned.
+    """
+    spec = load_spec(SPEC_PATH)
+    assert spec.revision != PLACEHOLDER
+    assert re.fullmatch(r"[0-9a-f]{40}", spec.revision), (
+        f"a Hugging Face commit is 40 lowercase hex characters; got {spec.revision!r}")
+
+
+def test_a_placeholder_revision_is_still_refused(tmp_path):
+    """The guard itself, which is what the test above used to cover incidentally.
+
+    Against a copy of the shipped spec with the revision put back to the placeholder, so this keeps
+    testing the refusal for as long as the refusal exists, whatever the real spec says.
+    """
+    text = SPEC_PATH.read_text()
+    unpinned = tmp_path / "e3_llm_prior.yaml"
+    unpinned.write_text(re.sub(r"revision: \S+", f"revision: {PLACEHOLDER}", text, count=1))
     with pytest.raises(PriorSpecError, match=r"PIN_COMMIT_SHA"):
-        load_spec(SPEC_PATH)
-    assert load_spec(SPEC_PATH, require_pin=False).revision == PLACEHOLDER
+        load_spec(unpinned)
+    assert load_spec(unpinned, require_pin=False).revision == PLACEHOLDER
 
 
 def test_the_spec_is_d3_s_spec(spec):
