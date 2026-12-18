@@ -419,3 +419,41 @@ of the shared project. What follows for the G1 projection:
 
 The honest form of the G1 line is therefore two numbers, not one: our measured consumption, and the
 allocation's remaining headroom as a thing we do not control.
+
+## CJAS: the row PAPER_TODO 49 says it needs before it runs (report 045)
+
+Instruction 020 asks that PAPER_TODO 49's unwritten metrics be wired as their runner is next
+touched, **CJAS first**, and PAPER_TODO 49 adds that CJAS "needs a `docs/BUDGET.md` row before it
+runs, not just a call site". This is that row. It is a **projection from a measured input**, not a
+measurement: the input is **3.4505 CPU-s per GRN-500 rollout**, measured on Fir by the k = 10
+expert canary (job 10485767, record in `results/_smoke/grn500-oracle-cost/`).
+
+`eval.finite_difference_jacobian` is generic in its `rollout` callable, so the model Jacobian and
+the simulator's come from the **same** function — no second implementation. The model side is
+forward passes and costs nothing worth a line. The simulator side is the cost:
+
+| | |
+|---|---|
+| slots in a GRN-500 plan | 5 (horizon 5 × 1 agent) |
+| rollouts per start state | **6** = 5 perturbations + 1 base, under common random numbers (D-16) |
+| start states | **1,000**, as `app:metrics` states for CJAS — note this is *not* the 100 test episodes |
+| rollouts per (seed, plan set) | 6,000 |
+| **one (seed, plan set)** | 20,703 CPU-s = **5.751 CPU-h** |
+
+**And then it depends on a detail the appendix does not state, worth 21×.** `app:metrics` gives
+"cosine similarity between the flattened model Jacobian and the simulator's" and does not say *at
+which plan* the two are evaluated:
+
+| reading | cost | what the column then means |
+|---|---|---|
+| **(a) one shared plan per start state** (e.g. a uniform draw), the same for every row | **57.5 CPU-h** | every method's model Jacobian is compared against the *same* simulator Jacobian at the *same* point, so the column is about world-model fidelity alone. The simulator Jacobian does not depend on the model at all, so it is computed once and reused across `tab:grn`'s 10 rows and `tab:ablation`'s 11 |
+| **(b) each row's own planned plan** | **1,208 CPU-h** — **60 % of ruling 002 §3's entire 2,000 CPU-h go-ahead** | the simulator Jacobian must be recomputed at each row's plans (21 plan sets), and each method is then measured at a different point, so the column is partly about *where its planner goes* rather than about its model |
+
+Reading (a) is both the cheaper one and, on the face of it, the one that makes CJAS a world-model
+metric — and under M2.2 the five LF methods share one world model, so (a) makes their CJAS values
+identical by construction, which is a free consistency check (b) does not give. BUILD has **not**
+chosen: the call site's shape follows from the reading, so wiring it first would be picking the
+answer. Flagged for ORCHESTRATOR with this row.
+
+**Also blocked on Fir** either way (ESC-FIR-SSH): GRN-500 rollouts are CPU work and the 1,000-state
+Jacobian set is not something to run on the GPU allocation.
