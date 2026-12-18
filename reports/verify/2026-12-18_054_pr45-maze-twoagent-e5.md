@@ -69,8 +69,13 @@ is solid and is the part of the argument that matters; three significant figures
 subset are not, and this is the same standard BUILD itself applied to E5's β = 16 quanta one report
 later. Ask: quote it as "roughly an order of magnitude larger, on the few dozen near-successful
 end-points" and say which definition the 0.39 % is — the per-row mean (0.36 % here) and the pooled
-ratio (0.25 % here) differ by half. Same for the goal spread: name the seed, since the escalation's
-[1.15, 6.80] / 4.67 is not what `eval_seed = 0` gives.
+ratio (0.25 % here) differ by half. Same for the goal spread, where I found the sample: the escalation
+attributes [1.15, 6.80] / 4.67 to "the 100 test episodes", and `eval_seed = 0`'s hundred give
+[1.16, 6.84] / 4.65. The quoted figures are the **training** goals — on my 1,200 generated episodes
+the dataset's goals give [1.15, 6.85] and mean pairwise **4.67**, and the per-agent terminal speed
+mean 0.154 / p99 0.442 against the escalation's 0.151 / 0.438. So the numbers are right and the
+sentence names the wrong set; the 100 test episodes are what phase 2 would actually face, and they
+are the set the argument should quote.
 
 ## 4. Note 2 — `docs/BUDGET.md`'s 773.6 CPU-h is right and its sentence is not
 
