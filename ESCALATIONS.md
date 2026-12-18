@@ -81,9 +81,20 @@ hold on Maze2D-N, read off the code and measured on the shipped shards:
 
 **Fact (1), per-episode goals.** `latentflow/envs/maze2d.py::sample_episode` draws `(state, goals)`
 per episode under D-24 ("goals in a room different from all starts"), so the 100 test episodes carry
-**100 distinct goal vectors**, spread over the whole maze: per-coordinate range [1.15, 6.80], mean
-pairwise goal distance **4.67** against a `GOAL_TOLERANCE` of **1.0**. One bound `x*` is not an
-approximation of the other 99 goals; it is a different task. And the goal is not in the observation
+**100 distinct goal vectors**, spread over the whole maze.
+
+> **Population, corrected 2026-12-18 (VERIFY report 054 note 3, ORCHESTRATOR instruction 032 §4).**
+> The spread figures below were originally written as being over "the 100 test episodes"; they are
+> over the **5,000 shipped Maze2D-2 training goals**. VERIFY regenerated 1,200 episodes and
+> separated the two: `eval_seed` 0's hundred give range [1.16, 6.84] and mean pairwise distance
+> **4.65**, the dataset's 5,000 give [1.15, 6.85] and **4.67**. The two agree to the second decimal
+> and the argument is unaffected — the goals are per-episode and spread over the maze on either
+> population — but a figure has to say which population it is over, so each now does.
+
+Over the **dataset's 5,000 goals**: per-coordinate range [1.15, 6.85], mean pairwise goal distance
+**4.67** against a `GOAL_TOLERANCE` of **1.0**. Over **`eval_seed` 0's 100 test episodes**, the
+population the table is actually scored on: range [1.16, 6.84], mean pairwise distance **4.65**.
+One bound `x*` is not an approximation of the other 99 goals; it is a different task. And the goal is not in the observation
 either — `o_0` is `[positions, velocities]`, `4N` floats, with no goal channel — so `o_0` does not
 determine the task here any more than a Push-T frame does.
 
@@ -104,11 +115,21 @@ end-points, with `x* = [goals, 0]`:
 | position half of ‖·‖² | 26.6228 | 24.7390 |
 | velocity half of ‖·‖² | 0.0649 | 0.0437 |
 | velocity share of the norm | **0.39 %** | |
-| …restricted to end-points with every agent inside tolerance (34 of 5,000) | **7.23 %** | |
+| …restricted to end-points with every agent inside tolerance (**34 rows of 5,000**) | **about 7 %** | |
 
-So the distortion is negligible on average and **7.2 % of the reward exactly where planners
-discriminate** — among the near-successful plans. That is the regime the whole table is about. (Per-
-agent terminal speed: mean 0.151, p99 0.438.) A masked norm removes it; zeros do not.
+So the distortion is negligible on average and **about 7 % of the reward exactly where planners
+discriminate** — among the near-successful plans. That is the regime the whole table is about.
+
+> **Precision, corrected 2026-12-18 (VERIFY report 054 note 3, ORCHESTRATOR instruction 032 §4).**
+> This cell originally read **7.23 %**. Three significant figures on a fraction resting on **34
+> rows** claims a precision the sample does not carry: VERIFY's own 1,200 regenerated episodes give
+> **4.17 % on 6 rows**, which is the same claim within sampling noise. The denominator now sits
+> beside the number, and the number is "about 7 %". What the argument needs is that the velocity
+> half goes from negligible to material in the near-success regime, which both samples show; it has
+> never needed the third digit.
+
+(Per-agent terminal speed over the dataset's 5,000 end-points: mean 0.151, p99 0.438; over VERIFY's
+1,200 regenerated episodes: 0.154 and 0.442.) A masked norm removes it; zeros do not.
 
 **What this changes about the answer.** Not the three resolutions — they are the same (a) re-fit per
 episode, (b) condition the policy on `x*`, (c) one goal per run — but their weight:
