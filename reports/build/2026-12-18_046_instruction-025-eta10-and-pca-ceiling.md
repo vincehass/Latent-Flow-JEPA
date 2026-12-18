@@ -4,11 +4,11 @@ report: 046
 date: 2026-12-18
 instruction: 025 §2, §2.1 (via 023 §2.1); 026 §5; 028 §4, §8; 029 §4
 status: complete
-branches: [build/025-2-eta10, build/020-8-main4-pixel-pusht]
+branches: [build/025-2-eta10, build/020-8-main4-pixel-pusht, build/020-9c-perturbseq-planning]
 tests: "1596 passed, 4 deselected in 515.29s"
 escalate: false
 blockers: []
-decisions_used: [D-1, D-18, D-42, D-45, D-53, D-64, D-65, D-66, D-67, D-68]
+decisions_used: [D-1, D-3, D-18, D-42, D-45, D-53, D-64, D-65, D-66, D-67, D-68]
 results_written:
   - results/_smoke/esc016_decode_online/decode_online_eta10.0/GRN-500/world_model/seed_107.json
   - results/_smoke/esc016_decode_online/decode_online_eta10.0/GRN-500/world_model/seed_119.json
@@ -481,3 +481,43 @@ Instruction 027 §4 reorders the queue ahead of instruction 026 §3, and this re
 **ESC-019 still blocks item 8's phase 2** and is unanswered — pixel Push-T draws a new goal per
 episode while every planner binds one `x*` at construction. Item 8's data, encoder, cell selection
 and phase-1 run path are all finished and pushed; it is the planner half that waits.
+
+## 11. D-3 — E3's prior is pinned, which unblocks item 9
+
+Item 9's remaining blocker was the Hugging Face revision, and report 045 recorded that BUILD would
+not start a 16 GB download on a laptop. **Re-reading `scripts/pin_e3_prior.py` shows that was the
+wrong blocker.** Its own docstring says the pin "resolves the repository's current commit through
+the Hub API — a metadata read of a public, ungated, Apache-2.0 repository; **it does not download the
+weights**". Pinning and fetching are deliberately separate steps; only the fetch is 16 GB and only
+the fetch belongs on the cluster. What actually blocked the pin was that `huggingface_hub` is not
+installed locally, which LUMI's container settles — it carries `huggingface_hub` 2.5.0 and
+`transformers` 5.26.0.
+
+**Pinned: `Qwen/Qwen3-8B` at `b968826d9c46dd6066d109eabc6255188de91218`.**
+
+Written by the committed tool rather than by hand, so the value in the spec is the one the tool
+resolved. Verified independently before writing, because D-3 makes this a one-way door and the sha
+goes into the paper: a second Hub read confirms `main`'s `target_commit` is the same 40-hex sha, the
+repository is **public, not gated, apache-2.0**. After the edit `load_spec(require_pin=True)` loads
+where it previously raised `PriorSpecError`.
+
+**One test had to be rewritten rather than deleted.**
+`test_the_shipped_spec_is_still_unpinned_and_is_refused` asserted that the shipped spec *was* the
+placeholder — correct while nothing had been pinned, and false by design the moment something was.
+Deleting it would have dropped the guard it was incidentally covering, so it is split in two:
+
+* `test_the_shipped_spec_is_pinned_to_one_commit` — the revision is not the placeholder and is 40
+  lowercase hex characters;
+* `test_a_placeholder_revision_is_still_refused` — the refusal itself, against a **synthetic** copy
+  of the spec with the revision put back, so it keeps testing the guard for as long as the guard
+  exists, whatever the real spec says.
+
+Checked both ways: reverting the real spec to the placeholder fails the first and not the second,
+and with the real pin in place both pass. 41 passed in `tests/test_e3_prior.py`, 92 across the
+prior and planner files.
+
+**What this does and does not unblock.** It unblocks the *spec*: an E3 run will no longer be refused
+for want of a pin. It does **not** fetch the weights — that is still a cluster step with the prior
+cache, and D-3's "fixed before any E3 run" now holds. E3's sweep itself remains item 9's work.
+
+On the branch `build/020-9c-perturbseq-planning`, with the rest of item 9's E3 wiring.
