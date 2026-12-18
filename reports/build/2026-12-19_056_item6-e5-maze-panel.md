@@ -6,7 +6,7 @@ item: "Instruction 020 item 6 — M3.2 E5's Maze2D-2 panel (the beta sweep on a 
 status: done
 branch: build/034-1-esc016-probe
 pr: ""
-commit: TBD
+commit: 1fdf786
 instruction: reports/orchestrator/2026-12-16_020_instruction.md
 tests: "1972 passed, 4 deselected (full suite, 675.27s)"
 fir_job_ids: []
