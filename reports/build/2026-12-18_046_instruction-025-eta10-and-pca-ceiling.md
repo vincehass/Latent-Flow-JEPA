@@ -362,8 +362,14 @@ missing the first time: nothing in the committed evidence said which split produ
 
 **The `recorded` and `re-scored` columns are now the same column**, and that is the acceptance test
 instruction 030 §4.3 set: same weights on same rows must reproduce. `recompute_drift` is **0.0 in
-eight of twelve and −4.70e-08 in the other four**, against 0.0019–0.0039 before — so the drift §7.4
+nine of twelve and −4.6962e-08 in the other three**, against 0.0019–0.0039 before — so the drift §7.4
 could not explain was the split, exactly as VERIFY diagnosed, and nothing else survives it.
+
+> **Corrected 2026-12-18**, ORCHESTRATOR instruction 036 §2, on VERIFY report 056's recount. This
+> paragraph read *"`recompute_drift` is **0.0 in eight of twelve and −4.70e-08 in the other
+> four**"*. Recounted from the twelve records themselves: **nine at exactly 0.0 and three at
+> −4.6962e-08**. Same conclusion — twelve consistent, the drift was the split — and a wrong count
+> against the report's own data, which is an error in the report rather than a later change of view.
 
 ### 7.1 The finding
 
