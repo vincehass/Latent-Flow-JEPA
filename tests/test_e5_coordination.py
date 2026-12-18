@@ -135,3 +135,37 @@ def test_a_beta_with_no_records_is_left_out_rather_than_filled_in(tmp_path):
 def test_aggregating_nothing_says_so_rather_than_writing_an_empty_panel(tmp_path):
     with pytest.raises(SystemExit, match="no records"):
         aggregate(tmp_path, "e5_absent")
+
+
+def test_nashconv_carries_the_resolution_it_was_measured_at():
+    """At beta=16 the measured NashConv is a few float32 quanta, and the record has to say so.
+
+    `CoordinationGame.exact_nashconv` is float64, but `q` reaches it from the planner as torch
+    float32, so probabilities near 1 are quantised at eps = 2^-23 and NashConv inherits it. The ten
+    committed beta=16 records are exact integer multiples of that quantum. Reporting `4.7684e-07`
+    without the floor beside it invites four significant figures into a caption, which is the
+    over-precise cousin of inventing a number.
+    """
+    game = CoordinationGame()
+    m = measure(game, np.asarray(game.logit_qre(16.0), dtype=np.float32), 16.0)
+    assert m["nashconv_resolution"] == pytest.approx(float(np.finfo(np.float32).eps))
+    assert m["nashconv_at_resolution_floor"] == 1.0
+
+    # ...and at beta=1 it is thousands of quanta, so the flag has to be able to be off
+    uniform = np.full((game.n_agents, game.n_own_plans), 1.0 / game.n_own_plans)
+    loose = measure(game, uniform, 1.0)
+    assert loose["nashconv_quanta"] > 1e5
+    assert loose["nashconv_at_resolution_floor"] == 0.0
+
+
+def test_the_resolution_floor_does_not_reach_the_bound_at_any_beta():
+    """The floor is only a precision caveat if it stays far below what P4 compares against.
+
+    If the quantum were within an order of magnitude of the bound, "below the bound at beta=16"
+    would be a statement about float32 rather than about the sampler, and the verdict would be
+    worthless. It is not: the tightest bound in the sweep is 0.0866.
+    """
+    game = CoordinationGame()
+    eps = float(np.finfo(np.float32).eps)
+    tightest = min(softnash_bound(game.horizon, list(action_sizes(game)), b) for b in BETAS)
+    assert tightest / eps > 1e5, (tightest, eps)

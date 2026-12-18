@@ -111,6 +111,10 @@ def measure(game: CoordinationGame, q: np.ndarray, beta: float | str) -> dict:
     b = 16.0 if beta == ANNEALED else float(beta)
     bound = float(softnash_bound(game.horizon, list(action_sizes(game)), b))
     nc = float(game.exact_nashconv(q))
+    # the quantisation `q` carries in from the planner, in NashConv's own units: payoffs are O(1)
+    # here, so one eps of probability is about one eps of NashConv
+    eps = float(np.finfo(np.asarray(q).dtype).eps) if np.asarray(q).dtype.kind == "f" else 0.0
+    eps = max(eps, float(np.finfo(np.float32).eps))   # q is float32 upstream even if cast since
     qre = game.logit_qre(b)
     return {
         "nashconv_exact": nc,
@@ -124,6 +128,17 @@ def measure(game: CoordinationGame, q: np.ndarray, beta: float | str) -> dict:
         # total variation over each agent's own-plan distribution, worst agent reported
         "qre_total_variation_max": float(np.max(0.5 * np.abs(q - qre).sum(axis=1))),
         "beta_effective": b,
+        # --- how much of this number is real, which at beta=16 is a live question
+        # `exact_nashconv` is float64, but `q` reaches it from the planner as torch float32, so the
+        # probabilities near 1 are quantised at eps = 2^-23 and NashConv inherits that. At beta=16
+        # the measured values are exact integer multiples of it (3,3,3,4,4,4,4,5,6,6 x 1.1921e-07
+        # over the ten seeds), i.e. the sampler is at the resolution floor of its own output rather
+        # than at a value anybody measured. Recording the floor beside the number is what stops
+        # `4.7684e-07` being read, or written into a caption, as four significant figures.
+        # It changes no verdict here: the bound at beta=16 is 0.0866, five orders of magnitude up.
+        "nashconv_resolution": float(eps),
+        "nashconv_quanta": float(nc / eps) if eps > 0 else float("nan"),
+        "nashconv_at_resolution_floor": float(nc < 100 * eps),
     }
 
 
