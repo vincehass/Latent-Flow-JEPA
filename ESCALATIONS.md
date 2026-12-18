@@ -2,7 +2,7 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-019 — pixel Push-T draws a **new goal every episode**, and every planner binds one `x*` at construction, so Main-4's phase 2 has no specified form  [OPEN]
+## ESC-019 — **Maze2D-N and** pixel Push-T draw a **new goal every episode**, and every planner binds one `x*` at construction, so Main-3's and Main-4's phase 2 have no specified form  [OPEN]
 - Raised by: BUILD, 2026-12-18, report `reports/build/2026-12-18_045_instruction-020-items-8-9.md`
 - Trigger: **E-5** — every available resolution changes a pre-registered element, the budget by two
   orders of magnitude, or what `tab:robust` measures. None of the three is BUILD's to pick.
@@ -73,6 +73,65 @@ the only one of the three that keeps both `app:cost`'s amortisation claim and D-
 distribution, and the mask is what makes `R̂` an approximation of the reward rather than of a
 different quantity. But (b) touches `app:model` on the headline method and the mask touches a
 pre-registered reward, which is why this is here and not in a commit.
+
+### Extended 2026-12-18 by BUILD: this is **not** pixel Push-T's alone — Maze2D-N has it too
+Found while wiring instruction 020 item 5's phase 2, which runs into the identical wall. Both facts
+hold on Maze2D-N, read off the code and measured on the shipped shards:
+
+**Fact (1), per-episode goals.** `latentflow/envs/maze2d.py::sample_episode` draws `(state, goals)`
+per episode under D-24 ("goals in a room different from all starts"), so the 100 test episodes carry
+**100 distinct goal vectors**, spread over the whole maze: per-coordinate range [1.15, 6.80], mean
+pairwise goal distance **4.67** against a `GOAL_TOLERANCE` of **1.0**. One bound `x*` is not an
+approximation of the other 99 goals; it is a different task. And the goal is not in the observation
+either — `o_0` is `[positions, velocities]`, `4N` floats, with no goal channel — so `o_0` does not
+determine the task here any more than a Push-T frame does.
+
+**Fact (2), one `x*` per planner.** Unchanged and task-independent: `fit_amortised_gfn`,
+`cem_plan_fn`, `shoot_plan_fn` and `baseline_plan_fn` all bind `x*` at construction.
+
+**The second question lands here too, and this time it is measured.** `R̂ = exp(-‖D ẑ_T − x*‖²)`
+needs `x*` at the decoder's width, `4N`. A goal is `2N`. `latentflow/data/maze.py` already explains
+why `goals` is kept separate — "the reward only reads the position half" — but that settles the
+*dataset*, not what goes in `x*`'s other `2N` slots. Writing zeros there (i.e. "at rest on the
+goal") is a choice, and the velocity half **is** inside the norm, so it is a requirement the task
+does not score: `success()` and `log_reward()` read positions only, and an agent that arrives on its
+goal still moving is a success the reward would mark down. On the 5,000 shipped Maze2D-2 training
+end-points, with `x* = [goals, 0]`:
+
+| | mean | median |
+|---|---|---|
+| position half of ‖·‖² | 26.6228 | 24.7390 |
+| velocity half of ‖·‖² | 0.0649 | 0.0437 |
+| velocity share of the norm | **0.39 %** | |
+| …restricted to end-points with every agent inside tolerance (34 of 5,000) | **7.23 %** | |
+
+So the distortion is negligible on average and **7.2 % of the reward exactly where planners
+discriminate** — among the near-successful plans. That is the regime the whole table is about. (Per-
+agent terminal speed: mean 0.151, p99 0.438.) A masked norm removes it; zeros do not.
+
+**What this changes about the answer.** Not the three resolutions — they are the same (a) re-fit per
+episode, (b) condition the policy on `x*`, (c) one goal per run — but their weight:
+- **The blast radius is not one table.** It is `tab:robust` (48 cells) **plus** `tab:twoagent`
+  (Main-3, E4) **plus** E5, E6, E7 and E9. Maze2D-N is the x-axis of E6's scaling claim and the
+  task E5's β sweep is read on, so (c) — one goal per run — would make the N-scaling slope `c1` and
+  the NashConv-vs-β curve statements about one goal per seed, not about the task family.
+- **(b) now amortises across two tasks and five experiments, not one table.** If the architecture
+  change was arguable for `tab:robust` alone, it is a different trade at this scope.
+- **(c) is cheaper here than it looks and still wrong for the same reason.** It needs no new code on
+  either task.
+- Maze2D is the *better* task to settle it on: its measurement space is 4N with a clean 2N mask,
+  where Push-T's is D-58's 9 floats with 7 unstated slots.
+
+BUILD's recommendation is unchanged and now applies to both tasks: **(b) plus a masked norm.**
+
+### What BUILD is doing so that item 5 does not idle
+Identical to item 8's position, and for the same reason. Maze2D-2 phase 1 runs end to end through
+`scripts/run.py --task maze2d --phase1-only` (N=2 and N=8, correct widths, distinct cache keys);
+`latentflow/eval/maze2d.py::evaluate_maze` and its metrics are written and tested; the guard refuses
+by name any maze run that would reach phase 2. The one piece of phase 2 that is needed under *every*
+resolution — the planners' action space — is done and is not waiting on this: `make_plan_fn` and
+`baseline_plan_fn` now take `action_sizes` from `task_dims`, and all five LF methods and the
+baselines produce `(50, 2)` two-agent plans. Nothing has to be remeasured under any answer.
 
 - Answer (Vincent, date):
 

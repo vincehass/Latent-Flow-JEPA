@@ -267,14 +267,29 @@ def build_world_model(cfg: dict, n_genes: int, horizon: int,
 
 
 def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
-                 n_genes: int, tb_steps: int, rule: str, generator, chaining=None):
+                 action_sizes: tuple[int, ...], tb_steps: int, rule: str, generator,
+                 chaining=None):
     """The method's planning call, plus whatever phase-2 history it produced.
 
     Returns `(plan_fn, diag, planner, curves)`. `diag` holds only numbers, because every metric is
     bootstrapped by `latentflow/stats/aggregate.py`; `curves` holds the per-step phase-2 series
     that VERIFY report 011 note 2 asks for and goes into the record's `extra`.
+
+    `action_sizes` comes from `latentflow/utils/task_dims.py`, one size per agent, and is the only
+    place the number of agents is decided. This used to take a gene count and derive
+    `(n_genes + 1,)` from it, with `n_agents=1` written into the CEM and shooting configs beside
+    it -- so every planner here was single-agent by construction, however many agents the task
+    had. The planners were always ready for more than one (each derives `n_agents` from
+    `len(action_sizes)`); only this function and `baseline_plan_fn` were not.
     """
-    action_sizes = (n_genes + 1,)
+    # An int is the old `n_genes` argument arriving at the new signature: say so here rather than
+    # let `len()` fail further down about something else.
+    if isinstance(action_sizes, int):
+        raise TypeError(
+            f"action_sizes must be one size per agent, not the int {action_sizes}. GRN-500's is "
+            f"({action_sizes} + 1,); take it from task_dims(cfg).action_sizes.")
+    action_sizes = tuple(int(a) for a in action_sizes)
+    n_agents = len(action_sizes)
     # D-39 (ESC-006 answered, instruction 011): every method on GRN-500 is scored by the same
     # model reward. It is a no-op for every rank-based planner and not for PLDM's MPPI, so it is
     # read once here and passed to all of them rather than only where it changes a number.
@@ -332,7 +347,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                 diag, planner, curves)
     m = cfg.get("method", {})
     if method == "lf_cem":
-        ccfg = CEMConfig(horizon=horizon, n_agents=1, space="categorical",
+        ccfg = CEMConfig(horizon=horizon, n_agents=n_agents, space="categorical",
                          action_sizes=action_sizes,
                          population=int(m.get("population", 128)),
                          iterations=int(m.get("iterations", 5)),
@@ -343,7 +358,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         return (cem_plan_fn(model, x_star, ccfg, generator=generator, per_gene=per_gene),
                 {"log_reward_per_gene": float(per_gene)}, None, {})
     if method == "lf_shoot":
-        scfg = ShootingConfig(horizon=horizon, n_agents=1, space="categorical",
+        scfg = ShootingConfig(horizon=horizon, n_agents=n_agents, space="categorical",
                               action_sizes=action_sizes,
                               n_shoots=int(m.get("n_shoots", 32)))
         return (shoot_plan_fn(model, x_star, scfg, generator=generator, per_gene=per_gene),
@@ -352,7 +367,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         # The external baselines have no phase 2: each paper's planner reads the frozen world
         # model directly, so there is no amortised policy to train and no history to record.
         # `app:cost`'s per-step time is still measured the same way, by the timing harness.
-        plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, n_genes,
+        plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, action_sizes,
                                    generator=generator, per_gene=per_gene)
         return plan_fn, {"phase2_steps": 0.0,
                          "log_reward_per_gene": float(per_gene)}, None, {}
@@ -798,7 +813,12 @@ def main() -> None:
             f"and the {int(cfg['protocol']['episodes_per_seed'])}-episode evaluation are the rest "
             f"of instruction 020 item {item}; `{evaluator}` is ready and is not yet called from "
             f"here. Refusing rather than half-running: a planner built on GRN-500's shapes would "
-            f"raise somewhere less obvious.")
+            f"raise somewhere less obvious.\n"
+            f"This is not merely unfinished: both tasks draw a NEW GOAL EVERY EPISODE while every "
+            f"planner binds one x* at construction, which is ESC-019 and is open. Phase 2 has no "
+            f"specified form until it is answered, so there is nothing here to finish yet. The "
+            f"action space, which every resolution needs, is done: make_plan_fn and "
+            f"baseline_plan_fn take action_sizes from latentflow/utils/task_dims.py.")
 
     t0 = time.time()
 
@@ -1161,9 +1181,8 @@ def main() -> None:
     stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents")
     t_p2 = time.time()
     plan_fn, phase2, planner, phase2_curves = make_plan_fn(
-        args.method, model, cfg, target.x_star, pool_z,
-                                            horizon, n_genes, tb_steps, args.rule, gen_plan,
-                                            chaining=chaining if chaining.enabled else None)
+        args.method, model, cfg, target.x_star, pool_z, horizon, _dims.action_sizes, tb_steps,
+        args.rule, gen_plan, chaining=chaining if chaining.enabled else None)
     if chaining.enabled and bool(chaining.stop):
         stage("phase 2 stopped on signal; the next job in the chain resumes it")
         return 0
@@ -1203,10 +1222,9 @@ def main() -> None:
         model_cpu = copy.deepcopy(model).to(cpu)
         pool_cpu = pool_z.to(cpu)
         gen_cpu = torch.Generator().manual_seed(derive_seed(args.seed, "flops"))
-        plan_cpu, _, planner_cpu, _ = make_plan_fn(args.method, model_cpu, cfg,
-                                                   target.x_star,
-                                                pool_cpu, horizon, n_genes, 0, args.rule,
-                                                gen_cpu)
+        plan_cpu, _, planner_cpu, _ = make_plan_fn(args.method, model_cpu, cfg, target.x_star,
+                                                   pool_cpu, horizon, _dims.action_sizes, 0,
+                                                   args.rule, gen_cpu)
         per_call = count_flops(lambda: plan_cpu(episodes[0]), {"world_model": model_cpu})
         flops = {"per_call": per_call["flops"], "per_call_n_ops": per_call["n_ops_with_flops"],
                  "per_call_top_ops": per_call["top_ops"]}

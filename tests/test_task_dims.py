@@ -206,3 +206,99 @@ def test_maze2d_s_obs_dim_is_what_the_dataset_asserts():
 def test_a_maze2d_horizon_that_disagrees_with_the_environment_is_refused():
     with pytest.raises(ValueError, match=r"drifted apart"):
         task_dims({"task": {"name": "maze2d", "n_agents": 2, "horizon": 49}})
+
+
+# ----------------------------------------------------------- the agent count the planners read
+# Instruction 020 item 5: Maze2D-N is the first task with more than one agent, and four of the five
+# planner configs carry `n_agents` as a field that defaults to 1 rather than deriving it. These pin
+# the contract `check_agent_count` enforces, and the two-agent path end to end.
+
+def test_a_config_that_claims_fewer_agents_than_it_has_action_sizes_is_refused():
+    from latentflow.utils.task_dims import check_agent_count
+    with pytest.raises(ValueError, match="action_sizes has 2 entries"):
+        check_agent_count(1, (5, 5), "CEMConfig")
+
+
+def test_one_size_for_several_agents_stays_legal_because_mppi_cycles_it():
+    # `MPPIPlanner` fills `n_agents` by cycling `action_sizes`, so `(5,)` with two agents is an
+    # abbreviation and not a disagreement. Refusing it would break PLDM's own documented shorthand.
+    from latentflow.utils.task_dims import check_agent_count
+    assert check_agent_count(2, (5,), "MPPIConfig") == 2
+
+
+def test_grn500s_single_agent_default_is_not_disturbed_by_the_check():
+    from latentflow.utils.task_dims import check_agent_count
+    assert check_agent_count(1, (501,), "CEMConfig") == 1
+
+
+@pytest.mark.parametrize("cls_path", [
+    ("latentflow.planners.cem", "CEMConfig"),
+    ("latentflow.planners.shoot", "ShootingConfig"),
+    ("latentflow.baselines.hwm", "HWMPlanConfig"),
+    ("latentflow.baselines.pldm", "MPPIConfig"),
+])
+def test_every_planner_config_with_an_agent_field_enforces_the_contract(cls_path):
+    """Each of the four, not just the one that happened to crash.
+
+    PLDM's MPPI raised an IndexError on a two-agent task; the other three would have planned for
+    one agent and returned a one-column plan, which is the failure that does not announce itself.
+    """
+    import importlib
+    cls = getattr(importlib.import_module(cls_path[0]), cls_path[1])
+    assert cls().n_agents == 1 and cls().action_sizes == (501,)   # GRN-500 unmoved
+    assert cls(n_agents=2, action_sizes=(5, 5)).n_agents == 2
+    with pytest.raises(ValueError, match="One size per agent"):
+        cls(n_agents=1, action_sizes=(5, 5))
+
+
+def test_the_five_lf_methods_plan_for_both_agents_on_maze2d():
+    """The whole point of the change: `(horizon, 2)` plans, in range, from the real make_plan_fn.
+
+    Before it, `make_plan_fn` derived `action_sizes = (n_genes + 1,)` and wrote `n_agents=1` into
+    the CEM and shooting configs, so every method here planned for one agent on a two-agent task.
+    """
+    import numpy as np
+    import torch
+
+    from latentflow.models.world_model import WorldModel, WorldModelConfig
+    from latentflow.utils.task_dims import task_dims
+    from scripts.run import make_plan_fn
+
+    cfg = {"task": {"name": "maze2d", "n_agents": 2, "horizon": 50},
+           "planner": {"log_reward_per_gene": False}, "method": {}}
+    dims = task_dims(cfg)
+    assert dims.action_sizes == (5, 5)
+    model = WorldModel(WorldModelConfig(obs_dim=dims.obs_dim, horizon=dims.horizon,
+                                        action_sizes=dims.action_sizes, dim_static=16, dim_int=16,
+                                        encoder_width=32, predictor_width=32))
+    x_star = np.zeros(dims.obs_dim, dtype="float32")
+    pool = torch.randn(64, 32)
+
+    class _Ep:
+        o_0 = np.zeros(dims.obs_dim, dtype="float32")
+        index = 0
+
+    for method in ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot"):
+        plan_fn, _, _, _ = make_plan_fn(
+            method, model, {**cfg, "method": {"n_shoots": 8, "population": 16, "iterations": 2}},
+            x_star, pool, dims.horizon, dims.action_sizes, 3, "S",
+            torch.Generator().manual_seed(0))
+        plan = plan_fn(_Ep())
+        assert plan.shape == (dims.horizon, 2), f"{method} planned {plan.shape}, not two agents"
+        assert plan.min() >= 0 and plan.max() < 5, f"{method} left the five-move action space"
+
+
+def test_make_plan_fn_names_the_old_gene_count_argument_rather_than_failing_deeper():
+    """`n_genes` used to sit in this position. A stale caller should hear why, not see a len()."""
+    import torch
+
+    from scripts.run import make_plan_fn
+    with pytest.raises(TypeError, match="not the int 500"):
+        make_plan_fn("lf_cem", None, {"task": {"name": "grn500"}}, None, None, 5,
+                     500, 0, "S", torch.Generator())
+
+
+def test_baseline_plan_fn_names_it_too():
+    from latentflow.baselines import baseline_plan_fn
+    with pytest.raises(TypeError, match="not the int 500"):
+        baseline_plan_fn("hwm", None, None, {}, 5, 500)

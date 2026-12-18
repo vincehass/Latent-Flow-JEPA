@@ -68,6 +68,8 @@ from torch import nn
 
 from latentflow.models.world_model import WorldModel, WorldModelConfig, _mlp
 
+from ..utils.task_dims import check_agent_count
+
 # App. C.1.1 writes the hinge threshold as gamma and the epsilon inside the square root
 # without giving values in either version; VICReg's own paper uses 1 and 1e-4, which is what
 # `WorldModel.vc_loss`
@@ -115,7 +117,10 @@ class MPPIConfig:
             kwargs["action_sizes"] = tuple(int(a) for a in kwargs["action_sizes"])
         return cls(**kwargs)
 
-
+    def __post_init__(self) -> None:
+        # task_dims owns the (n_agents, action_sizes) contract; this only enforces it. See
+        # `check_agent_count` for why the field exists at all and what stays legal.
+        check_agent_count(self.n_agents, self.action_sizes, "MPPIConfig")
 class MPPIPlanner:
     """Model-predictive path integral over categorical plans.
 

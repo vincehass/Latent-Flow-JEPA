@@ -26,7 +26,33 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["TaskDims", "task_dims"]
+__all__ = ["TaskDims", "check_agent_count", "task_dims"]
+
+
+def check_agent_count(n_agents: int, action_sizes: tuple[int, ...], where: str) -> int:
+    """Refuse a planner config whose agent count disagrees with its per-agent action sizes.
+
+    Four planner configs carry `n_agents` as a field (`CEMConfig`, `ShootingConfig`,
+    `HWMPlanConfig`, `MPPIConfig`); only `PlannerConfig` derives it as `len(action_sizes)`. The
+    field defaults to 1, so a config built with Maze2D-2's `action_sizes=(5, 5)` and no `n_agents`
+    plans for **one** agent and says nothing -- which is how `baseline_plan_fn` came to build every
+    baseline single-agent whatever the task, with `"n_agents": 1` written into the CEM branch as a
+    literal. PLDM's MPPI happened to fail loudly on it (an IndexError two frames down); the other
+    three would have returned a one-column plan that `evaluate_maze` then refuses, or worse, a
+    number.
+
+    A single size with several agents stays legal, because `MPPIPlanner` deliberately cycles
+    `action_sizes` to fill `n_agents` -- `(5,)` with `n_agents=2` means two agents of five actions
+    each. What is refused is the case that cannot be an abbreviation: several sizes given, and a
+    different number of agents claimed.
+    """
+    n_agents, sizes = int(n_agents), tuple(int(a) for a in action_sizes)
+    if len(sizes) > 1 and n_agents != len(sizes):
+        raise ValueError(
+            f"{where}: n_agents={n_agents} but action_sizes has {len(sizes)} entries ({sizes}). "
+            f"One size per agent, or one size for all of them; {len(sizes)} sizes cannot describe "
+            f"{n_agents} agent(s). Take both from latentflow/utils/task_dims.py::task_dims.")
+    return n_agents
 
 
 @dataclass(frozen=True)
@@ -131,12 +157,21 @@ def _maze2d(task: dict) -> TaskDims:
         # output width is already `obs_dim` and `measure_dim` stays unset, as on GRN-500.
         #
         # The task's reward, `envs.maze2d.log_reward`, reads the POSITION half only -- 2 of each
-        # agent's 4 floats. That is not the loose end it looks like: `latentflow/data/maze.py`
-        # keeps `goals` as a separate `2N` array for exactly this reason ("the reward only reads
-        # the position half, which is why `goals` is `2N` wide and kept separately rather than
-        # folded into `x_T`"), so a planner here builds its target from `goals` and never has to
-        # invent the velocity half. Pixel Push-T does NOT have that separation, which is the
-        # second half of ESC-019 and is that task's problem, not this one's.
+        # agent's 4 floats. `latentflow/data/maze.py` keeps `goals` as a separate `2N` array for
+        # that reason, which settles the DATASET: the decoder target is the whole observation and
+        # the goal is not folded into `x_T`.
+        #
+        # It does not settle `x*`, and an earlier version of this comment wrongly said it did.
+        # `R_hat = exp(-||D z_T - x*||^2)` needs `x*` at the decoder's width, `4N`; a goal is `2N`;
+        # so the velocity half of `x*` has no stated value and IS inside the norm. Zeros there
+        # ("at rest on the goal") ask for something the task does not score -- `success()` reads
+        # positions only, so an agent arriving on its goal still moving is a success the reward
+        # marks down. Measured on the shipped Maze2D-2 shards that half is 0.39% of the norm on
+        # average but **7.2%** among end-points with every agent inside tolerance, i.e. exactly
+        # where a planner is choosing between near-successful plans. That is the second half of
+        # ESC-019, and it is this task's problem too, not pixel Push-T's alone -- which is why
+        # this resolver gives the WIDTHS and no `x*`: building one is phase 2's job and phase 2 is
+        # blocked on that escalation.
         measure_dim=None,
     )
 
