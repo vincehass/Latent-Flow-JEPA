@@ -125,7 +125,7 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
                                                 generator=generator)
             log_r_uniform = _call(log_r_hat_fn, z_unif, plans_unif)
             log_prior_uniform = (None if log_prior_fn is None
-                                 else _call(log_prior_fn, z_unif, plans_unif))
+                                 else _call(log_prior_fn, z_unif, plans_unif, "log_prior_fn"))
 
     def logz_estimate(beta: float) -> float:
         """`log Z ~ log N + logsumexp_b log R~(u_b) - log B` over uniform plans `u_b`.
@@ -195,7 +195,8 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
                               generator=generator)
         with torch.no_grad():
             log_r = _call(log_r_hat_fn, z_batch, plans)
-            log_prior = None if log_prior_fn is None else _call(log_prior_fn, z_batch, plans)
+            log_prior = (None if log_prior_fn is None
+                         else _call(log_prior_fn, z_batch, plans, "log_prior_fn"))
             log_rt = tempered_log_reward(log_r, beta, log_prior, pc.prior_beta0)
         # D-32: the on-policy estimate is formed from this step's own batch, before the gradient
         # step, and both estimates are recorded so the two curves can be compared.
@@ -239,8 +240,32 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
     return history
 
 
-def _call(fn, z0: torch.Tensor, plans: torch.Tensor) -> torch.Tensor:
-    """Call `fn(z0, plans)`, or `fn(plans)` for the fixed-conditioning form."""
+def _call(fn, z0: torch.Tensor, plans: torch.Tensor, what: str = "log_r_hat_fn") -> torch.Tensor:
+    """Call `fn(z0, plans)`, or `fn(plans)` for the fixed-conditioning form, and check its width.
+
+    VERIFY report 054 on PR #46, made a required fix by ORCHESTRATOR instruction 031 §3. The
+    arity sniff below dispatches a 1-argument callable as `fn(plans)`, which is how an
+    *evaluation*-style `prior_fn` -- one that scores a fixed candidate set and returns a vector
+    of width `n_candidates` -- can be handed to training. If that width happens to equal
+    `batch_size`, `tempered_log_reward`'s `beta * log_r + beta0 * log_prior` adds two vectors
+    that index different things and the objective is silently of something else; if it does not,
+    broadcasting makes a `(B, N)` matrix and the loss still reduces to a scalar. Either way every
+    log reads normally.
+
+    That is the class of fault ESC-016 cost three weeks to, so this refuses instead. One row per
+    plan, and the width is in the message because "a shape error" without the two numbers is a
+    bug report, not a diagnosis.
+    """
     n = len([p for p in inspect.signature(fn).parameters.values()
              if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)])
-    return fn(z0, plans) if n >= 2 else fn(plans)
+    out = fn(z0, plans) if n >= 2 else fn(plans)
+    expected = int(plans.shape[0])
+    if out.shape != (expected,):
+        raise ValueError(
+            f"{what} returned shape {tuple(out.shape)} for a batch of {expected} plan(s); "
+            f"expected ({expected},), one log-reward per plan. A callable that scores a FIXED "
+            f"candidate set returns one entry per candidate, not per plan: it cannot be used for "
+            f"training, because the two vectors index different things and adding them is "
+            f"silent. Pass a callable of (z0, plans) -- or of (plans) alone for a fixed "
+            f"conditioning -- that maps this batch's plans to this batch's rewards.")
+    return out
