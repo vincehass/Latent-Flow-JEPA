@@ -98,6 +98,17 @@ def task_label(cfg: dict) -> str:
     name = str(task.get("name", "task"))
     if name == "grn500":
         return f"GRN-{int(task['n_genes'])}"
+    if name == "maze2d":
+        # Maze2D's size is its agent count, exactly as GRN-500's is its gene count, so N goes in
+        # the label for the same reason: N = 2 and N = 8 are different tasks and must not share a
+        # directory. The spelling is `Maze2D-<N>` and not `maze2d-<N>` because that is the key
+        # `scripts/make_tables.py` reads -- `tab:twoagent`'s columns say `task="Maze2D-2"` and
+        # `cell_value` looks the summary up by it, so any other spelling leaves the whole group
+        # `\TBD` however many runs are finished.
+        # (`scripts/gen_maze_data.py` files its generation records under `maze2d-<N>`, which it
+        # spells itself and which no table reads. Left alone: those records are already written,
+        # they are data provenance rather than run results, and nothing aggregates them here.)
+        return f"Maze2D-{int(task['n_agents'])}"
     return name
 
 

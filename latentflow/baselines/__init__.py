@@ -143,7 +143,8 @@ def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = F
 
 
 def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: int,
-                     n_genes: int, generator: torch.Generator | None = None,
+                     action_sizes: tuple[int, ...],
+                     generator: torch.Generator | None = None,
                      per_gene: bool = False):
     """The planner each paper specifies, as the `plan_fn` the evaluation loop calls.
 
@@ -160,18 +161,30 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
     would, and it *does* change the plan PLDM returns (measured in `tests/test_baselines.py`).
     It is passed through regardless, because equal treatment is about the reward every method is
     given, not about which methods happen to be invariant to it.
+
+    `action_sizes` is the task's, from `latentflow/utils/task_dims.py`, and is one entry per agent.
+    It used to be a gene count this derived `(n_genes + 1,)` from, which silently made every
+    baseline single-agent: Maze2D-N is the first task where that is wrong, and the planners
+    themselves were never the problem -- each reads `n_agents = len(action_sizes)` already.
     """
     # imported here, not at module scope, because `planners.interface` imports the world model
     # and the planners, and a top-level import would make the two packages circular
     from latentflow.planners.cem import CEMConfig
     from latentflow.planners.interface import cem_plan_fn, encode_profile, freeze
 
+    # An int here is the old `n_genes` argument reaching a new signature. `len()` would raise
+    # anyway, three frames down and about something else, so it is named here instead.
+    if isinstance(action_sizes, int):
+        raise TypeError(
+            f"action_sizes must be one size per agent, not the int {action_sizes}. GRN-500's is "
+            f"({action_sizes} + 1,); take it from latentflow/utils/task_dims.py::task_dims "
+            f"rather than deriving it here.")
+    action_sizes = tuple(int(a) for a in action_sizes)
     freeze(model)
     b = cfg.get("baseline", {})
-    action_sizes = (n_genes + 1,)
 
     if name == "hwm":
-        pcfg = HWMPlanConfig.from_dict({**b, "horizon": horizon,
+        pcfg = HWMPlanConfig.from_dict({**b, "horizon": horizon, "n_agents": len(action_sizes),
                                         "action_sizes": action_sizes})
         planner = HierarchicalPlanner(model, pcfg)
         log_r = latent_log_reward(model, x_star, per_gene=per_gene)
@@ -184,7 +197,8 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
 
     if name == "pldm":
         from latentflow.planners.interface import model_log_reward
-        mcfg = MPPIConfig.from_dict({**b, "horizon": horizon, "action_sizes": action_sizes})
+        mcfg = MPPIConfig.from_dict({**b, "horizon": horizon, "n_agents": len(action_sizes),
+                                     "action_sizes": action_sizes})
         planner = MPPIPlanner(mcfg)
         log_r = model_log_reward(model, x_star, per_gene=per_gene)
 
@@ -208,7 +222,8 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
         # `configs/methods/dino_wm.yaml`.
         defaults = ({"population": 300, "iterations": 30, "elite_fraction": 0.1}
                     if name == "sigreg_wm" else {})
-        ccfg = CEMConfig.from_dict({**defaults, **b, "horizon": horizon, "n_agents": 1,
+        ccfg = CEMConfig.from_dict({**defaults, **b, "horizon": horizon,
+                                    "n_agents": len(action_sizes),
                                     "space": "categorical", "action_sizes": action_sizes})
         return cem_plan_fn(model, x_star, ccfg, generator=generator,
                            per_gene=per_gene)
