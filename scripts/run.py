@@ -117,7 +117,7 @@ ORACLE_EXPERIMENT = "grn500-oracle"
 # The tasks this script can run, which is NOT the same as the tasks `latentflow.utils.task_dims`
 # knows widths for: a task needs data, a loader and an evaluation here as well. Kept as data so the
 # guard below and its error message cannot disagree about the list.
-TASKS_WITH_A_RUN_PATH = ("grn500", "pusht_pixel", "maze2d")
+TASKS_WITH_A_RUN_PATH = ("grn500", "pusht_pixel", "maze2d", "pusht2")
 LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
 METHODS = LF_METHODS + BASELINES
 SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
@@ -249,6 +249,57 @@ def load_maze_splits(args, cfg: dict, data_root: Path, stage) -> tuple:
             f"for; the world model would be built at this run's width and fed the other one.")
     stage(f"N={n_agents}: {len(train_data)} train / {len(val_data)} validation episodes, "
           f"obs_dim {train_data.obs_dim}, horizon {train_data.horizon}")
+    return train_data, val_data, None
+
+
+def load_pusht2_splits(args, cfg: dict, data_root: Path, stage) -> tuple:
+    """PushT-2's train and validation splits.
+
+    Simpler than the other two tasks' loaders, and the reason is worth stating: PushT-2 has no cell
+    axis. Maze2D-N's N selects both the data and the model width, and pixel Push-T's `(sigma,
+    n_demos)` pair selects a dataset on disk and a subsample of it, so both loaders have to reason
+    about which cell they are in. Here `app:tasks` fixes two pushers and D-27 calibrated the
+    friction so that one cannot succeed in the budget, so there is exactly one configuration; a run
+    at another pusher count would be a different task (E-5) rather than another cell. What is left
+    is checking that what is on disk is what the config asked for.
+
+    Returns `(train_data, val_data, split_file)`. `split_file` is always None: PushT-2 has no
+    compositional holdout, so there is nothing for one to name.
+    """
+    from latentflow.data.pusht2 import N_TRAIN_EPISODES, N_VAL_EPISODES, load_pusht2_dataset
+
+    n_pushers = int(cfg["task"].get("n_pushers", 2))
+    n_train = SMOKE["n_train"] if args.smoke else int(
+        cfg["task"].get("n_train_episodes", N_TRAIN_EPISODES))
+    train_data = load_pusht2_dataset(data_root, n_pushers, "train", max_examples=n_train)
+    val_data = load_pusht2_dataset(data_root, n_pushers, "validation",
+                                   max_examples=SMOKE["n_val"] if args.smoke else None)
+    if not args.smoke:
+        # D-61's argument once more: the selection metric is only comparable across methods if
+        # every method selects on the set the config fixes. The counts themselves are D-76's and
+        # not `app:tasks`'s -- every shard says so in `counts_decided_by` -- but a run that
+        # silently used fewer than the config declares would be incomparable either way.
+        want_val = int(cfg["task"].get("n_val_episodes", N_VAL_EPISODES))
+        if len(train_data) != n_train:
+            raise SystemExit(
+                f"asked for {n_train} training episodes and the split holds {len(train_data)}. "
+                f"Regenerate with `python scripts/gen_pusht2_data.py` rather than running a cell "
+                f"of `tab:twoagent` that is short.")
+        if len(val_data) != want_val:
+            raise SystemExit(
+                f"the validation split holds {len(val_data)} episodes, not the {want_val} the "
+                f"config fixes. It must be the size the config declares for every method, or the "
+                f"selection metric is not comparable across the nine.")
+    # No width check here, deliberately, though `load_maze_splits` has one: shards generated for
+    # another pusher count are refused by `PushT2EndPointDataset.__init__` itself, before this
+    # function sees them, because the width it checks against is `7 + 2 * n_pushers` with the same
+    # `n_pushers` this would pass. A second check would be unreachable, and unreachable defensive
+    # code is worse than none -- the next reader believes it is doing something.
+    # (`tests/test_pusht2_run.py::test_data_generated_for_another_pusher_count_is_refused` asserts
+    # the dataset's refusal, so the guarantee is tested where it actually lives.)
+    stage(f"{len(train_data)} train / {len(val_data)} validation episodes, "
+          f"obs_dim {train_data.obs_dim}, horizon {train_data.horizon}, "
+          f"{n_pushers} pushers")
     return train_data, val_data, None
 
 
@@ -934,11 +985,11 @@ def main() -> None:
     def stage(msg: str) -> None:
         print(f"[run +{time.time() - t0:7.1f}s] {msg}", flush=True)
 
-    if args.nashconv and args.task != "maze2d":
+    if args.nashconv and args.task not in ("maze2d", "pusht2"):
         raise SystemExit(
-            f"--nashconv is Maze2D-N's: the samplers and the true reward in "
-            f"`latentflow/eval/maze2d.py::maze_nashconv` are this task's, and `tab:twoagent`'s "
-            f"PushT-2 and GRN-500-2A NashConv columns need their own. Asked for on "
+            f"--nashconv needs the task's OWN samplers and true reward -- `maze_nashconv` and "
+            f"`pusht2_nashconv` each build theirs from their own environment -- and "
+            f"`tab:twoagent`'s GRN-500-2A column still needs a third. Asked for on "
             f"{args.task!r}.")
     task = cfg["task"]
     # The task's world-model widths, from the one resolver `scripts/wm_cache_plan.py` also uses,
@@ -979,6 +1030,10 @@ def main() -> None:
         graph_hit = False
     elif args.task == "maze2d":
         train_data, val_data, split_file = load_maze_splits(args, cfg, data_root, stage)
+        graph = pool = gspec = None
+        graph_hit = False
+    elif args.task == "pusht2":
+        train_data, val_data, split_file = load_pusht2_splits(args, cfg, data_root, stage)
         graph = pool = gspec = None
         graph_hit = False
     else:
@@ -1424,6 +1479,171 @@ def main() -> None:
         return 0
 
     # ------------------------------------------- Maze2D-N's phase 2 (instruction 020 item 5)
+    if args.task == "pusht2":
+        from latentflow.envs.pusht import PushT2
+        from latentflow.eval.metrics import (
+            N_CANDIDATES_FROM_Q,
+            N_CANDIDATES_UNIFORM,
+            N_OPPONENTS,
+        )
+        from latentflow.eval.pusht2 import (
+            evaluate_pusht2,
+            make_pusht2_episodes,
+            nashconv_metrics,
+            pusht2_config_from,
+            pusht2_metrics,
+            pusht2_nashconv,
+        )
+        from latentflow.planners.interface import goal_conditioned_log_reward
+        from latentflow.utils.reward_mask import reward_slots
+
+        # `pusht2_config_from`, not `PushTConfig()`, for the reason the maze block gives below: a
+        # config value that reached nothing would leave the run scored against the dataclass
+        # default while the YAML said otherwise. It also refuses a drifted step budget or a
+        # calibrated constant overridden alone, both of which are E-5 rather than config changes.
+        pcfg = pusht2_config_from(task)
+        env = PushT2(pcfg)
+
+        # ESC-008, exactly as on the other three tasks.
+        if tune_record is not None:
+            episode_seed = int(protocol["validation_seed"])
+            n_eval_episodes = args.episodes or (SMOKE["episodes"] if args.smoke
+                                                else int(protocol["validation_episodes"]))
+        else:
+            episode_seed = int(cfg["eval_seed"])
+            n_eval_episodes = n_episodes
+        episodes = make_pusht2_episodes(env, episode_seed, n_episodes=n_eval_episodes)
+
+        # D-72's pool, from the TRAINING split, row for row with the start observations the goals
+        # were generated beside. `PushT2EndPointDataset` sorts both by `episode_index`, so
+        # `goals[i]` is the goal of the episode `o0[i]` starts.
+        n_pool = min(SMOKE["pool"] if args.smoke else 4096, len(train_data))
+        pool_z = start_latents(model, train_data.o0[:n_pool].numpy(), device=device)
+        goals = train_data.goals[:n_pool].to(device)
+
+        # D-73 on this task's own reward: `log_reward(state, goal)` is
+        # `-sum((block_pose[:2] - goal) ** 2)`, so the BLOCK's x and y are scored and the other
+        # nine slots of the 7 + 2N observation are not. Writing zeros into the pushers' slots would
+        # ask both pushers to finish at the origin, which `success()` does not score; writing them
+        # into the block's velocity and angle would ask it to arrive stationary and upright, which
+        # it also does not.
+        slots = reward_slots(task)
+        goal_log_r = goal_conditioned_log_reward(model, slots, model.cfg.x_dim, device=device,
+                                                 per_gene=per_gene_reward(cfg))
+        if goals.shape[-1] != len(slots):
+            raise SystemExit(
+                f"the training split's goals are {goals.shape[-1]} wide and this task scores "
+                f"{len(slots)} slot(s). PushT-2's goal is the block's (x, y) and nothing else, so "
+                f"both are 2 by construction; if they have come apart the split was generated "
+                f"against a different reward than the one this run scores.")
+
+        # Not the target: with `goal_log_r` given every planner scores through it. A real `x*`
+        # here would be the ESC-019 bug.
+        x_star_unused = np.zeros(int(model.cfg.x_dim), dtype=np.float32)
+        stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents, "
+              f"conditioned on {tuple(goals.shape)} goals (D-72), "
+              f"{len(_dims.action_sizes)} pusher(s)")
+        t_p2 = time.time()
+        plan_fn, phase2, planner, phase2_curves = make_plan_fn(
+            args.method, model, cfg, x_star_unused, pool_z, horizon, _dims.action_sizes, tb_steps,
+            args.rule, gen_plan, chaining=chaining if chaining.enabled else None,
+            goals=goals, goal_log_r=goal_log_r)
+        if chaining.enabled and bool(chaining.stop):
+            stage("phase 2 stopped on signal; the next job in the chain resumes it")
+            return 0
+        phase2_seconds = time.time() - t_p2
+
+        stage(f"phase 2 done in {phase2_seconds:.1f}s; evaluating {len(episodes)} episodes")
+        t_eval = time.time()
+        # No adapter: a `PushT2Episode` already carries `.goal` (which `episode_goal_vector` reads)
+        # and `.o_0`, the same `observe()` the training split was written with.
+        outcome = evaluate_pusht2(episodes, plan_fn, env)
+        eval_seconds = time.time() - t_eval
+
+        # `tab:twoagent`'s NashConv column, opt-in (--nashconv), on its own RNG stream so the 264
+        # extra planning calls an episode cannot move the evaluated plans above.
+        nash_per_episode: list[dict] = []
+        if args.nashconv:
+            stage(f"NashConv: {len(episodes)} episodes x "
+                  f"({N_OPPONENTS} opponents + {N_CANDIDATES_FROM_Q}+{N_CANDIDATES_UNIFORM} "
+                  f"candidates) in the TRUE environment")
+            t_nash = time.time()
+            nash_rng = np.random.default_rng(derive_seed(args.seed, "nashconv"))
+            for ep in episodes:
+                nash_per_episode.append(pusht2_nashconv(ep, plan_fn, env, nash_rng))
+            stage(f"NashConv done in {time.time() - t_nash:.1f}s "
+                  f"({(time.time() - t_nash) / max(1, len(episodes)):.1f}s an episode)")
+
+        stage(f"evaluation done in {eval_seconds:.1f}s; timing the planning call")
+        tcfg = TimingConfig(n_warmup=int(cfg["timing"]["warmup_calls"]),
+                            n_calls=SMOKE["timed_calls"] if args.smoke
+                            else int(cfg["timing"]["timed_calls"]))
+        components = {"world_model": model}
+        if planner is not None:
+            components["planner"] = planner
+        timing = time_planning_calls(lambda: plan_fn(episodes[0]), tcfg, modules=components)
+
+        # One cell of `tab:twoagent`'s second group.
+        metrics = {
+            **pusht2_metrics(outcome),
+            **nashconv_metrics(nash_per_episode),
+            **{k: float(v) for k, v in phase2.items()},
+            "phase2_seconds": phase2_seconds,
+            "eval_seconds": eval_seconds,
+            "wm_train_seconds": wm_seconds,
+            "wm_steps": wm_out["steps"],
+            "n_train_examples": len(train_data),
+            "n_val_examples": len(val_data),
+            **_collapse_metrics(full_run_health),
+            "plan_seconds_median": timing["median_s"],
+            "plan_seconds_iqr": timing["iqr_s"],
+            "goal_dim": float(len(slots)),
+            "n_start_latents": float(n_pool),
+        }
+        extra = {
+            "device_report": device_report(components),
+            "timing": timing,
+            "phase2_curves": phase2_curves,
+            "goal_conditioning": {
+                "scored_slots": list(goal_log_r.scored_slots),
+                "goal_dim": len(slots),
+                "pool_rows": int(n_pool),
+                "goals_from": "the training split, row for row with the start observations",
+                "decision": "D-72 (policy conditioned on the goal), D-73 (reward masked)",
+            },
+            "episodes": {"seed": episode_seed, "n": len(episodes),
+                         "set": "validation" if tune_record is not None else "test",
+                         # Unlike Maze2D-N's, this task's execution is deterministic: `rollout`
+                         # takes no generator and the episode's stream drives the observation
+                         # noise instead. So pairing across methods is a property of the
+                         # simulator here rather than something the evaluator arranges.
+                         "noise": f"observation only, sd {pcfg.sigma:.3g} (D-40)"},
+            **({"nashconv_per_episode": [
+                {"nashconv": r["nashconv"], "per_agent_gain": list(r["per_agent_gain"]),
+                 "baseline_reward": r["baseline_reward"],
+                 "opponent_plan_spread": r["opponent_plan_spread"]}
+                for r in nash_per_episode]} if nash_per_episode else {}),
+            "cell": {"n_pushers": int(pcfg.n_pushers),
+                     "horizon": int(pcfg.horizon),
+                     "success_radius": float(pcfg.success_radius),
+                     "goal_band": [float(pcfg.goal_min), float(pcfg.goal_max)],
+                     "counts_decided_by": "D-76 (BUILD), not app:tasks"},
+            "wm_history_tail": wm_out["history"][-5:],
+        }
+        if tune_record is not None:
+            extra["tune"] = tune_record
+        stage("writing the result")
+        path = save_result(results_root, args.experiment, task_label(cfg), method_row, args.seed,
+                           metrics, cfg, device=describe_device(device),
+                           wall_time_s=time.time() - t0, extra=extra)
+        release_checkpoints(chaining)
+        print(json.dumps({"result": str(path),
+                          **{k: metrics[k] for k in ("success_rate", "mean_log_reward",
+                                                     "success_rate_noop",
+                                                     "median_block_displacement")
+                             if k in metrics}}, indent=2))
+        return 0
+
     if args.task == "maze2d":
         from latentflow.envs.maze2d import Maze
         from latentflow.eval.maze2d import (

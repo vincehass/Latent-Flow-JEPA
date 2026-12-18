@@ -44,7 +44,16 @@ from ..envs.maze2d import (
     success,
 )
 from ..utils.seed import make_rng
-from .metrics import N_CANDIDATES_FROM_Q, N_CANDIDATES_UNIFORM, N_OPPONENTS, nashconv
+from .metrics import (
+    N_CANDIDATES_FROM_Q,
+    N_CANDIDATES_UNIFORM,
+    N_OPPONENTS,
+    nashconv,
+    # Re-exported: it moved to `metrics.py` when PushT-2's NashConv was built, so
+    # that `tab:twoagent`'s two NashConv columns share one definition of the mean.
+    # Imported here because every caller of this module already reads it from here.
+    nashconv_metrics,
+)
 
 N_EPISODES = 100                 # app:common: "100 test episodes per seed"
 EPISODE_TAG = "maze2d-episode"
@@ -279,15 +288,14 @@ def maze_nashconv(episode: MazeEpisode, plan_fn: Callable[[MazeEpisode], np.ndar
     return out
 
 
-def nashconv_metrics(per_episode: list[dict], suffix: str = "") -> dict:
-    """The mean NashConv over episodes, under the name `scripts/make_tables.py` reads."""
-    if not per_episode:
-        return {}
-    out = {
-        "nashconv": float(np.mean([r["nashconv"] for r in per_episode])),
-        "nashconv_baseline_reward": float(np.mean([r["baseline_reward"] for r in per_episode])),
-        "nashconv_opponent_plan_spread": float(
-            np.mean([r["opponent_plan_spread"] for r in per_episode])),
-        "nashconv_n_episodes": len(per_episode),
-    }
-    return {f"{k}{suffix}": v for k, v in out.items()}
+__all__ = [
+    "EPISODE_TAG",
+    "N_EPISODES",
+    "MazeEpisode",
+    "evaluate_maze",
+    "make_maze_episodes",
+    "maze_config_from",
+    "maze_metrics",
+    "maze_nashconv",
+    "nashconv_metrics",
+]

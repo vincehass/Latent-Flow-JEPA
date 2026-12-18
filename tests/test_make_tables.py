@@ -474,7 +474,11 @@ METRIC_WRITERS = ("scripts/run.py", "latentflow/eval/episodes.py",
                   # `episodes.py` has to the GRN block, so the file belongs on this list for the
                   # same reason. Without it, a name this module really does write reads as
                   # unwritten and the test demands a key that would be a second spelling of it.
-                  "latentflow/eval/maze2d.py")
+                  "latentflow/eval/maze2d.py",
+                  # And PushT-2's, for exactly the same reason, since item 5 built its eval module:
+                  # `pusht2_metrics` and `pusht2_nashconv` name the keys and `scripts/run.py`'s
+                  # PushT-2 block splats them.
+                  "latentflow/eval/pusht2.py")
 
 
 def test_every_column_declares_where_its_number_comes_from():
@@ -549,12 +553,26 @@ def test_the_per_agent_column_declares_where_its_number_comes_from():
     assert METRIC_SOURCES["success_rate_agent"] == "runner"
 
 
-def test_the_nashconv_column_says_which_half_of_it_is_built():
-    """Maze2D-N's is recorded; PushT-2's is not, and METRIC_SOURCES is keyed by metric alone, so
-    the one string has to cover both halves rather than claim the column is whole."""
+def test_the_nashconv_column_says_which_groups_of_it_are_built():
+    """`tab:twoagent`'s two built groups both record it now, each through its own samplers; the
+    third, GRN-500-2A, does not exist yet. METRIC_SOURCES is keyed by metric alone, so the one
+    string has to say which groups are covered rather than claim the column is whole."""
     owner = METRIC_SOURCES["nashconv"]
     assert owner.startswith("M3.1"), owner
-    assert "PushT-2" in owner, "the string does not say which half is missing"
+    assert "Maze2D-2" in owner and "PushT-2" in owner, owner
+    assert "GRN-500-2A" in owner, "the string does not name the group that is still missing"
+
+
+def test_each_task_that_records_nashconv_has_its_own_samplers():
+    """The reward and the samplers are the task's. One module scoring another task's plans would
+    put two different quantities in one column under one header, which is the failure the
+    `--nashconv` refusal in `scripts/run.py` exists to prevent."""
+    from latentflow.eval.maze2d import maze_nashconv
+    from latentflow.eval.pusht2 import pusht2_nashconv
+
+    assert maze_nashconv is not pusht2_nashconv
+    run = (ROOT / "scripts" / "run.py").read_text()
+    assert 'if args.nashconv and args.task not in ("maze2d", "pusht2")' in run
 
 
 def test_the_maze_group_span_counts_the_per_agent_column():

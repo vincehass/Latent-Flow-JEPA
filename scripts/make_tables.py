@@ -84,12 +84,14 @@ METRIC_SOURCES = {
     "cipe": "M2.3 (eval.cipe exists; run.py does not record it)",
     "trajectory_diversity": "M3.4 (eval.trajectory_diversity exists; run.py does not record it)",
     "de_gene_f1": "M2.3 (eval.de_gene_f1 exists; run.py does not record it)",
-    # Half written. Maze2D-N's is recorded by `scripts/run.py --nashconv` through
-    # `latentflow/eval/maze2d.py::maze_nashconv`, which supplies that task's samplers and its true
-    # reward. `tab:twoagent`'s PushT-2 column needs its own: the samplers and the reward are
-    # task-specific and `maze_nashconv` refuses any other task rather than pretending otherwise.
-    # Declared pending because METRIC_SOURCES is keyed by metric alone and the column is not whole.
-    "nashconv": "M3.1 (Maze2D-N records it since item 5; PushT-2's own samplers are not built)",
+    # Both of `tab:twoagent`'s built groups record it, each through its own samplers and its own
+    # true reward -- `latentflow/eval/maze2d.py::maze_nashconv` and
+    # `latentflow/eval/pusht2.py::pusht2_nashconv` -- under `scripts/run.py --nashconv`, which
+    # refuses any other task rather than pretending a third task's reward is one of these.
+    # Still pending because the group that is NOT built, GRN-500-2A, needs a third
+    # (instruction 032 §1's canary), and METRIC_SOURCES is keyed by metric alone.
+    "nashconv": ("M3.1 (Maze2D-2 and PushT-2 both record it since item 5; "
+                 "GRN-500-2A's own samplers are not built)"),
     # Columns of experiments that have not been built at all.
     "unseen_success_rate": "M2.3 (Main-2's held-out split)",
     "seen_unseen_gap": "M2.3 (Main-2's held-out split)",
