@@ -57,7 +57,7 @@ def per_gene_reward(cfg: dict) -> bool:
     return flag
 
 from .cem import CEMConfig, CEMPlanner
-from .gfn import GFlowNetPlanner, PlannerConfig
+from .gfn import BETA_END, GFlowNetPlanner, PlannerConfig
 from .shoot import ShootingConfig, ShootingPlanner
 from .train import TBTrainConfig, train_tb
 
@@ -139,11 +139,18 @@ def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
                       tb_cfg: TBTrainConfig | None = None, use_variance: bool = False,
                       generator: torch.Generator | None = None,
                       per_gene: bool = False,
-                      chaining=None) -> tuple[GFlowNetPlanner, list]:
+                      chaining=None, log_prior_fn=None) -> tuple[GFlowNetPlanner, list]:
     """Phase 2 on a pool of start latents: train the planner once, for reuse (`app:cost`).
 
     The planner's `step_fn` is the frozen predictor, which is what makes a centralised head see
     "the latent `z_t`, computed from the prefix by the frozen world model".
+
+    `log_prior_fn` is E3's external proposal prior, forwarded to `train_tb`, which already applies
+    `beta * log R_hat + beta0 * sum_k log P0` at the **annealed** `beta` of the step it is on and
+    reads `beta0` from `PlannerConfig.prior_beta0`. It is forwarded rather than applied here for
+    exactly that reason: tilting a reward at a fixed `beta` and handing the result to a loop that
+    anneals `beta` would change the prior's weight relative to the reward over training, which is
+    not the objective E3 names.
     """
     freeze(model)
     cfg = planner_cfg if isinstance(planner_cfg, PlannerConfig) else PlannerConfig.from_dict(
@@ -153,7 +160,7 @@ def fit_amortised_gfn(model: WorldModel, pool: torch.Tensor, x_star,
     planner = GFlowNetPlanner(cfg, step_fn=_frozen_step(model)).to(pool.device)
     history = train_tb(planner, pool, model_log_reward(model, x_star, use_variance,
                                                        pool.device, per_gene=per_gene),
-                       tb_cfg, generator=generator,
+                       tb_cfg, log_prior_fn=log_prior_fn, generator=generator,
                        **({} if chaining is None else chaining.kwargs("phase2")))
     return planner, history
 
@@ -167,20 +174,46 @@ def replace_logz_head(cfg: PlannerConfig) -> PlannerConfig:
     return dataclasses.replace(cfg, logz_head=True)
 
 
+def _tilt(scorer, episode, prior_fn, beta: float, beta0: float):
+    """E3's tilt around one episode's scorer, or the scorer untouched when there is no prior.
+
+    `beta0 = 0` -- every main result -- returns `scorer` **itself**, not a wrapper around it, so a
+    run without a prior is bit-identical to one built before E3 existed rather than merely equal to
+    it. That is the property `tests/test_tilted_scorer.py` pins, and the reason it is pinned is
+    that `tab:grn` and `tab:cipe` are already measured.
+    """
+    if beta0 == 0.0 and prior_fn is None:
+        return scorer
+    from ..priors.tilted import tilted_log_reward_fn
+
+    return tilted_log_reward_fn(scorer, beta=beta, beta0=beta0,
+                                log_p0=None if prior_fn is None else prior_fn(episode))
+
+
 def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str = "S",
                 k: int | None = None, use_variance: bool = False,
-                generator: torch.Generator | None = None, per_gene: bool = False):
+                generator: torch.Generator | None = None, per_gene: bool = False,
+                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END):
     """One planning call: encode `o_0`, then rule S (one sample) or rule B (best of K).
 
     `per_gene` is passed on so that the planner is scored at the scale it was trained at (D-39).
     Rule B is an argmax over K samples, so the scale cannot change which plan it returns; the
     argument exists so that one method never holds two reward functions.
+
+    **E3's prior reaches rule B and not rule S, and that is correct rather than an omission.**
+    Rule S samples from the policy, which `train_tb` already trained against the tilted objective,
+    so the prior is in the plan it returns by construction. Rule B re-ranks K of those samples with
+    the model reward, and ranking them by the **untilted** reward would undo the tilt at the last
+    step: the policy would propose under `beta * log R_hat + beta0 * sum_k log P0` and the choice
+    among its proposals would be made under `log R_hat` alone. `beta` is `BETA_END` for the reason
+    `cem_plan_fn` gives.
     """
     log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
 
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
-        scorer = (lambda plans: log_r(z0, plans)) if rule.upper() == "B" else None
+        scorer = (_tilt(lambda plans: log_r(z0, plans), episode, prior_fn, beta, beta0)
+                  if rule.upper() == "B" else None)
         plan = planner.act(z0, scorer, rule=rule, k=k, generator=generator)
         return plan.cpu().numpy()
 
@@ -189,12 +222,29 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
 
 # ------------------------------------------------------------- LF-CEM and LF-Shoot
 def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: bool = False,
-                generator: torch.Generator | None = None, per_gene: bool = False):
+                generator: torch.Generator | None = None, per_gene: bool = False,
+                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END):
     """CEM over plans, scored by the same frozen world model (`prop:cem`, E9).
 
     CEM keeps an elite *set* by rank, so `per_gene` (D-39) cannot change a single elite or a
     single returned plan. It is accepted so that every method on GRN-500 is given the identical
     reward function, which is what equal treatment requires.
+   
+    **E3's prior.** `prior_fn(episode) -> (n_candidates,)` gives this episode's `log P0`, which the
+    spec computes once per episode from `(o_0, x*)`; `beta0` is its strength. The tilt is applied
+    **inside** `plan_fn`, after the episode is known, because the prior is per episode and this
+    builder is called once per run.
+
+    `beta` is `BETA_END` and not 1.0, and the reason is not cosmetic. This planner does not anneal,
+    so `beta` cannot change which plan it returns -- it ranks, and a positive scale is
+    rank-preserving. What it does change is `beta0 / beta`, the prior's weight **relative to** the
+    reward, and that is the only thing `beta` controls here. LF-GFN finishes training at
+    `beta_end = 16`, so sampling from it at evaluation is sampling from the objective at 16; using
+    1.0 here would give this planner's prior 16x the weight LF-GFN's has, and E3's `beta0` axis
+    would then mean a different thing in each column of the same table. `prompts/BUILD.md` §4's
+    equal treatment and the spec's own "every planner ... the same tilted objective" both read as
+    `beta_end`. **This is a reading of a pre-registered sentence, not a free choice** -- see report
+    045 §5; if ORCHESTRATOR rules the other way it is this default and nothing else.
     """
     freeze(model)
     log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
@@ -202,8 +252,9 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
 
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
-        out = planner.plan(lambda plans: log_r(z0, plans), device=z0.device,
-                           generator=generator)
+        out = planner.plan(_tilt(lambda plans: log_r(z0, plans), episode,
+                                 prior_fn, beta, beta0),
+                           device=z0.device, generator=generator)
         return out["plan"].cpu().numpy()
 
     return plan_fn
@@ -211,11 +262,28 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
 
 def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
                   use_variance: bool = False, generator: torch.Generator | None = None,
-                  per_gene: bool = False):
+                  per_gene: bool = False,
+                  prior_fn=None, beta0: float = 0.0, beta: float = BETA_END):
     """Random shooting: `n_shoots` plans, execute the best the model scores.
 
     An argmax over `n_shoots` plans, so `per_gene` (D-39) changes nothing it returns; see
     `cem_plan_fn` for why it is accepted anyway.
+   
+    **E3's prior.** `prior_fn(episode) -> (n_candidates,)` gives this episode's `log P0`, which the
+    spec computes once per episode from `(o_0, x*)`; `beta0` is its strength. The tilt is applied
+    **inside** `plan_fn`, after the episode is known, because the prior is per episode and this
+    builder is called once per run.
+
+    `beta` is `BETA_END` and not 1.0, and the reason is not cosmetic. This planner does not anneal,
+    so `beta` cannot change which plan it returns -- it ranks, and a positive scale is
+    rank-preserving. What it does change is `beta0 / beta`, the prior's weight **relative to** the
+    reward, and that is the only thing `beta` controls here. LF-GFN finishes training at
+    `beta_end = 16`, so sampling from it at evaluation is sampling from the objective at 16; using
+    1.0 here would give this planner's prior 16x the weight LF-GFN's has, and E3's `beta0` axis
+    would then mean a different thing in each column of the same table. `prompts/BUILD.md` §4's
+    equal treatment and the spec's own "every planner ... the same tilted objective" both read as
+    `beta_end`. **This is a reading of a pre-registered sentence, not a free choice** -- see report
+    045 §5; if ORCHESTRATOR rules the other way it is this default and nothing else.
     """
     freeze(model)
     log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene)
@@ -223,8 +291,9 @@ def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
 
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
-        out = planner.plan(lambda plans: log_r(z0, plans), device=z0.device,
-                           generator=generator)
+        out = planner.plan(_tilt(lambda plans: log_r(z0, plans), episode,
+                                 prior_fn, beta, beta0),
+                           device=z0.device, generator=generator)
         return out["plan"].cpu().numpy()
 
     return plan_fn
