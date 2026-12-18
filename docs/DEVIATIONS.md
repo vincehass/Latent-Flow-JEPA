@@ -649,9 +649,103 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   and is **superseded**: it is a smoke record, it was never aggregated, and it must not be quoted.
   PAPER_TODO 55 carries the sentence.
 
-<!-- DEV-016 and DEV-017 are taken by `build/025-2-eta10` (PR #43), which is held on instruction
-030's re-runs; they are not missing. Instruction 031's rule is that BUILD takes the next free
-number and says which it took: build report 049 §7 records 018. -->
+## DEV-016 — D-64's `decode_online_eta` grid was extended to η = 10 after its first two points were seen
+
+- Item / experiment: ESC-016's diagnostic probes only (`results/_smoke/esc016_decode_online/`). **No
+  pre-registered table, metric, task or method is touched**, and **D-53's floor is not moved** —
+  instruction 025 §2 is explicit that D-53 and D-55 are untouched.
+- Appendix says: nothing. `decode_online_eta` is not a pre-registered quantity; it is D-64, a term
+  ORCHESTRATOR added to probe why the decoder read-out misses D-53(b)'s floor. The appendix's
+  silence is the reason this is recorded here rather than as an E-5: there is no pre-registered
+  element to depart from.
+- We do instead, and why: instruction 023 §3 fixed the probe grid at η ∈ {0.1, 1.0} and
+  pre-committed a rule over it. Report 044 ran it and reported **branch (c)** — best decoder R²
+  0.4374 against a 0.5 floor. Instruction 025 §1 then judged that what had been measured was *"the
+  pre-registered grid does not reach the floor"* rather than *"the term misses the floor"*, on the
+  grounds that both read-outs were **monotone and unsaturated** across six of six runs and the best
+  point sat at the **top** of a two-point grid whose steps are 10× apart. Instruction 025 §2 extends
+  the grid by one point, η = 10, on configurations 7, 16 and 19 at full budget.
+
+  **The grid was extended after its own results were seen, and that is the deviation.** It is
+  recorded whichever way η = 10 lands, because a reader is entitled to know that the search was
+  widened in response to the numbers it produced — this entry exists so that the extension cannot be
+  read back as part of the original design.
+
+  Three things bound it, and they are why this is a deviation and not a fishing expedition.
+  **(i)** The rule over η = 10 was pre-committed in instruction 025 §2 *before* the runs, with all
+  three outcomes named, including "branch (c) stands as final". **(ii)** The grid is **closed**:
+  instruction 025 §2 rules out η = 100 in advance, on the ground that three decades measure the
+  response's shape and a fourth point would be chasing the floor — which `prompts/BUILD.md` rule 5
+  forbids. **(iii)** The authority is ORCHESTRATOR's own: instruction 023 §3 was its ruling, not a
+  pre-registration, and instruction 025 §1 states that extending it is therefore its own to do.
+- Scope: the three η = 10 records under
+  `results/_smoke/esc016_decode_online/decode_online_eta10.0/`, and any adoption of D-64 that
+  follows from them. BUILD selected nothing and moved no floor at either stage.
+- Status: **recorded before the η = 10 results are used.** BUILD did not extend this grid on its own
+  initiative — report 044 §5.2 named the η = 10 question and deliberately left it unanswered for
+  want of a ruling, and instruction 025 §2 states that refusal was correct.
+- **Outcome, 2026-12-18 (report 046): the extension is measured and the grid is closed.** η = 10 on
+  configurations 7 / 16 / 19 returned decoder R² 0.4320 / 0.4173 / 0.4348 and rollout 0.1395 /
+  0.1320 / 0.1332; the best figures anywhere on the three-decade grid remain η = 1's 0.4374 and
+  0.1456, against a 0.5 floor and a 0.3 bar. **Branch (c), as pre-committed in instruction 025 §2.**
+
+  The deviation bought a real answer, which is the thing a reader should weigh it by. Report 044
+  could only say that *the grid* did not reach the floor, because the best point sat at the grid's
+  top. It is now interior: η 1 → 10 moves the trained read-out by **+0.01** against the **+0.12 to
+  +0.14** that η 0.1 → 1 bought, and over the same step the rollout read-out falls in 3 of 3 runs,
+  the latent effective rank falls in 3 of 3, the target effective rank falls in 3 of 3 and the
+  end-point loss worsens in 3 of 3. So **the term saturates below the floor**. A reader who wants to
+  know whether widening the search changed the conclusion can see that it did not change the
+  *branch* — (c) both times — and did change what the branch means, from "we did not look far
+  enough" to "looking further does not help".
+
+  **No η = 100 was run and none will be**, per (ii) above.
+
+## DEV-017 — LF methods and external baselines are tuned asymmetrically, and the asymmetry is deliberate
+
+- Item / experiment: every table with both LF rows and external-baseline rows — `tab:grn` (Main-1),
+  `tab:cipe` (Main-2), `tab:twoagent` (Main-3), `tab:robust` (Main-4) and the ablation table.
+- Appendix says: `app:common` asks for "20 uniformly sampled configurations per (method, task)" and
+  says nothing that distinguishes an LF method from an external baseline. Read literally, every
+  method tunes the same object in the same way.
+- We do instead, and why: **the two families tune different objects, because they are different
+  objects.**
+  - **An LF method** takes the `world_model` block from one shared 20-configuration sweep, selected
+    on D-18's `val_end_point_relative`, and then tunes **its planner block alone** with that world
+    model frozen. DEV-008 records that half and why: `tab:grn` compares planners, so five different
+    world models would stop the column isolating the thing it exists to isolate.
+  - **An external baseline** inherits only the keys its own objective actually reads — declared per
+    method as `world_model_inherits` in `configs/methods/<baseline>.yaml` — keeps its own published
+    value for every other key, and tunes **its own `baseline.*` grid** over 20 configurations,
+    training its own phase 1 for each. HWM, SIGReg-WM, PLDM and LatDiff **never** inherit
+    `info_lambda` or `info_sigma`.
+- Why this is the honest arrangement rather than a convenience: these are the two halves of one
+  equal-treatment argument, and dropping either breaks it in the opposite direction.
+  - Forcing a baseline to inherit our whole selected `world_model` block would hand it
+    `info_lambda` — our intervention-information term — and the four baseline rows of `tab:grn`
+    would stop being external baselines at all. They would be ablations of our own method wearing
+    other names, and the comparison would flatter us by construction.
+  - Letting each LF method tune its own world model would give the five LF rows five different
+    world models, and `tab:grn`'s planner comparison would confound the planner with the encoder.
+  So the asymmetry is what keeps **both** comparisons honest, and it is reported here because a
+  reader cannot infer it from `app:common`'s single sentence.
+- What it costs, and in whose favour: it costs **the baselines less tuning freedom on the shared
+  keys and more compute**. Each of the four pays phase 1 **per configuration** — 68 configurations,
+  **13.858 GPU-h** of GRN-500's projected 50.64 at the measured LUMI rate, of which **3.358 GPU-h**
+  is the phase-1 term itself (report 046 §5.3) — where an LF method's planner sweep pays none,
+  reading a cached world model instead. **The direction of that cost is against us, not for us**:
+  the baselines get the more expensive and more faithful treatment, each trained as its own paper
+  specifies. No configuration count is reduced on either side; `app:common`'s 20 stands, and a
+  method whose grid holds fewer distinct points (SIGReg-WM's 8, LF-Shoot's 1) has fewer because the
+  grid does, which is DEV-008 / PAPER_TODO 29.
+- Status: **recorded before any table that rests on it is filled.** Required by instruction 018 §2
+  in its own right and owed since 2026-12-15; instruction 027 §3's second item is the reminder that
+  it had never been written, and DEV-008's clause about the baselines — which said the opposite,
+  ESC-013's option (b) — was corrected on main by ORCHESTRATOR on 2026-12-17 with the old wording
+  quoted in place. The enforcement is ESC-013 option (c), built in PR #40 and passed by VERIFY 048:
+  `scope_selection_to_inherits` refuses an undeclared listed key and withholds an unlisted selected
+  key, before any override is applied, and every run record carries `inherits`, `applied`,
+  `withheld` and a `reason`.
 
 ## DEV-018 — the planner's policy is conditioned on the goal, and the model reward is masked to the slots the task scores
 
