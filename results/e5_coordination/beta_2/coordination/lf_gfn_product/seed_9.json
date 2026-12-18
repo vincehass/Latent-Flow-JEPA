@@ -1,0 +1,70 @@
+{
+  "config": {
+    "method": {
+      "name": "lf_gfn_product",
+      "variant": "product"
+    },
+    "planner": {
+      "batch_size": 64,
+      "beta": 2.0,
+      "log_reward_per_gene": false,
+      "steps": 2000
+    },
+    "task": {
+      "action_sizes": [
+        2,
+        2
+      ],
+      "horizon": 1,
+      "n_agents": 2,
+      "name": "coordination",
+      "payoffs": [
+        2.0,
+        1.0
+      ]
+    }
+  },
+  "config_hash": "e28a21af9d30",
+  "created": "2026-12-18T06:18:48+0200",
+  "device": "cpu",
+  "experiment": "e5_coordination/beta_2",
+  "extra": {
+    "panel": "Coordination game",
+    "peak_rss_mb": 348.6875,
+    "q": [
+      [
+        0.9379366636276245,
+        0.062063347548246384
+      ],
+      [
+        0.9372780323028564,
+        0.06272198259830475
+      ]
+    ]
+  },
+  "git_dirty": false,
+  "git_sha": "71c9256b71a98e98972e44aa539e93ed64cd05fb",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "lf_gfn_product",
+  "metrics": {
+    "below_bound": 1.0,
+    "best_payoff": 2.0,
+    "beta_effective": 2.0,
+    "beta_final": 2.0,
+    "bound_slack": 0.46693298314723497,
+    "expected_payoff": 1.7621075972241258,
+    "f_beta": 1.9956075500692982,
+    "log_z_final": 4.023043608665466,
+    "nashconv_bound": 0.6931471805599453,
+    "nashconv_exact": 0.22621419741271032,
+    "phase2_steps": 2000.0,
+    "qre_total_variation_max": 0.04245749654637884,
+    "tb_loss_final": 0.5874896481633186
+  },
+  "seed": 9,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "coordination",
+  "wall_time_s": 2.9743380546569824
+}
