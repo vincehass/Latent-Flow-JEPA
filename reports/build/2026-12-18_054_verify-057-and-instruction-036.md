@@ -6,7 +6,7 @@ item: VERIFY 057 §2, instruction 036 §1 and §2
 status: done
 branch: build/034-1-esc016-probe
 pr: ""
-commit: PLACEHOLDER
+commit: 3f145a4
 instruction: reports/orchestrator/2026-12-18_036_instruction.md
 tests: "1900 passed, 4 deselected (full suite, 605.78s)"
 fir_job_ids: []
