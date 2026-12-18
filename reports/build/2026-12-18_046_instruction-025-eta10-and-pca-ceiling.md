@@ -5,15 +5,27 @@ date: 2026-12-18
 instruction: 025 §2, §2.1 (via 023 §2.1); 026 §5; 028 §4, §8; 029 §4
 status: complete
 branches: [build/025-2-eta10, build/020-8-main4-pixel-pusht]
-tests: "pending the full-suite run reported in section 10"
+tests: "1596 passed, 4 deselected in 515.29s"
 escalate: false
 blockers: []
-decisions_used: [D-1, D-18, D-42, D-45, D-64, D-65, D-67, D-68]
+decisions_used: [D-1, D-18, D-42, D-45, D-53, D-64, D-65, D-66, D-67, D-68]
 results_written:
   - results/_smoke/esc016_decode_online/decode_online_eta10.0/GRN-500/world_model/seed_107.json
   - results/_smoke/esc016_decode_online/decode_online_eta10.0/GRN-500/world_model/seed_119.json
   - results/_smoke/esc016_decode_online/decode_online_eta10.0/GRN-500/world_model/seed_116.json
   - results/_smoke/esc016_pca_ceiling/GRN-500/pca/seed_100.json
+  - results/_smoke/esc016_decoder_ceiling/eta0/GRN-500/decoder_ceiling/seed_107.json
+  - results/_smoke/esc016_decoder_ceiling/eta0/GRN-500/decoder_ceiling/seed_116.json
+  - results/_smoke/esc016_decoder_ceiling/eta0/GRN-500/decoder_ceiling/seed_119.json
+  - results/_smoke/esc016_decoder_ceiling/eta0.1/GRN-500/decoder_ceiling/seed_107.json
+  - results/_smoke/esc016_decoder_ceiling/eta0.1/GRN-500/decoder_ceiling/seed_116.json
+  - results/_smoke/esc016_decoder_ceiling/eta0.1/GRN-500/decoder_ceiling/seed_119.json
+  - results/_smoke/esc016_decoder_ceiling/eta1.0/GRN-500/decoder_ceiling/seed_107.json
+  - results/_smoke/esc016_decoder_ceiling/eta1.0/GRN-500/decoder_ceiling/seed_116.json
+  - results/_smoke/esc016_decoder_ceiling/eta1.0/GRN-500/decoder_ceiling/seed_119.json
+  - results/_smoke/esc016_decoder_ceiling/eta10.0/GRN-500/decoder_ceiling/seed_107.json
+  - results/_smoke/esc016_decoder_ceiling/eta10.0/GRN-500/decoder_ceiling/seed_116.json
+  - results/_smoke/esc016_decoder_ceiling/eta10.0/GRN-500/decoder_ceiling/seed_119.json
 gpu_hours_used: 0.2364
 cpu_hours_used: 0.0233
 ---
@@ -166,7 +178,7 @@ bias, so the k = 128 figure is **slightly generous** as a ceiling for `D`.
   must discard a great deal of the end state whatever it does. That is a property of GRN-500's
   expression profiles, and it is the reason the k = 128 ceiling is 0.60 rather than 0.95.
 * It does **not** say the code is the limit, and it does not separate "the code lacks the structure"
-  from "the joint objective fails to extract it". That is D-66's job (§6 below), not this one's.
+  from "the joint objective fails to extract it". That is D-66's job (§7), not this one's.
 
 The ridge's 0.7031 from report 041 is consistent and remains the argument instruction 027 §1 prefers
 for keeping §2.1's cancel branch withdrawn: it has 2,505 features and no 128-wide bottleneck, so it
@@ -296,7 +308,96 @@ the `world_model_inherits` lists, the baselines' losses, and the records' `inher
 on `build/020-9c-perturbseq-planning`, pushed before this branch merged main — instruction 016 §4's
 duplicate check, applied to this table rather than to `DECISIONS.md`.
 
-## 7. Flagged, not changed
+## 7. D-66 — the exact ceiling, and the answer it gives
+
+Instruction 027 §2 ruled this in beside §2.1 and §4 ordered it second. **It is done**, and it is the
+measurement that settles which half of ESC-016 is still live.
+
+`latent_health` reports `decoder_r2` as `r2_of(decode(prediction_target(o_T)))` — the learned `D`
+applied to the stored target embedding `y`. `D` is `nn.Linear(d, x_dim, bias=False)` fitted by SGD
+jointly with four other terms, and `r2_of` holds `SS_tot` fixed, so maximising `decoder_r2` over
+linear maps **is** minimising `‖x − yW‖²`, which `lstsq` solves exactly. `scripts/decoder_ceiling.py`
+computes that optimum, without an intercept because `D` has none.
+
+All twelve checkpoints survived, so this ran over the **whole** grid rather than §2's three points.
+Twelve records, `check_record` all pass, one `git_sha` (`0a65cf7ec`), `git_dirty: false`, `device:
+cpu`, ~3.5 s each — **0.0117 CPU-h for the whole table**.
+
+| η | cfg | recorded `D` | re-scored `D` | **exact `W*`** | read-out headroom |
+|---|---|---|---|---|---|
+| 0 | 7 | 0.280023 | 0.282005 | **0.366385** | +0.0844 |
+| 0 | 16 | 0.224791 | 0.226663 | **0.320784** | +0.0941 |
+| 0 | 19 | 0.250436 | 0.254172 | **0.351511** | +0.0973 |
+| 0.1 | 7 | 0.295966 | 0.298569 | **0.416348** | +0.1178 |
+| 0.1 | 16 | 0.278654 | 0.281403 | **0.403188** | +0.1218 |
+| 0.1 | 19 | 0.369159 | 0.372208 | **0.443835** | +0.0716 |
+| 1.0 | 7 | 0.418899 | 0.422495 | **0.482210** | +0.0597 |
+| 1.0 | 16 | 0.401848 | 0.405702 | **0.461040** | +0.0553 |
+| 1.0 | 19 | 0.437393 | 0.440396 | **0.495748** | +0.0554 |
+| 10 | 7 | 0.432028 | 0.435674 | **0.493009** | +0.0573 |
+| 10 | 16 | 0.417275 | 0.421093 | **0.477485** | +0.0564 |
+| 10 | 19 | 0.434804 | 0.437780 | **0.498140** | +0.0604 |
+
+### 7.1 The finding
+
+**Not one of the twelve codes supports the 0.5 floor, even with a perfect linear read-out.** The best
+exact ceiling anywhere is **0.498140** (η = 10, configuration 19) — short of the floor by **0.00186**.
+
+Against instruction 027 §2's three pre-named outcomes, the answer is "well above 0.28" **and** the
+floor is still out of reach, which §2 did not anticipate as a single case and which is more
+informative than either branch alone:
+
+* **There is real read-out headroom**, so "the joint objective fails to extract what the code holds"
+  is *partly* true: at η = 0 a perfectly fitted `D` would score 0.3664 where the trained one scores
+  0.2820, a gain of +0.0844 for free. D-18's SGD read-out is leaving something on the table.
+* **Closing all of it still misses the floor.** That is the decisive part. Even granting every run
+  its optimal decoder, the grid tops out at 0.4981. **So no fix to how `D` is fitted can clear
+  D-53(b)'s floor** — and that is the half of ESC-016 that would have been ORCHESTRATOR's.
+* **The code is therefore the binding limit**, which makes the live candidates the ones that shape
+  the code — `vc_gamma`, the EMA, the partition — and instruction 026 §2 makes those **Vincent's
+  choice**. This report does not touch them.
+
+### 7.2 Two refinements this adds to §2 and §4
+
+* **The ceiling does not turn over, although the fitted read-out does.** η 1 → 10 raises the exact
+  ceiling in 3 of 3 (+0.0108, +0.0164, +0.0024) while the *fitted* decodability moved +0.013 / +0.015
+  / −0.003 and the rollout, both ranks and the end-point loss all moved the wrong way (§2). So the
+  precise statement is: **more decoder weight keeps making the code marginally more linearly
+  readable, at a rate that has collapsed to near nothing, while degrading everything else.** §2's
+  "turns over" is right about the read-outs it names and about the best figure anywhere; it is not
+  true of the code's own linear readability, and this report should not be read as claiming it is.
+* **The headroom shrinks as η rises** — 0.084–0.097 at η = 0, 0.055–0.060 at η = 1 and 10. The term
+  is doing exactly what it was added to do, closing the gap between `D` and the best `D` there is.
+  The trouble is the ceiling it converges to.
+
+### 7.3 Against the PCA row, which measures something else
+
+§4's hard k = 128 row says a 128-wide linear read-out of **this data** tops out at 0.5984. The best
+**code** in the grid admits 0.4981, or **83.2 %** of that. The pre-registered floor sits at **83.6 %**
+of it. So the floor is, to within a fifth of a percentage point, exactly where the best code in the
+grid already reaches — and the ≈ 0.10 between 0.4981 and 0.5984 is the margin a *better code*, rather
+than a better read-out, could still recover.
+
+### 7.4 What I checked, including what did not come out clean
+
+* **The re-scored figure is not the recorded figure.** `D` re-scored here lands 0.0019–0.0037 **above**
+  what each record reports, in the same direction in all twelve. That is a small systematic
+  difference, not noise, and it is almost certainly the row set: this script takes
+  `eval_index(len(val))` over a `max_examples=5000` validation split, and a run's `latent_health`
+  takes its own `batch_size`/`n_batches` truncation. **It does not affect the finding** — the
+  comparison that matters, exact against re-scored, is computed on identical rows within each
+  invocation — but it is reported rather than buried, and the record carries it as
+  `recompute_drift`. Both figures are in every record so a reader can see the size of it.
+* The exact figure is never below the re-scored one, in any of the twelve, as it must not be.
+* `load_state_dict(strict=True)` passed for all twelve, so the architecture rebuilt from each record
+  is the architecture its checkpoint holds.
+* **The §2.1 ceiling reproduced on two platforms.** LUMI's job `24595325_100` had in fact
+  COMPLETED in 16 s before my `scancel` reached it, so the same measurement exists from Fir and from
+  LUMI, both clean at `d40bed695`, both `device: cpu`: all eleven metrics agree to **1e-12**
+  (`pca_r2_k128` 0.5984084839966086 against 0.5984084839966085). Two CPU architectures, one answer.
+  Only Fir's record is committed, since the paths are the same; the agreement is recorded here.
+
+## 8. Flagged, not changed
 
 * **Records carry no torch version field.** The LUMI container is torch 2.13.0+rocm7.2.lumi.aif and
   local/CI is 2.15.0, and a reader of a record cannot tell which produced it. `save_result` could
@@ -310,7 +411,7 @@ duplicate check, applied to this table rather than to `DECISIONS.md`.
 * **Fir is up**, confirmed with `slurm/fir_check.sh` (never by opening a login). That unblocks the
   CJAS call site's second half and D-57 part 3, both of which were carrying `ESC-FIR-SSH`.
 
-## 8. Two bookkeeping faults found by reading instructions 026–029 against the branches
+## 9. Two bookkeeping faults found by reading instructions 026–029 against the branches
 
 Instruction 016 §4 says to check for duplicate D-row numbers after every merge. Doing that turned up
 both of these; neither is a code defect and neither changes a ruling.
@@ -339,7 +440,7 @@ DEV number: LF methods get a tuned shared block; baselines get the shared keys t
 plus their own published `baseline.*` grids. Carried into §9's first item, since it belongs with the
 code that enforces it.
 
-## 9. What happens next, in instruction 027 §4's order
+## 10. What happens next, in instruction 027 §4's order
 
 Instruction 027 §4 reorders the queue ahead of instruction 026 §3, and this report adopts that order.
 
@@ -361,20 +462,17 @@ Instruction 027 §4 reorders the queue ahead of instruction 026 §3, and this re
    contradicting clause has already been corrected on main by ORCHESTRATOR, with the old wording
    quoted in place.
 
-2. **D-66, the exact ceiling** (instruction 027 §2) — closed form, 128 features, seconds of CPU.
-   **The checkpoints survived, and more of them than §2 asks for.** §2 asks for report 035's three
-   configurations and for report 044's η = 1.0 runs "if their phase-1 state survived". Checked
-   against `$FLASH_DIR/wm_cache` on LUMI by the `world_model_cache.key` each record carries: **all
-   twelve are present** — configurations 7, 16 and 19 at η = 0 (report 035's `main1_tune` records,
-   keys `3958866d…`, `3d70da1b…`, `f87e7609…`), at η = 0.1 and η = 1.0 (report 044) and at η = 10
-   (§1 above), out of 82 cached checkpoints. So D-66 can be run over the **whole** grid rather than
-   the three points, at no extra training cost, and the read-out headroom can be read as a function
-   of η beside the decodability it was supposed to buy. It is a re-score, not a retrain. This is the measurement that separates "the code is
-   the limit" (≈ 0.28 → Vincent's `vc_gamma` / EMA / partition) from "the joint objective fails to
-   extract it" (well above 0.28 → ORCHESTRATOR's, since D-18's read-out is not pre-registered).
-   §4 above cannot separate those and does not claim to.
+2. **D-66 is done — §7.** Both of §2's conditions were met and bettered: all twelve checkpoints
+   survived, so it ran over the whole grid rather than the three points §2 asked for. The answer is
+   that **no fix to how `D` is fitted can clear the floor**, which closes the half of ESC-016 that
+   would have been ORCHESTRATOR's and leaves `vc_gamma`, the EMA and the partition — Vincent's, per
+   instruction 026 §2.
+
 3. §2.1's rows are **done** (§4). Nothing further is owed there.
-4. Then instruction 026 §3's parallel items: 8 and 9 to completion, then 5 and 6.
+4. **So the queue is now instruction 026 §3's**, with every measurement §2 and §2.1 asked for in
+   hand: items **8 and 9 to completion, then 5 and 6**. What remains owed from the instructions read
+   today is small and is listed above — **DEV-017** (§9.2), the **D-66 renumbering** (§9.1), and
+   GEARS' setup when M2.3 is reached (§8).
 
 **ESC-019 still blocks item 8's phase 2** and is unanswered — pixel Push-T draws a new goal per
 episode while every planner binds one `x*` at construction. Item 8's data, encoder, cell selection

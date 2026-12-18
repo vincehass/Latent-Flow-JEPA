@@ -1,0 +1,141 @@
+{
+  "config": {
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "name": "world_model"
+    },
+    "planner": {
+      "log_reward_per_gene": true
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 1.0,
+      "tuning_configs": 20,
+      "validation_episodes": 50,
+      "validation_seed": 54321
+    },
+    "results_root": "results",
+    "search_space": {
+      "world_model.decoder_weight_eta": [
+        0.1,
+        1.0
+      ],
+      "world_model.ema": [
+        0.99,
+        0.996,
+        0.999
+      ],
+      "world_model.info_lambda": [
+        0.001,
+        0.01,
+        0.1,
+        1.0
+      ],
+      "world_model.info_sigma": [
+        0.01,
+        0.1
+      ],
+      "world_model.vc_gamma": [
+        0.1,
+        1.0,
+        10.0
+      ]
+    },
+    "seed": 119,
+    "task": {
+      "compositional_holdout_pairs": 1650,
+      "expert_fraction": 0.5,
+      "hill_range": [
+        2,
+        4
+      ],
+      "horizon": 5,
+      "mean_in_degree": 4,
+      "micro_steps": 1000,
+      "n_cells": 32,
+      "n_genes": 500,
+      "n_train_plans": 30000,
+      "n_val_plans": 5000,
+      "name": "grn500",
+      "split_file": "data/splits/grn500_compositional.npz"
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": 19,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decode_online_eta": 10.0,
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.99,
+      "info_k": 64,
+      "info_lambda": 0.1,
+      "info_sigma": 0.01,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "variance_head": false,
+      "vc_gamma": 10.0
+    }
+  },
+  "config_hash": "7afcae6931d6",
+  "created": "2026-12-18T04:50:08+0200",
+  "device": "cpu",
+  "experiment": "esc016_decoder_ceiling/eta10.0",
+  "extra": {
+    "fitted_on": "the rows it scores, without an intercept, as D has no bias",
+    "source_record": "results/_smoke/esc016_decode_online/decode_online_eta10.0/GRN-500/world_model/seed_119.json",
+    "wm_cache_key": "eb568946b7d63fb796ac6d031074a921"
+  },
+  "git_dirty": false,
+  "git_sha": "0a65cf7ec3d64155fbb21e2aa4d3496070ec8f73",
+  "host": "uan01",
+  "index_kind": "seed",
+  "method": "decoder_ceiling",
+  "metrics": {
+    "code_width": 128,
+    "decoder_r2_exact": 0.4981403950784662,
+    "decoder_r2_recomputed": 0.4377802709582512,
+    "decoder_r2_recorded": 0.4348042723544733,
+    "graph_seed": 100,
+    "n_genes": 500,
+    "n_rows": 5000,
+    "read_out_headroom": 0.060360124120214964,
+    "recompute_drift": 0.0029759986037779518
+  },
+  "seed": 119,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "GRN-500",
+  "wall_time_s": 3.394282341003418
+}
