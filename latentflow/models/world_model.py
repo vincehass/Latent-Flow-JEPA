@@ -141,19 +141,86 @@ def _mlp(sizes: list[int], activation=nn.GELU, final_activation: bool = False) -
     return nn.Sequential(*layers)
 
 
-class ConvEncoder(nn.Module):
-    """4-block ConvNet for pixel observations (Table `tab:hparams`): 64x64x3 -> latent."""
+def conv_resolution(obs_dim: int, in_channels: int = 3) -> int:
+    """The square frame side a flat observation of `obs_dim` values unflattens to.
 
-    def __init__(self, latent_dim: int, in_channels: int = 3, width: int = 32):
+    Kept here, beside `ConvEncoder`, rather than taken from `latentflow.envs.pusht_pixel`: that
+    module imports mujoco, and a GRN-500 run that never touches a pixel should not pay for it (the
+    same reason `latentflow/utils/task_dims.py` imports the environments lazily). The channel count
+    is a default rather than a lookup for the same reason, and `tab:hparams` fixes it at 3.
+
+    Raises rather than rounding. An `obs_dim` that is not `C * s * s` means the config and the
+    encoder disagree about what the observation is, and a rounded side would build a head of the
+    wrong size and train anyway.
+    """
+    if obs_dim <= 0 or in_channels <= 0:
+        raise ValueError(f"obs_dim {obs_dim} and in_channels {in_channels} must both be positive")
+    if obs_dim % in_channels:
+        raise ValueError(
+            f"a flat observation of {obs_dim} values is not {in_channels} equal channels")
+    per_channel = obs_dim // in_channels
+    side = math.isqrt(per_channel)
+    if side * side != per_channel:
+        raise ValueError(
+            f"{obs_dim} values over {in_channels} channels is {per_channel} per channel, which is "
+            f"not a square frame. `encoder: conv` needs a square observation; a task with a "
+            f"non-square one needs its own branch here rather than a rounded side.")
+    return side
+
+
+class ConvEncoder(nn.Module):
+    """4-block ConvNet for pixel observations (Table `tab:hparams`): 64x64x3 -> latent.
+
+    **Takes the flat observation vector the rest of the code passes around, and reshapes here.**
+    Every task hands the model a `(B, obs_dim)` row: that is what `EndPointBatch` carries, what
+    `obs_dim` counts, what the world-model cache key is computed from, and what `end_point_metrics`
+    and `latent_health` index. Pixel Push-T's rows are 64*64*3 = 12,288 wide. Only this encoder
+    needs the pixels back in their grid, so it is the one place that restores it -- the
+    alternative, making `batch()` emit `(B, C, H, W)` for this one task, would put a task-shaped
+    special case into the container that four other call sites read as flat rows.
+
+    `(B, C, H, W)` is accepted unchanged, so a caller holding real frames (the dataset's own
+    `images()` accessor) does not have to flatten them just to have them restored.
+
+    `resolution` is explicit rather than assumed. The old head read `chans[-1] * 4 * 4`, which is
+    the right size for a 64x64 input and silently the wrong one for any other: four stride-2
+    blocks take 64 -> 32 -> 16 -> 8 -> 4, and the 4 was written in. `tab:hparams` fixes 64x64x3,
+    so the default does not move; what changes is that a different resolution now fails loudly at
+    construction instead of quietly mis-sizing the head.
+    """
+
+    def __init__(self, latent_dim: int, in_channels: int = 3, width: int = 32,
+                 resolution: int = 64):
         super().__init__()
+        if resolution % 16 != 0 or resolution < 16:
+            raise ValueError(
+                f"resolution {resolution} must be a multiple of 16 and at least 16: four "
+                f"stride-2 blocks halve it four times, and a non-multiple would make the head's "
+                f"input size depend on how Conv2d rounds rather than on the architecture.")
+        self.in_channels, self.resolution = int(in_channels), int(resolution)
+        self.obs_dim = self.in_channels * self.resolution * self.resolution
         chans = [in_channels, width, width * 2, width * 4, width * 8]
         blocks: list[nn.Module] = []
         for i in range(4):
             blocks += [nn.Conv2d(chans[i], chans[i + 1], 4, stride=2, padding=1), nn.GELU()]
         self.blocks = nn.Sequential(*blocks)
-        self.head = nn.Linear(chans[-1] * 4 * 4, latent_dim)   # 64 -> 32 -> 16 -> 8 -> 4
+        spatial = resolution // 16                             # 64 -> 32 -> 16 -> 8 -> 4
+        self.head = nn.Linear(chans[-1] * spatial * spatial, latent_dim)
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        if obs.dim() == 2:
+            if obs.shape[1] != self.obs_dim:
+                raise ValueError(
+                    f"a flat observation of width {obs.shape[1]} cannot be a "
+                    f"{self.in_channels}x{self.resolution}x{self.resolution} frame "
+                    f"({self.obs_dim} values). The encoder reshapes the flat row the batch "
+                    f"carries; a width that does not divide into the frame means the config's "
+                    f"`obs_dim` and this encoder's resolution disagree.")
+            obs = obs.reshape(obs.shape[0], self.in_channels, self.resolution, self.resolution)
+        elif obs.dim() != 4:
+            raise ValueError(
+                f"expected a flat `(B, {self.obs_dim})` batch or `(B, C, H, W)` frames, got "
+                f"shape {tuple(obs.shape)}.")
         h = self.blocks(obs)
         return self.head(h.flatten(1))
 
@@ -173,17 +240,36 @@ class ActionEmbedding(nn.Module):
 
 
 # ---------------------------------------------------------------------------------- the model
-def world_model_kwargs(cfg: dict, n_genes: int, horizon: int) -> dict:
+def world_model_kwargs(cfg: dict, obs_dim: int, horizon: int, *,
+                       action_sizes: tuple[int, ...] | None = None,
+                       measure_dim: int | None = None) -> dict:
     """The shared architecture, identical for every method -- that is the equal-treatment rule.
 
     Lives here rather than in `scripts/run.py` because the world-model cache keys on it
     (`latentflow/utils/wm_cache.py`), and `scripts/wm_cache_plan.py` derives the same keys
     without running anything: two copies of this mapping would be two different keys.
+
+    `obs_dim` was `n_genes` while GRN-500 was the only task with a run path. It is the observation
+    width, which on GRN-500 is the gene count because "the observation *is* the expression profile"
+    (`latentflow/data/grn.py`) and on pixel Push-T is the flattened image.
+
+    **`action_sizes` and `measure_dim` default to GRN-500's derivation so that task's kwargs -- and
+    therefore its cache key, and therefore every checkpoint and record already written -- do not
+    move.** `action_sizes` defaults to `(obs_dim + 1,)`, which is GRN-500's "one action per gene
+    plus the no-op", and that identity is a coincidence of this task rather than a general rule, so
+    a task whose action space is not its observation width passes its own. `measure_dim` is left out
+    of the dict entirely when it is None, rather than set to the dataclass default, because a key
+    present with its default value is a *different* cache key from a key absent:
+    `tests/test_task_dims.py::test_grn500_s_world_model_kwargs_have_not_moved` pins the exact dict.
     """
     wm = dict(cfg.get("world_model", {}))
     pred = wm.pop("predictor", {}) or {}
     kw = {k: v for k, v in wm.items() if k in WorldModelConfig.__dataclass_fields__}
-    kw.update(obs_dim=n_genes, action_sizes=(n_genes + 1,), horizon=horizon)
+    kw.update(obs_dim=obs_dim,
+              action_sizes=(obs_dim + 1,) if action_sizes is None else tuple(action_sizes),
+              horizon=horizon)
+    if measure_dim is not None:
+        kw["measure_dim"] = int(measure_dim)
     if "layers" in pred:
         kw["predictor_layers"] = int(pred["layers"])
     if "width" in pred:
@@ -201,7 +287,9 @@ class WorldModel(nn.Module):
         d = c.latent_dim
 
         if c.encoder == "conv":
-            self.encoder: nn.Module = ConvEncoder(d)
+            # `obs_dim` is the flat frame width, so the resolution follows from it and the channel
+            # count rather than being a second place the 64 is written down.
+            self.encoder: nn.Module = ConvEncoder(d, resolution=conv_resolution(c.obs_dim))
         else:
             sizes = [c.obs_dim] + [c.encoder_width] * c.encoder_layers + [d]
             self.encoder = _mlp(sizes)

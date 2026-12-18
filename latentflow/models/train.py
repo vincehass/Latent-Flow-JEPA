@@ -72,8 +72,22 @@ DEGENERATE_VAR_FRACTION = 1e-9
 
 
 @torch.no_grad()
+def _measured(measurement: str | None) -> dict:
+    """`{"measurement": ...}` when a task names which array `x_T` is, and `{}` when it does not.
+
+    Pixel Push-T has two candidates -- the state and the image (ESC-017 item 1) -- and D-58 ruled
+    the state, so the run path passes `"state"`. Forwarded only when it is not None so that a
+    dataset whose `x_T` is unambiguous (GRN-500, Maze2D, Perturb-seq) is called with exactly the
+    arguments it was called with before, and does not grow a keyword it has no use for. That is
+    also why this is a dict rather than a default: `GRNEndPointDataset.iter_batches` would raise on
+    an unexpected `measurement=None`, and silently accepting one is how the wrong array gets
+    trained against.
+    """
+    return {} if measurement is None else {"measurement": str(measurement)}
+
+
 def end_point_metrics(model: WorldModel, data: GRNEndPointDataset, batch_size: int = 256,
-                      n_batches: int = 20, device=None) -> dict:
+                      n_batches: int = 20, device=None, measurement: str | None = None) -> dict:
     """End-point loss on `data`, absolute and relative, over up to `n_batches` batches.
 
     `end_point` is the mean `||g(f(o_0), a) - sg[f_target(o_T)]||^2`. `end_point_relative`
@@ -101,7 +115,8 @@ def end_point_metrics(model: WorldModel, data: GRNEndPointDataset, batch_size: i
     model.eval()
     sq_err, sq_target, seen = 0.0, 0.0, 0
     sum_y = None
-    for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False)):
+    for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False,
+                                                **_measured(measurement))):
         if i >= n_batches:
             break
         b = batch.to(device)
@@ -154,7 +169,7 @@ def end_point_metrics(model: WorldModel, data: GRNEndPointDataset, batch_size: i
 
 @torch.no_grad()
 def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int = 256,
-                  n_batches: int = 20, device=None) -> dict:
+                  n_batches: int = 20, device=None, measurement: str | None = None) -> dict:
     """The collapse diagnostics the validity floor is applied to (instruction 018 section 4, item 2).
 
     A small `val_end_point_relative` is also what a **collapsed** encoder scores: if `f_target`
@@ -195,7 +210,8 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     was_training = model.training
     model.eval()
     zs, targets, x_hats, x_target_hats, xs = [], [], [], [], []
-    for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False)):
+    for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False,
+                                                **_measured(measurement))):
         if i >= n_batches:
             break
         b = batch.to(device)
@@ -240,9 +256,10 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
 
 
 def end_point_loss(model: WorldModel, data: GRNEndPointDataset, batch_size: int = 256,
-                   n_batches: int = 20, device=None) -> float:
+                   n_batches: int = 20, device=None, measurement: str | None = None) -> float:
     """The absolute end-point loss alone; see `end_point_metrics` for the relative form."""
-    return end_point_metrics(model, data, batch_size, n_batches, device)["end_point"]
+    return end_point_metrics(model, data, batch_size, n_batches, device,
+                             measurement=measurement)["end_point"]
 
 
 def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
@@ -250,7 +267,8 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
                       val_data: GRNEndPointDataset | None = None,
                       device=None, generator: torch.Generator | None = None,
                       checkpoint_dir=None, checkpoint_every: int = 0,
-                      checkpoint_spec: dict | None = None, stop=None) -> dict:
+                      checkpoint_spec: dict | None = None, stop=None,
+                      measurement: str | None = None) -> dict:
     """Train in place and return the history plus the final validation end-point loss.
 
     One optimiser step per batch; the EMA target encoder is updated after each step, which is
@@ -309,7 +327,8 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             order = torch.randperm(len(train_data), generator=generator)
             batch_in_epoch = 0
         for batch in train_data.iter_batches(cfg.batch_size, drop_last=drop_last,
-                                             order=order, start_at=batch_in_epoch):
+                                             order=order, start_at=batch_in_epoch,
+                                             **_measured(measurement)):
             n_batches += 1
             if step >= cfg.steps:
                 break
@@ -355,7 +374,7 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             model.ema_update()
             if val_data is not None and cfg.eval_every and step % cfg.eval_every == 0:
                 val = end_point_metrics(model, val_data, cfg.batch_size, cfg.eval_batches,
-                                        device)
+                                        device, measurement=measurement)
                 logs["val_end_point"] = val["end_point"]
                 logs["val_end_point_relative"] = val["end_point_relative"]
             history.append(logs)
@@ -389,7 +408,8 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
         # training, and nothing will read them, because no batch will be drawn.
         _save(None, 0)
     if val_data is not None:
-        val = end_point_metrics(model, val_data, cfg.batch_size, cfg.eval_batches, device)
+        val = end_point_metrics(model, val_data, cfg.batch_size, cfg.eval_batches, device,
+                                measurement=measurement)
         out["val_end_point"] = val["end_point"]
         out["val_end_point_relative"] = val["end_point_relative"]
         out["val_target_sq_norm"] = val["target_sq_norm"]

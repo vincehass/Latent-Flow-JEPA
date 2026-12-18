@@ -35,6 +35,7 @@ from latentflow.models.train import WMTrainConfig
 from latentflow.models.world_model import world_model_kwargs
 from latentflow.utils.config import apply_override, load_config
 from latentflow.utils.seed import tuning_seed
+from latentflow.utils.task_dims import task_dims
 from latentflow.utils.tuning import (
     config_overrides,
     sample_configs,
@@ -76,11 +77,15 @@ def selected_overrides(root: Path | None, experiment: str, task: str, method: st
 def keys_for(task: str, method: str, final: bool, selected: list[str] | None = None) -> list[tuple]:
     """`(run label, cache key)` for every run the protocol will make of this (task, method)."""
     def spec_for(cfg: dict, seed: int, steps: int) -> str:
+        _d = task_dims(cfg)
         wm_cfg = WMTrainConfig.from_dict(cfg)
         wm_cfg = type(wm_cfg)(**{**wm_cfg.__dict__, "steps": steps})
         return cache_key(world_model_spec(
             model_class(method, BASELINES),
-            world_model_kwargs(cfg, int(cfg["task"]["n_genes"]), int(cfg["task"]["horizon"])),
+            # `task_dims`, not `cfg["task"]["n_genes"]`: this plan's keys have to be the keys
+            # `run.py` writes, and a second derivation of a task's widths is a second set of keys.
+            # Also, a non-GRN task has no `n_genes` at all.
+            world_model_kwargs(cfg, _d.obs_dim, _d.horizon, **_d.kwargs()),
             cfg.get("baseline", {}) if method in BASELINES else {},
             {k: getattr(wm_cfg, k) for k in TRAIN_KEY_FIELDS},
             PLACEHOLDER_DATA, seed, torch.device("cpu")))

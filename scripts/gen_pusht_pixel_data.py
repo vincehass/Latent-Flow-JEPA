@@ -204,7 +204,18 @@ def main() -> None:
         "measurements_stored": ["state", "image"], "measurement_chosen": None,
         "escalation": "ESC-017",
     }
-    save_result(args.results_root, "pusht-pixel-data", "PixelPushT", "reference_plan",
+    # The experiment name carries `(sigma, data_seed)` and the seed slot carries the shard, so a
+    # record's path mirrors its shard's path on disk. `save_result` lays a record down at
+    # `<root>/<experiment>/<task>/<method>/seed_<n>.json` and `<n>` is the only integer in it, so
+    # with a bare "pusht-pixel-data" every (sigma, seed) pair of the same shard index resolved to
+    # ONE file: generating `tab:robust`'s 5 sigmas x 10 seeds would have left 1 record of 50, the
+    # other 49 silently overwritten. Nothing would have failed -- `action_sigma` and `data_seed`
+    # are in each record's `config`, so the one survivor looks complete -- and the per-sigma
+    # measurements would be gone, including `clipped_fraction_mean`, which RISES with sigma and is
+    # the number that says the noise is reaching the actions at all.
+    experiment = (f"pusht-pixel-data/sigma_{float(args.action_sigma):g}"
+                  f"/seed_{int(args.data_seed)}")
+    save_result(args.results_root, experiment, "PixelPushT", "reference_plan",
                 args.shard, metrics, config, device="cpu", wall_time_s=wall,
                 extra={"shard_path": anonymise_path(out)})
     print(f"[pusht-pixel-data] {per_shard} episodes in {wall:.1f}s "
