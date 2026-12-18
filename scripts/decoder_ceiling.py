@@ -130,7 +130,22 @@ def main(argv=None) -> int:
         return 3
 
     graph_seed = int(record["config"].get("tune", {}).get("data_seed", record["seed"]))
-    val = load_grn_dataset(args.data_root, graph_seed, "validation", max_examples=args.n_val)
+    # VERIFY report 051: this call had no `split_file`, while the runs it ceilings are loaded with
+    # the record's own `task.split_file`. `gen_grn_data.py` writes `is_train` off the RAW plan index
+    # while `grn.py` recomputes it by admissible POSITION when a split file is passed, so the two
+    # calls do not return the same 5,000 rows -- at the recorded admissible fraction ~3,750 of the
+    # "validation" rows the ceiling scored are rows the run TRAINED on. The record is the authority
+    # on which split applied, so the split comes off the record rather than off a flag: a ceiling
+    # must be measured on the rows its run held out, or it is not a ceiling for that run.
+    task = record["config"].get("task", {}) or {}
+    split_file = ROOT / task["split_file"] if task.get("split_file") else None
+    load_kw = ({"split_file": split_file,
+                "n_train": int(task.get("n_train_plans", 0)),
+                "n_val": int(task.get("n_val_plans", args.n_val))}
+               if split_file is not None else {})
+    val = load_grn_dataset(args.data_root, graph_seed, "validation",
+                           max_examples=None if split_file is not None else args.n_val,
+                           **load_kw)
     idx = eval_index(len(val))
     batch = val.batch(idx)
     x = batch.xT.detach().cpu().numpy()
@@ -185,7 +200,12 @@ def main(argv=None) -> int:
                           device="cpu", wall_time_s=wall,
                           extra={"source_record": str(args.record), "wm_cache_key": key,
                                  "fitted_on": "the rows it scores, without an intercept, as D has "
-                                              "no bias"})
+                                              "no bias",
+                                 # VERIFY 051: the record says which split was applied, and says it
+                                 # by the sha of the file, so a reader can tell these rows from the
+                                 # run's. "" exactly when no split was applied.
+                                 "split_file": str(task.get("split_file") or ""),
+                                 "provenance": val.provenance})
     print(json.dumps({"result": str(written)}, indent=2))
     return 0
 

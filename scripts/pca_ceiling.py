@@ -133,14 +133,27 @@ def main(argv=None) -> int:
                     help="the tuning graph every configuration trains on (D-37)")
     ap.add_argument("--n-val", type=int, default=5000, help="validation plans, as the runs use")
     ap.add_argument("--n-train", type=int, default=30000, help="passed to the loader for the split")
+    ap.add_argument("--split-file", default="data/splits/grn500_compositional.npz",
+                    help="D-22's held-out-pair split, as configs/tasks/grn500.yaml sets it. The "
+                         "runs this ceilings are loaded with it, so this must be too (VERIFY 051). "
+                         "Pass an empty string only to measure the unsplit shard deliberately.")
     ap.add_argument("--results-root", default="results/_smoke")
     ap.add_argument("--experiment", default=EXPERIMENT)
     ap.add_argument("--no-write", action="store_true", help="print only; write no record")
     args = ap.parse_args(argv)
 
     t0 = time.time()
+    # VERIFY report 051: without `split_file` this returned the shard's own `is_train` flag, which
+    # `gen_grn_data.py` writes off the RAW plan index, while a run's loader recomputes it by
+    # admissible POSITION. The two disagree by about three quarters of the window, so the ceiling
+    # was measured partly on rows the runs train on. Same split as the runs, or it is not their
+    # ceiling.
+    split_file = (ROOT / args.split_file) if args.split_file else None
+    load_kw = ({"split_file": split_file, "n_train": args.n_train, "n_val": args.n_val}
+               if split_file is not None else {})
     val = load_grn_dataset(args.data_root, args.graph_seed, "validation",
-                           max_examples=args.n_val)
+                           max_examples=None if split_file is not None else args.n_val,
+                           **load_kw)
     idx = eval_index(len(val))
     batch = val.batch(idx)
     # GRN-500's `x_T` IS `o_T`; `batch()` fills `xT` from the same array. Assert rather than assume,
@@ -169,7 +182,9 @@ def main(argv=None) -> int:
                           args.graph_seed, metrics,
                           {"task": {"name": "grn500", "n_genes": int(x.shape[1])},
                            "pca": {"k_values": list(K_VALUES), "graph_seed": args.graph_seed,
-                                   "n_val": args.n_val, "fitted_on": "the rows it reconstructs"}},
+                                   "n_val": args.n_val, "fitted_on": "the rows it reconstructs",
+                                   "split_file": str(args.split_file or "")},
+                           "provenance": val.provenance},
                           device="cpu", wall_time_s=time.time() - t0)
     print(json.dumps({"result": str(written)}, indent=2))
     return 0
