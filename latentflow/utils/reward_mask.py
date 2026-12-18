@@ -6,7 +6,8 @@ tasks that vector holds more than the task scores:
 * pixel Push-T measures `x` in PushT-2's **9-float state** (D-58: block x, y, cos θ, sin θ, vx,
   vy, ω, then the pusher's x, y) while `PushT2.log_reward` is `-‖block_pose[:2] − goal‖²` -- two
   of the nine;
-* Maze2D-N observes `[positions (2N), velocities (2N)]` while `maze2d.log_reward` reads
+* Maze2D-N observes `[positions (2N), velocities (2N)]` -- `MazeState.flat()` -- while
+  `maze2d.log_reward` reads
   `state.pos` -- the first half.
 
 Writing zeros into the unscored slots is **not** neutral: it asks the planner to bring the block
@@ -46,7 +47,7 @@ def reward_slots(task: dict) -> tuple[int, ...] | None:
         # after the block's seven, so they never shift the block's x and y.
         return (0, 1)
     if name == "maze2d":
-        # `observe()` is `concatenate([pos.reshape(-1), vel.reshape(-1)])` and
+        # `MazeState.flat()` is `concatenate([pos.reshape(-1), vel.reshape(-1)])` and
         # `log_reward(state, goals)` is `-sum((state.pos - goals) ** 2)`: the position half.
         n_agents = task.get("n_agents")
         if n_agents is None:

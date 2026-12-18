@@ -61,6 +61,20 @@ class MazeEpisode:
         return make_rng(self.eval_seed, tag, self.index)
 
     @property
+    def o_0(self) -> np.ndarray:
+        """The observation every plan builder reads, built by `MazeState.flat()`.
+
+        Phase 2's planners read `episode.o_0` -- GRN-500's episodes carry it as a field and pixel
+        Push-T's run path adapts to it. Here it is `self.state.flat()`, the SAME function
+        `scripts/gen_maze_data.py` writes each training `o_0` with, which is the point of taking it
+        from the state rather than assembling `[pos, vel]` in the run path: the encoder would
+        otherwise be shown evaluation observations built by a second concatenation that could order
+        or scale them differently from the ones it trained on, and the only symptom would be a bad
+        success rate.
+        """
+        return self.state.flat()
+
+    @property
     def n_agents(self) -> int:
         return int(np.asarray(self.goals).shape[0])
 

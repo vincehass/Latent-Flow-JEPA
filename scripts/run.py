@@ -890,38 +890,16 @@ def main() -> None:
           + (" SMOKE" if args.smoke else ""))
     if args.dry_run:
         return
-    # Items 8 (pixel Push-T) and 5 (Maze2D-N) each open the first half of their task's path: data,
-    # phase 1, the world-model cache and the validity-floor diagnostics. Phase 2 and the episodes
-    # are NOT wired for either, so this refuses a run that would reach them rather than failing
-    # somewhere inside `make_plan_fn` with a GRN shape mismatch. Every other task still stops at
-    # the generic guard.
+    # All three pre-registered tasks now run end to end: GRN-500 below, and pixel Push-T (item 8)
+    # and Maze2D-N (item 5) in their own phase-2 blocks after phase 1. A task that is NOT one of
+    # the three stops here rather than failing somewhere inside `make_plan_fn` with a shape
+    # mismatch, because every width on the GRN path -- `action_sizes`, the measure dim, the reward
+    # -- is that task's and would be silently wrong for another.
     if args.task not in TASKS_WITH_A_RUN_PATH:
         raise NotImplementedError(
             f"task {args.task!r} has no run path here; this knows "
             f"{sorted(TASKS_WITH_A_RUN_PATH)}.")
     is_grn = args.task == "grn500"
-    # Pixel Push-T's phase 2 is below (instruction 034 §6.3: "implement on pixel Push-T, then
-    # Maze2D-N"), so only Maze2D-N still stops here. ESC-019 -- the reason the refusal covered both
-    # -- is answered: D-72 conditions the policy on the goal and D-73 fixes which slots the reward
-    # scores, so phase 2 has a specified form now. Maze2D-N is ruled the same way and is next; the
-    # refusal stays until it is built, because a planner with GRN-500's shapes would raise
-    # somewhere less obvious.
-    if args.task == "maze2d" and not args.phase1_only:
-        evaluator = {"maze2d": "latentflow/eval/maze2d.py::evaluate_maze"}[args.task]
-        item = {"maze2d": "5"}[args.task]
-        raise SystemExit(
-            f"task {args.task!r} has phase 1 but not phase 2 yet: pass --phase1-only. The planner "
-            f"and the {int(cfg['protocol']['episodes_per_seed'])}-episode evaluation are the rest "
-            f"of instruction 020 item {item}; `{evaluator}` is ready and is not yet called from "
-            f"here. Refusing rather than half-running: a planner built on GRN-500's shapes would "
-            f"raise somewhere less obvious.\n"
-            f"ESC-019 -- this task draws a NEW GOAL EVERY EPISODE -- is answered: D-72 conditions "
-            f"the policy on the goal and D-73 fixes the scored slots, and pixel Push-T's phase 2 "
-            f"is built on them. Maze2D-N needs the same wiring with its own reward mask "
-            f"(`reward_slots(cfg[\"task\"])`, 2N slots) and `maze_config_from` for the task block. "
-            f"The action space is done: make_plan_fn and baseline_plan_fn take action_sizes from "
-            f"latentflow/utils/task_dims.py.")
-
     t0 = time.time()
 
     def stage(msg: str) -> None:
@@ -1386,6 +1364,139 @@ def main() -> None:
         print(json.dumps({"result": str(path),
                           **{k: metrics[k] for k in ("success_rate", "log_reward_mean",
                                                      "success_rate_noop")
+                             if k in metrics}}, indent=2))
+        return 0
+
+    # ------------------------------------------- Maze2D-N's phase 2 (instruction 020 item 5)
+    if args.task == "maze2d":
+        from latentflow.envs.maze2d import Maze
+        from latentflow.eval.maze2d import (
+            evaluate_maze,
+            make_maze_episodes,
+            maze_config_from,
+            maze_metrics,
+        )
+        from latentflow.planners.interface import goal_conditioned_log_reward
+        from latentflow.utils.reward_mask import reward_slots
+
+        # `maze_config_from`, not `MazeConfig()`: the config's `goal_tolerance` reached nothing
+        # before it existed, so a run scored against the dataclass default while the YAML said
+        # otherwise. It also refuses a `horizon` or `goal_tolerance` that has drifted from the
+        # module, which is E-5 rather than a config change.
+        mcfg = maze_config_from(task)
+        maze = Maze()
+
+        # ESC-008, exactly as on the other two tasks: a tuning run is scored on a VALIDATION
+        # episode set drawn from `validation_seed`, disjoint from `eval_seed`, from the ten run
+        # seeds and from the tuning seeds.
+        if tune_record is not None:
+            episode_seed = int(protocol["validation_seed"])
+            n_eval_episodes = args.episodes or (SMOKE["episodes"] if args.smoke
+                                                else int(protocol["validation_episodes"]))
+        else:
+            episode_seed = int(cfg["eval_seed"])
+            n_eval_episodes = n_episodes
+        episodes = make_maze_episodes(maze, mcfg, episode_seed, n_episodes=n_eval_episodes)
+
+        # D-72's pool, from the TRAINING split, row for row with the start observations the goals
+        # were generated beside -- `MazeEndPointDataset` sorts both by `episode_index`, so
+        # `goals[i]` is the goal of the episode `o0[i]` starts. Drawing them from the test
+        # episodes would be training on the test set.
+        n_pool = min(SMOKE["pool"] if args.smoke else 4096, len(train_data))
+        pool_z = start_latents(model, train_data.o0[:n_pool].numpy(), device=device)
+        goals = train_data.goals[:n_pool].to(device)
+
+        # D-73: the reward reads the POSITION half of the observation and nothing else --
+        # `log_reward(state, goals)` is `-sum((state.pos - goals) ** 2)`, so the 2N velocity slots
+        # are unscored. Writing zeros into them would ask the agents to arrive stationary, which
+        # the task does not score, and E9's `prop:cem` gap would then be measuring partly that.
+        slots = reward_slots(task)
+        goal_log_r = goal_conditioned_log_reward(model, slots, model.cfg.x_dim, device=device,
+                                                 per_gene=per_gene_reward(cfg))
+        if goals.shape[-1] != len(slots):
+            raise SystemExit(
+                f"the training split's goals are {goals.shape[-1]} wide and this task scores "
+                f"{len(slots)} slot(s). Both are 2N by construction -- one (x, y) per agent -- so "
+                f"they have come apart, which means the split at N={len(_dims.action_sizes)} was "
+                f"generated for a different agent count than the config declares.")
+
+        # Not the target: with `goal_log_r` given every planner scores through it. See the pixel
+        # block above; a real `x*` here would be the ESC-019 bug.
+        x_star_unused = np.zeros(int(model.cfg.x_dim), dtype=np.float32)
+        stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents, "
+              f"conditioned on {tuple(goals.shape)} goals (D-72), "
+              f"{len(_dims.action_sizes)} agent(s)")
+        t_p2 = time.time()
+        plan_fn, phase2, planner, phase2_curves = make_plan_fn(
+            args.method, model, cfg, x_star_unused, pool_z, horizon, _dims.action_sizes, tb_steps,
+            args.rule, gen_plan, chaining=chaining if chaining.enabled else None,
+            goals=goals, goal_log_r=goal_log_r)
+        if chaining.enabled and bool(chaining.stop):
+            stage("phase 2 stopped on signal; the next job in the chain resumes it")
+            return 0
+        phase2_seconds = time.time() - t_p2
+
+        stage(f"phase 2 done in {phase2_seconds:.1f}s; evaluating {len(episodes)} episodes")
+        t_eval = time.time()
+        # No adapter: a `MazeEpisode` already carries `.goals` (which `episode_goal_vector` reads)
+        # and `.o_0` (which is `state.flat()`, the function the training split was written with).
+        outcome = evaluate_maze(episodes, plan_fn, maze, mcfg)
+        eval_seconds = time.time() - t_eval
+
+        stage(f"evaluation done in {eval_seconds:.1f}s; timing the planning call")
+        tcfg = TimingConfig(n_warmup=int(cfg["timing"]["warmup_calls"]),
+                            n_calls=SMOKE["timed_calls"] if args.smoke
+                            else int(cfg["timing"]["timed_calls"]))
+        components = {"world_model": model}
+        if planner is not None:
+            components["planner"] = planner
+        timing = time_planning_calls(lambda: plan_fn(episodes[0]), tcfg, modules=components)
+
+        # One cell of `tab:twoagent` (N = 2) or one point of E6's curve, named by its own axis.
+        metrics = {
+            **maze_metrics(outcome),
+            **{k: float(v) for k, v in phase2.items()},
+            "phase2_seconds": phase2_seconds,
+            "eval_seconds": eval_seconds,
+            "wm_train_seconds": wm_seconds,
+            "wm_steps": wm_out["steps"],
+            "n_train_examples": len(train_data),
+            "n_val_examples": len(val_data),
+            "plan_seconds_median": timing["median_s"],
+            "plan_seconds_iqr": timing["iqr_s"],
+            "goal_dim": float(len(slots)),
+            "n_start_latents": float(n_pool),
+        }
+        extra = {
+            "device_report": device_report(components),
+            "timing": timing,
+            "phase2_curves": phase2_curves,
+            "goal_conditioning": {
+                "scored_slots": list(goal_log_r.scored_slots),
+                "goal_dim": len(slots),
+                "pool_rows": int(n_pool),
+                "goals_from": "the training split, row for row with the start observations",
+                "decision": "D-72 (policy conditioned on the goal), D-73 (reward masked)",
+            },
+            "episodes": {"seed": episode_seed, "n": len(episodes),
+                         "set": "validation" if tune_record is not None else "test"},
+            # D-41 / DEV-007: the joint rate is `p^N` and reads 0.000 by N = 4, so `SR_agent` is
+            # recorded beside it and the collision-gated variant beside both.
+            "cell": {"n_agents": int(task["n_agents"]),
+                     "goal_tolerance": float(mcfg.goal_tolerance),
+                     "horizon": int(mcfg.horizon)},
+            "wm_history_tail": wm_out["history"][-5:],
+        }
+        if tune_record is not None:
+            extra["tune"] = tune_record
+        stage("writing the result")
+        path = save_result(results_root, args.experiment, task_label(cfg), method_row, args.seed,
+                           metrics, cfg, device=describe_device(device),
+                           wall_time_s=time.time() - t0, extra=extra)
+        release_checkpoints(chaining)
+        print(json.dumps({"result": str(path),
+                          **{k: metrics[k] for k in ("success_rate", "success_rate_agent",
+                                                     "mean_log_reward", "success_rate_noop")
                              if k in metrics}}, indent=2))
         return 0
 

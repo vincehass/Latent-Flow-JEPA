@@ -305,7 +305,7 @@ def episode_goal(planner: GFlowNetPlanner, episode, model: WorldModel):
     one of them was solving a different task on the other 99.
 
     An episode is expected to expose its goal as `.goal` (pixel Push-T) or `.goals` (Maze2D-N,
-    one per agent, flattened here in the order `observe()` stacks the positions). A
+    one per agent, flattened here in the order `MazeState.flat()` stacks the positions). A
     goal-conditioned planner handed an episode with neither is refused rather than defaulted:
     there is no sensible default, because a zero goal is a real goal.
     """
