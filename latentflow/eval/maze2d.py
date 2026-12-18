@@ -30,6 +30,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..envs.maze2d import (
+    GOAL_TOLERANCE,
+    HORIZON,
     Maze,
     MazeConfig,
     MazeState,
@@ -61,6 +63,43 @@ class MazeEpisode:
     @property
     def n_agents(self) -> int:
         return int(np.asarray(self.goals).shape[0])
+
+
+def maze_config_from(task: dict) -> MazeConfig:
+    """The `MazeConfig` a `configs/tasks/maze2d.yaml` task block describes.
+
+    `configs/tasks/maze2d.yaml` says every number in it "mirrors a module" and names the module.
+    Two of the three mirrored numbers already reach code -- `n_agents` and `n_train_episodes` /
+    `n_val_episodes` through `scripts/run.py::load_maze_splits`, `horizon` through
+    `latentflow.utils.task_dims._maze2d`, which refuses a value that has drifted. `goal_tolerance`
+    reached nothing: `success()` and `per_agent_success()` are called with `cfg.goal_tolerance`
+    everywhere, but `cfg` is a `MazeConfig` built from its own dataclass defaults, so editing the
+    YAML changed no measurement. A config key that silently does nothing is worse than an absent
+    one, because it reads as a knob.
+
+    This is the one place the run path builds the object, so the YAML's value is the one scored.
+    Anything the config does not set keeps the module's default, which is also what the config
+    claims to be mirroring; a mirrored value that has drifted from its module is refused here
+    rather than quietly used, for the reason the config file gives -- a config that disagrees with
+    the environment scores against a tolerance the environment was never characterised at.
+    """
+    if "n_agents" not in task:
+        raise ValueError(
+            "a maze2d task block must declare `n_agents`; see latentflow.utils.task_dims._maze2d, "
+            "which refuses the same omission for the same reason.")
+    horizon = int(task.get("horizon", HORIZON))
+    if horizon != HORIZON:
+        raise ValueError(
+            f"task.horizon {horizon} is not latentflow.envs.maze2d.HORIZON ({HORIZON}). The "
+            f"episode length is pre-registered (app:tasks); changing it is E-5, not a config edit.")
+    tolerance = float(task.get("goal_tolerance", GOAL_TOLERANCE))
+    if tolerance != GOAL_TOLERANCE:
+        raise ValueError(
+            f"task.goal_tolerance {tolerance} is not latentflow.envs.maze2d.GOAL_TOLERANCE "
+            f"({GOAL_TOLERANCE}, \"within one cell width\"). The success criterion is what SR and "
+            f"SR_agent mean; moving it is E-5. Change the module and the config together, with a "
+            f"D-row, or not at all.")
+    return MazeConfig(n_agents=int(task["n_agents"]), horizon=horizon, goal_tolerance=tolerance)
 
 
 def make_maze_episodes(maze: Maze, cfg: MazeConfig, eval_seed: int,
