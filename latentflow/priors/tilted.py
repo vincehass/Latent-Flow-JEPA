@@ -27,11 +27,77 @@ import torch
 from latentflow.planners.gfn import tempered_log_reward
 from latentflow.priors.llm import plan_log_prior
 
-__all__ = ["tilted_log_reward_fn"]
+__all__ = ["new_spread_record", "tilt_spread_metrics", "tilted_log_reward_fn"]
+
+
+def new_spread_record() -> dict:
+    """An empty accumulator for `tilted_log_reward_fn`'s per-call term spreads.
+
+    VERIFY report 053 note 1: every demonstration that E3's tilt is not inert runs at `beta = 1`
+    with `beta0` in {4, 8}, a ratio of 4-8, while D-69 sets E3's ratio to 1/32 and 1/16 -- 64x to
+    128x smaller. On the branch's own adversarial prior at `beta = 16`, `beta0 = 0.5` already
+    returns the `beta0 = 0` plan, so **half of E3's axis can be inert at its own settings**. Three
+    near-identical columns would then read as "the prior does not matter" rather than as "the prior
+    was swamped", and report 045 §5's ValueError cannot tell them apart because the prior *is*
+    present.
+
+    So the two terms of `beta * log R_hat + beta0 * sum_k log P0` are measured rather than argued
+    about: an inert axis is then visible in the record instead of inferred from three equal numbers.
+    """
+    return {"calls": 0, "reward_std": [], "reward_range": [], "prior_std": [], "prior_range": []}
+
+
+def tilt_spread_metrics(record: dict, *, beta: float, beta0: float, prefix: str = "tilt") -> dict:
+    """The per-run summary of a spread record, as metrics a result record can carry.
+
+    Both terms are summarised by their **std and max-min over the candidate set**, which is what
+    VERIFY asked for, and averaged over the scoring calls a run made. `..._share` is the one number
+    a reader wants: the prior term's range as a fraction of the two ranges added, so 0.5 is an even
+    contest and a value near 0 is a swamped prior. It is `nan` when both ranges are 0, which is a
+    degenerate scorer rather than a swamped prior and must not read as one.
+
+    `beta0_over_beta` is recorded beside them because it is the quantity the E3 table's label hides:
+    at `beta = 16` the row called "beta0 = 1" is a prior at one sixteenth of the reward's weight.
+    """
+    n = int(record.get("calls", 0))
+    if n == 0:
+        return {f"{prefix}_calls": 0, f"{prefix}_beta0_over_beta": float(beta0) / float(beta)}
+
+    def mean(xs):
+        return float(np.mean(xs)) if len(xs) else float("nan")
+
+    r_range, p_range = mean(record["reward_range"]), mean(record["prior_range"])
+    total = r_range + p_range
+    return {
+        f"{prefix}_calls": n,
+        f"{prefix}_beta": float(beta),
+        f"{prefix}_beta0": float(beta0),
+        f"{prefix}_beta0_over_beta": float(beta0) / float(beta),
+        f"{prefix}_reward_term_std": mean(record["reward_std"]),
+        f"{prefix}_reward_term_range": r_range,
+        f"{prefix}_prior_term_std": mean(record["prior_std"]),
+        f"{prefix}_prior_term_range": p_range,
+        f"{prefix}_prior_share": (p_range / total) if total > 0 else float("nan"),
+    }
+
+
+def _note(record: dict, reward_term, prior_term) -> None:
+    """One scoring call's two term spreads, over the candidate set it was given."""
+    record["calls"] = int(record.get("calls", 0)) + 1
+    for key, term in (("reward", reward_term), ("prior", prior_term)):
+        t = torch.as_tensor(term, dtype=torch.float64).reshape(-1)
+        if t.numel() == 0:
+            record[f"{key}_std"].append(float("nan"))
+            record[f"{key}_range"].append(float("nan"))
+            continue
+        # A single candidate has no spread; std would be nan and 0.0 is the honest answer.
+        record[f"{key}_std"].append(float(t.std(unbiased=False)))
+        record[f"{key}_range"].append(float(t.max() - t.min()))
 
 
 def tilted_log_reward_fn(log_reward_fn, *, beta: float = 1.0,
-                         log_p0: np.ndarray | None = None, beta0: float = 0.0):
+                         log_p0: np.ndarray | None = None, beta0: float = 0.0,
+                         record: dict | None = None):
     """Wrap `log_reward_fn(plans) -> (population,)` as E3's tilted objective.
 
     `log_p0` is the per-candidate prior for **this episode**, as `prior_log_probs` returns it: one
@@ -40,6 +106,10 @@ def tilted_log_reward_fn(log_reward_fn, *, beta: float = 1.0,
     Refuses a non-zero `beta0` with no prior rather than silently scoring the untilted reward: a
     sweep over `beta0 in {0, 0.5, 1}` whose prior failed to load would otherwise return three
     identical columns and look like a null result.
+
+    `record`, if given, accumulates each call's two term spreads (`new_spread_record`), which is how
+    E3 tells a swamped prior from an absent one. It is written to and never read here, so passing it
+    cannot change a single returned score.
     """
     if beta0 != 0.0 and log_p0 is None:
         raise ValueError(
@@ -53,13 +123,22 @@ def tilted_log_reward_fn(log_reward_fn, *, beta: float = 1.0,
         if beta0 == 0.0 or log_p0 is None:
             # `main.tex`: the main results use beta0 = 0. Short-circuited so that no prior is
             # indexed and the result is bit-identical to the untilted planner.
-            return tempered_log_reward(log_r, beta)
+            out = tempered_log_reward(log_r, beta)
+            if record is not None:
+                # The prior term IS zero here, for every candidate, so its spread is 0 and not
+                # absent: E3's `beta0 = 0` column then carries the same fields as the other two and
+                # a reader comparing the three is not comparing a number against a missing one.
+                _note(record, out, torch.zeros_like(log_r))
+            return out
         prior = torch.as_tensor(np.asarray(plan_log_prior(log_p0, plans), dtype=np.float64),
                                 dtype=log_r.dtype, device=log_r.device)
         if prior.shape != log_r.shape:
             raise ValueError(
                 f"the plan prior is {tuple(prior.shape)} and the log-reward is "
                 f"{tuple(log_r.shape)}; they must be one value per candidate plan")
-        return tempered_log_reward(log_r, beta, prior, beta0)
+        out = tempered_log_reward(log_r, beta, prior, beta0)
+        if record is not None:
+            _note(record, beta * log_r, beta0 * prior)
+        return out
 
     return scorer

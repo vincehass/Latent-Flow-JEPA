@@ -284,27 +284,33 @@ def episode_goal(planner: GFlowNetPlanner, episode, model: WorldModel):
     return g
 
 
-def _tilt(scorer, episode, prior_fn, beta: float, beta0: float):
+def _tilt(scorer, episode, prior_fn, beta: float, beta0: float, record=None):
     """E3's tilt around one episode's scorer, or the scorer untouched when there is no prior.
 
     `beta0 = 0` -- every main result -- returns `scorer` **itself**, not a wrapper around it, so a
     run without a prior is bit-identical to one built before E3 existed rather than merely equal to
     it. That is the property `tests/test_tilted_scorer.py` pins, and the reason it is pinned is
     that `tab:grn` and `tab:cipe` are already measured.
+
+    `record` is E3's term-spread accumulator (VERIFY 053 note 1). It cannot reach the untilted path
+    above: a run with no prior and `beta0 = 0` has no two terms to compare, and wrapping the scorer
+    to record a spread of nothing would give up the bit-identity that path exists for. E3's own
+    `beta0 = 0` column does have a prior loaded, so it takes the wrapper and does get the fields.
     """
     if beta0 == 0.0 and prior_fn is None:
         return scorer
     from ..priors.tilted import tilted_log_reward_fn
 
     return tilted_log_reward_fn(scorer, beta=beta, beta0=beta0,
-                                log_p0=None if prior_fn is None else prior_fn(episode))
+                                log_p0=None if prior_fn is None else prior_fn(episode),
+                                record=record)
 
 
 def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str = "S",
                 k: int | None = None, use_variance: bool = False,
                 generator: torch.Generator | None = None, per_gene: bool = False,
                 prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None,
-                goal_log_r=None):
+                goal_log_r=None, tilt_record=None):
     """One planning call: encode `o_0`, then rule S (one sample) or rule B (best of K).
 
     `per_gene` is passed on so that the planner is scored at the scale it was trained at (D-39).
@@ -328,7 +334,7 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
         goal = episode_goal(planner, episode, model)
         scorer = (_tilt(lambda plans: (log_r(z0, plans) if goal is None
                                        else goal_log_r(z0, plans, goal)),
-                        episode, prior_fn, beta, beta0)
+                        episode, prior_fn, beta, beta0, tilt_record)
                   if rule.upper() == "B" else None)
         plan = planner.act(z0, scorer, rule=rule, k=k, generator=generator, goal=goal)
         return plan.cpu().numpy()
@@ -339,7 +345,8 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
 # ------------------------------------------------------------- LF-CEM and LF-Shoot
 def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: bool = False,
                 generator: torch.Generator | None = None, per_gene: bool = False,
-                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None):
+                prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None,
+                tilt_record=None):
     """CEM over plans, scored by the same frozen world model (`prop:cem`, E9).
 
     CEM keeps an elite *set* by rank, so `per_gene` (D-39) cannot change a single elite or a
@@ -369,7 +376,7 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
         out = planner.plan(_tilt(lambda plans: log_r(z0, plans), episode,
-                                 prior_fn, beta, beta0),
+                                 prior_fn, beta, beta0, tilt_record),
                            device=z0.device, generator=generator)
         return out["plan"].cpu().numpy()
 
@@ -379,7 +386,8 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
 def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
                   use_variance: bool = False, generator: torch.Generator | None = None,
                   per_gene: bool = False,
-                  prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None):
+                  prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None,
+                  tilt_record=None):
     """Random shooting: `n_shoots` plans, execute the best the model scores.
 
     An argmax over `n_shoots` plans, so `per_gene` (D-39) changes nothing it returns; see
@@ -408,7 +416,7 @@ def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
         out = planner.plan(_tilt(lambda plans: log_r(z0, plans), episode,
-                                 prior_fn, beta, beta0),
+                                 prior_fn, beta, beta0, tilt_record),
                            device=z0.device, generator=generator)
         return out["plan"].cpu().numpy()
 
