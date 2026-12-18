@@ -98,9 +98,52 @@ def _pusht_pixel(task: dict) -> TaskDims:
     )
 
 
+def _maze2d(task: dict) -> TaskDims:
+    # Imported here rather than at module scope for the same reason `_pusht_pixel` is: a GRN-500
+    # node should not import another task's environment to learn its own widths.
+    from latentflow.envs.maze2d import HORIZON, N_ACTIONS
+
+    if "n_agents" not in task:
+        raise ValueError(
+            "a maze2d task config must declare `n_agents`: every width here is a multiple of it, "
+            "so there is no default that is right for more than one N. configs/tasks/maze2d.yaml "
+            "sets 2 for `tab:twoagent`; E6 overrides it per run.")
+    n_agents = int(task["n_agents"])
+    if n_agents < 1:
+        raise ValueError(f"maze2d needs at least one agent, got {n_agents}")
+    horizon = int(task.get("horizon", HORIZON))
+    if horizon != HORIZON:
+        raise ValueError(
+            f"configs/tasks/maze2d.yaml says horizon {horizon} and the environment is built at "
+            f"{HORIZON} (`app:tasks`'s stated constant). The config mirrors the module and the "
+            f"module is the source of truth; the two have drifted apart.")
+    return TaskDims(
+        # 4 floats an agent -- position x, y then velocity x, y -- which is what
+        # `latentflow.data.maze.MazeEndPointDataset` asserts `o_0` is (`4 x n_agents`). NOT
+        # `2 * n_agents`: the velocity is part of the state the predictor is given.
+        obs_dim=4 * n_agents,
+        horizon=horizon,
+        # One action table PER AGENT, each of the 5 moves (no-op, N, S, E, W). This is the first
+        # task with more than one agent, so it is the first `action_sizes` of length > 1, which is
+        # what `WorldModelConfig.n_agents` reads to size the plan embedding.
+        action_sizes=(int(N_ACTIONS),) * n_agents,
+        # `x_T` is `o_T`: `MazeEndPointDataset.batch` sets `xT=self.oT[idx]`, so the decoder's
+        # output width is already `obs_dim` and `measure_dim` stays unset, as on GRN-500.
+        #
+        # Worth knowing rather than discovering later: the task's true reward,
+        # `envs.maze2d.log_reward`, is `-||pos - goals||^2` over POSITIONS only -- 2 of each
+        # agent's 4 floats. So an `x*` built in this 4N space has 2N slots the reward does not
+        # read, exactly the second half of ESC-019 on another task. That is a question about how a
+        # planner builds `x*`, not about how wide the world model is, so it does not change
+        # anything here; it is recorded in `latentflow/eval/maze2d.py` and in build report 046.
+        measure_dim=None,
+    )
+
+
 _RESOLVERS = {
     "grn500": _grn500,
     "pusht_pixel": _pusht_pixel,
+    "maze2d": _maze2d,
 }
 
 
