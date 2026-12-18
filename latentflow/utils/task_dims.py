@@ -130,12 +130,13 @@ def _maze2d(task: dict) -> TaskDims:
         # `x_T` is `o_T`: `MazeEndPointDataset.batch` sets `xT=self.oT[idx]`, so the decoder's
         # output width is already `obs_dim` and `measure_dim` stays unset, as on GRN-500.
         #
-        # Worth knowing rather than discovering later: the task's true reward,
-        # `envs.maze2d.log_reward`, is `-||pos - goals||^2` over POSITIONS only -- 2 of each
-        # agent's 4 floats. So an `x*` built in this 4N space has 2N slots the reward does not
-        # read, exactly the second half of ESC-019 on another task. That is a question about how a
-        # planner builds `x*`, not about how wide the world model is, so it does not change
-        # anything here; it is recorded in `latentflow/eval/maze2d.py` and in build report 046.
+        # The task's reward, `envs.maze2d.log_reward`, reads the POSITION half only -- 2 of each
+        # agent's 4 floats. That is not the loose end it looks like: `latentflow/data/maze.py`
+        # keeps `goals` as a separate `2N` array for exactly this reason ("the reward only reads
+        # the position half, which is why `goals` is `2N` wide and kept separately rather than
+        # folded into `x_T`"), so a planner here builds its target from `goals` and never has to
+        # invent the velocity half. Pixel Push-T does NOT have that separation, which is the
+        # second half of ESC-019 and is that task's problem, not this one's.
         measure_dim=None,
     )
 

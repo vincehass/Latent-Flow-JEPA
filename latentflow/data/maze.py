@@ -11,6 +11,7 @@ half, which is why `goals` is `2N` wide and kept separately rather than folded i
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,8 @@ class MazeEndPointDataset:
     """One N and one split, in memory (6,000 x 4N floats is tiny)."""
 
     def __init__(self, o0: np.ndarray, plans: np.ndarray, oT: np.ndarray, goals: np.ndarray,
-                 episode_index: np.ndarray, n_agents: int = -1, split: str = "train"):
+                 episode_index: np.ndarray, n_agents: int = -1, split: str = "train",
+                 provenance: dict | None = None):
         if not (len(o0) == len(plans) == len(oT) == len(goals) == len(episode_index)):
             raise ValueError("o_0, plans, o_T, goals and episode_index must have equal length")
         order = np.argsort(episode_index, kind="stable")      # deterministic, shard-free
@@ -37,6 +39,11 @@ class MazeEndPointDataset:
         self.goals = torch.as_tensor(np.asarray(goals)[order], dtype=torch.float32)
         self.episode_index = torch.as_tensor(np.asarray(episode_index)[order], dtype=torch.long)
         self.split = split
+        # Which bytes this split was built from. The world-model cache key is computed from it
+        # (`scripts/run.py`), so two shard sets for the same N that differ in content get different
+        # keys instead of silently sharing one checkpoint -- the same guard the pixel task needed
+        # when two sigmas hashed alike.
+        self.provenance = dict(provenance or {})
         if self.plans.ndim == 2:                              # (n, T) -> (n, T, 1)
             self.plans = self.plans[:, :, None]
         self._n_agents = int(n_agents if n_agents > 0 else self.plans.shape[2])
@@ -92,6 +99,19 @@ class MazeEndPointDataset:
         return {"rho_action": actions, "rho_negatives": negatives}
 
 
+def _sha256(path: Path) -> str:
+    """The shard's content hash, for the provenance the cache key is built from.
+
+    Read in blocks rather than whole, as `latentflow/data/pusht_pixel.py` does, so the cost does
+    not grow with a shard set that grows.
+    """
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def load_maze_dataset(data_root: str | Path, n_agents: int, split: str = "train",
                       max_examples: int | None = None) -> MazeEndPointDataset:
     """Read every shard for one N and keep one split ("train", "validation" or "all")."""
@@ -118,6 +138,16 @@ def load_maze_dataset(data_root: str | Path, n_agents: int, split: str = "train"
         joined = {k: v[keep] for k, v in joined.items()}
     if max_examples is not None:
         joined = {k: v[:max_examples] for k, v in joined.items()}
+    provenance = {
+        "n_shards": len(shards),
+        "n_agents": int(n_agents),
+        # Named as well as counted, so a half-regenerated N is visible in the record rather than
+        # only in a changed hash.
+        "shard_names": [path.name for path in shards],
+        "shard_sha256": [_sha256(path) for path in shards],
+        "n_examples": len(joined["episode_index"]),
+        "max_examples": None if max_examples is None else int(max_examples),
+    }
     return MazeEndPointDataset(o0=joined["o_0"], plans=joined["plans"], oT=joined["o_T"],
                                goals=joined["goals"], episode_index=joined["episode_index"],
-                               n_agents=int(n_agents), split=split)
+                               n_agents=int(n_agents), split=split, provenance=provenance)

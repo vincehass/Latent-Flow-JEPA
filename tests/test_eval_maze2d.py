@@ -173,3 +173,40 @@ def test_a_suffix_renames_every_metric(maze, cfg):
     eps = make_maze_episodes(maze, cfg, eval_seed=0, n_episodes=3)
     out = evaluate_maze(eps, _noop_fn(cfg), maze, cfg)
     assert set(maze_metrics(out, "_n8")) == {f"{k}_n8" for k in maze_metrics(out)}
+
+
+# ----------------------------------------------------------------- 5. the table's own key
+
+def test_the_task_label_is_the_key_tab_twoagent_reads():
+    """The load-bearing agreement, asserted against the table rather than against a literal.
+
+    `make_tables.cell_value` looks a cell up as `summary[task][method][metric]`, where `task` comes
+    from the column spec. If `task_label` spells it any other way, every Maze2D-2 cell stays `\\TBD`
+    however many runs have finished -- and nothing would fail, which is the dangerous part. So this
+    reads the column's own `task` and requires the label to equal it.
+    """
+    import sys
+    from pathlib import Path as _P
+    sys.path.insert(0, str(_P(__file__).resolve().parents[1]))
+    from latentflow.utils.results import task_label
+    from scripts.make_tables import TABLES
+
+    wanted = {c.task for c in TABLES["tab:twoagent"].columns if (c.task or "").startswith("Maze2D")}
+    assert wanted, "tab:twoagent no longer has a Maze2D column; this test needs rewriting"
+    for key in wanted:
+        n = int(key.rsplit("-", 1)[1])
+        assert task_label({"task": {"name": "maze2d", "n_agents": n}}) == key
+
+
+def test_each_agent_count_gets_its_own_directory():
+    """N = 2 and N = 8 are different tasks; sharing a directory would mix them in one cell."""
+    from latentflow.utils.results import task_label
+    labels = {task_label({"task": {"name": "maze2d", "n_agents": n}}) for n in (1, 2, 3, 4, 6, 8)}
+    assert len(labels) == 6
+
+
+def test_the_grn_and_pixel_labels_have_not_moved():
+    """Both have records already written under them, so neither may change."""
+    from latentflow.utils.results import task_label
+    assert task_label({"task": {"name": "grn500", "n_genes": 500}}) == "GRN-500"
+    assert task_label({"task": {"name": "pusht_pixel"}}) == "pusht_pixel"

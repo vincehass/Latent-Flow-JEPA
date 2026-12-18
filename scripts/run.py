@@ -112,6 +112,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # `scripts/greedy_oracle.py`'s default --experiment: the calibration is a property of the
 # task, not of main1/main2, so every experiment reads the same one.
 ORACLE_EXPERIMENT = "grn500-oracle"
+# The tasks this script can run, which is NOT the same as the tasks `latentflow.utils.task_dims`
+# knows widths for: a task needs data, a loader and an evaluation here as well. Kept as data so the
+# guard below and its error message cannot disagree about the list.
+TASKS_WITH_A_RUN_PATH = ("grn500", "pusht_pixel", "maze2d")
 LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
 METHODS = LF_METHODS + BASELINES
 SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
@@ -195,6 +199,54 @@ def load_pixel_splits(args, cfg: dict, data_root: Path, stage) -> tuple:
             f"incomparable with the others'.")
     stage(f"cell sigma={sigma:g} demos={n_demos}: {len(train_data)} train "
           f"/ {len(val_data)} validation demonstrations (validation is outside the count, D-61)")
+    return train_data, val_data, None
+
+
+def load_maze_splits(args, cfg: dict, data_root: Path, stage) -> tuple:
+    """Maze2D-N's train and validation splits for ONE value of N.
+
+    N is the task's own axis -- `tab:twoagent`'s column is N = 2 and E6 sweeps
+    `latentflow.envs.maze2d.N_AGENTS` -- so it comes from the config rather than from a flag, and a
+    value outside the pre-registered set is refused rather than run: E6's curve is against those
+    six points, and adding a seventh is scope (E-5).
+
+    Returns `(train_data, val_data, split_file)`. `split_file` is always None: Maze2D has no
+    compositional holdout, so there is nothing for one to name.
+    """
+    from latentflow.data.maze import N_TRAIN_EPISODES, N_VAL_EPISODES, load_maze_dataset
+    from latentflow.envs.maze2d import N_AGENTS
+
+    n_agents = int(cfg["task"]["n_agents"])
+    if n_agents not in {int(x) for x in N_AGENTS}:
+        raise SystemExit(
+            f"task.n_agents {n_agents} is not one of app:tasks's {sorted(N_AGENTS)}. E6's curve is "
+            f"read against those six points; adding a seventh is E-5, not a config change.")
+    n_train = SMOKE["n_train"] if args.smoke else int(
+        cfg["task"].get("n_train_episodes", N_TRAIN_EPISODES))
+    train_data = load_maze_dataset(data_root, n_agents, "train", max_examples=n_train)
+    val_data = load_maze_dataset(data_root, n_agents, "validation",
+                                 max_examples=SMOKE["n_val"] if args.smoke else None)
+    if not args.smoke:
+        # The same argument D-61 makes for the pixel task's validation set: the selection metric is
+        # only comparable across N if every N selects on the full set the protocol fixes.
+        if len(train_data) != n_train:
+            raise SystemExit(
+                f"asked for {n_train} training episodes at N={n_agents} and the split holds "
+                f"{len(train_data)}. Regenerate with `python scripts/gen_maze_data.py --n-agents "
+                f"{n_agents}` rather than running a point of E6's curve that is short.")
+        if len(val_data) != int(cfg["task"].get("n_val_episodes", N_VAL_EPISODES)):
+            raise SystemExit(
+                f"the validation split at N={n_agents} holds {len(val_data)} episodes, not the "
+                f"{cfg['task'].get('n_val_episodes', N_VAL_EPISODES)} the config fixes. It must be "
+                f"the same size at every N or the selection metric is not comparable across the "
+                f"curve.")
+    if train_data.obs_dim != 4 * n_agents:
+        raise SystemExit(
+            f"the shards at N={n_agents} carry o_0 of width {train_data.obs_dim}, not 4 x "
+            f"{n_agents}. The data was generated for a different agent count than the config asks "
+            f"for; the world model would be built at this run's width and fed the other one.")
+    stage(f"N={n_agents}: {len(train_data)} train / {len(val_data)} validation episodes, "
+          f"obs_dim {train_data.obs_dim}, horizon {train_data.horizon}")
     return train_data, val_data, None
 
 
@@ -727,20 +779,26 @@ def main() -> None:
           + (" SMOKE" if args.smoke else ""))
     if args.dry_run:
         return
-    # Item 8 opens the first half of pixel Push-T's path: data, phase 1, the world-model cache and
-    # the validity-floor diagnostics. Phase 2 and the episodes are NOT wired, so this refuses a
-    # run that would reach them rather than failing somewhere inside `make_plan_fn` with a GRN
-    # shape mismatch. Every other task still stops at the generic guard.
-    if args.task not in ("grn500", "pusht_pixel"):
-        raise NotImplementedError(f"task {args.task!r} lands with item M2.4")
+    # Items 8 (pixel Push-T) and 5 (Maze2D-N) each open the first half of their task's path: data,
+    # phase 1, the world-model cache and the validity-floor diagnostics. Phase 2 and the episodes
+    # are NOT wired for either, so this refuses a run that would reach them rather than failing
+    # somewhere inside `make_plan_fn` with a GRN shape mismatch. Every other task still stops at
+    # the generic guard.
+    if args.task not in TASKS_WITH_A_RUN_PATH:
+        raise NotImplementedError(
+            f"task {args.task!r} has no run path here; this knows "
+            f"{sorted(TASKS_WITH_A_RUN_PATH)}.")
     is_grn = args.task == "grn500"
     if not is_grn and not args.phase1_only:
+        evaluator = {"pusht_pixel": "latentflow/eval/pusht_pixel.py::evaluate_pusht_pixel",
+                     "maze2d": "latentflow/eval/maze2d.py::evaluate_maze"}[args.task]
+        item = {"pusht_pixel": "8", "maze2d": "5"}[args.task]
         raise SystemExit(
             f"task {args.task!r} has phase 1 but not phase 2 yet: pass --phase1-only. The planner "
             f"and the {int(cfg['protocol']['episodes_per_seed'])}-episode evaluation are the rest "
-            f"of instruction 020 item 8; `latentflow/eval/pusht_pixel.py::evaluate_pusht_pixel` is "
-            f"ready and is not yet called from here. Refusing rather than half-running: a planner "
-            f"built on GRN-500's shapes would raise somewhere less obvious.")
+            f"of instruction 020 item {item}; `{evaluator}` is ready and is not yet called from "
+            f"here. Refusing rather than half-running: a planner built on GRN-500's shapes would "
+            f"raise somewhere less obvious.")
 
     t0 = time.time()
 
@@ -780,8 +838,12 @@ def main() -> None:
     # ------------------------------------------------------------------ data and graph
     data_root = resolve_data_root(cfg, args.data_root, args.task)
     stage(f"loading data from {data_root}")
-    if not is_grn:
+    if args.task == "pusht_pixel":
         train_data, val_data, split_file = load_pixel_splits(args, cfg, data_root, stage)
+        graph = pool = gspec = None
+        graph_hit = False
+    elif args.task == "maze2d":
+        train_data, val_data, split_file = load_maze_splits(args, cfg, data_root, stage)
         graph = pool = gspec = None
         graph_hit = False
     else:
@@ -832,9 +894,11 @@ def main() -> None:
 
     # --------------------------------------------------------- phase 1: the world model
     # D-58: pixel Push-T's `x_T` is PushT-2's STATE, not the 64x64x3 image. Named once, here, and
-    # carried into every batch the training loop and both diagnostics draw. `None` on GRN-500,
-    # whose `x_T` has only one candidate (`x_T` IS `o_T`), so its calls do not change at all.
-    measurement = None if is_grn else "state"
+    # carried into every batch the training loop and both diagnostics draw. `None` wherever `x_T`
+    # has only one candidate -- GRN-500 ("the observation *is* the expression profile") and
+    # Maze2D-N (`MazeEndPointDataset.batch` sets `xT=oT`) -- so those tasks' calls do not change
+    # at all, and their datasets are never handed a `measurement` keyword they do not accept.
+    measurement = "state" if args.task == "pusht_pixel" else None
     model = build_world_model(cfg, n_genes, horizon, args.method).to(device)
     wm_cfg = WMTrainConfig.from_dict(cfg)
     wm_cfg = type(wm_cfg)(**{**wm_cfg.__dict__, "steps": wm_steps,
@@ -1008,9 +1072,15 @@ def main() -> None:
                  # cache it never consulted.
                  **({"graph_cache": {"key": graph_cache_key(gspec), "hit": graph_hit,
                                      "spec": gspec}} if gspec is not None else {}),
-                 **({} if is_grn else {"cell": {"action_sigma": float(args.action_sigma),
-                                                "n_demos": int(args.demos),
-                                                "measurement": measurement}}),
+                 # Which cell of its own table this run is. Each task's axes are its own, so this
+                 # is built per task rather than as one shape with nulls in it: a pixel record that
+                 # carried `n_agents: null` would invite a reader to average over an axis the task
+                 # does not have. GRN-500 has no cell -- its table has one row per method.
+                 **({} if is_grn else {"cell": (
+                     {"action_sigma": float(args.action_sigma), "n_demos": int(args.demos),
+                      "measurement": measurement}
+                     if args.task == "pusht_pixel" else
+                     {"n_agents": int(task["n_agents"]), "measurement": measurement})}),
                  "world_model_cache": {
                      "key": wm_key, "enabled": use_cache, "hit": cached is not None,
                      "root": anonymise_path(cache_root(args.wm_cache)) if use_cache else None,
