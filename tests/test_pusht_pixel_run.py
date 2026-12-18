@@ -7,10 +7,21 @@ enforces is not a check.
 """
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
-from latentflow.data.pusht_pixel import MEASUREMENTS, N_VAL_DEMONSTRATIONS
-from latentflow.envs.pusht_pixel import ACTION_NOISE_LEVELS, DEMO_COUNTS
+from latentflow.data.pusht_pixel import (
+    MEASUREMENTS,
+    N_VAL_DEMONSTRATIONS,
+    load_pusht_pixel_dataset,
+)
+from latentflow.envs.pusht import N_ACTIONS, grid_action
+from latentflow.envs.pusht_pixel import (
+    ACTION_NOISE_LEVELS,
+    DEMO_COUNTS,
+    PIXEL_CHANNELS,
+    PIXEL_RESOLUTION,
+)
 from latentflow.eval.robust_sweep import (
     AXES,
     LEFT_HALF_DEMOS,
@@ -168,3 +179,193 @@ def test_a_cell_refuses_an_empty_training_set():
 
 def test_a_cell_is_hashable_so_the_sweep_can_deduplicate():
     assert len({RobustCell(0.0, 500), RobustCell(0.0, 500)}) == 1
+
+
+# ------------------------------------------ the config's mirrored episode counts (item 8)
+#
+# `configs/tasks/pusht_pixel.yaml` states the counts so a run can be checked against the table it
+# feeds, and says in as many words that the modules are the source of truth and that these tests
+# fail if the two drift apart. That promise is only worth the line if the tests exist.
+
+def _pixel_cfg() -> dict:
+    from latentflow.utils.config import load_config
+
+    return load_config("configs/base.yaml", "configs/methods/world_model.yaml",
+                       "configs/tasks/pusht_pixel.yaml")
+
+
+def _pixel_task() -> dict:
+    return _pixel_cfg()["task"]
+
+
+def test_the_configs_validation_count_mirrors_the_data_module():
+    assert _pixel_task()["n_val_demonstrations"] == N_VAL_DEMONSTRATIONS
+
+
+def test_the_configs_training_count_is_the_top_of_the_demo_axis():
+    """D-59 runs the left half at this count, so it has to BE `max(demo_counts)`.
+
+    If it were anything else the left half's sigma = 0 column and the right half's 500 column
+    would stop being one configuration, and `tab:robust` would lose the internal check D-59 was
+    chosen for over the hardest-corner alternative.
+    """
+    task = _pixel_task()
+    assert task["n_train_demonstrations"] == max(DEMO_COUNTS) == LEFT_HALF_DEMOS
+
+
+def test_the_configs_horizon_and_pusher_count_mirror_the_environment():
+    from latentflow.envs.pusht_pixel import PixelPushTConfig
+
+    base, task = PixelPushTConfig().base, _pixel_task()
+    assert task["horizon"] == base.horizon
+    assert task["n_pushers"] == base.n_pushers
+
+
+def test_the_mirrored_counts_agree_with_the_widths_the_world_model_is_built_at():
+    """The config's `n_pushers` and `task_dims`'s `measure_dim` must not be able to disagree.
+
+    `measure_dim` is `7 + 2N` (D-58). It is derived from the environment, and `n_pushers` here is
+    mirrored from the same object, so this asserts the mirror rather than re-deriving it -- the
+    failure it guards against is someone "fixing" a drift by editing the config instead of the
+    module.
+    """
+    from latentflow.utils.task_dims import task_dims
+
+    cfg = _pixel_cfg()
+    dims = task_dims(cfg)
+    assert dims.measure_dim == 7 + 2 * cfg["task"]["n_pushers"]
+    assert dims.horizon == cfg["task"]["horizon"]
+
+
+# ------------------------------------------------------ the run path's cell selection (item 8)
+#
+# `scripts/run.py::load_pixel_splits` turns `--action-sigma` and `--demos` into one cell's two
+# splits. The failures it has to prevent are quiet ones: a cell reported in the wrong column, a
+# demo axis that is not nested, and a validation set that moves with the column.
+
+
+def _write_cell(root, sigma, seed, n, n_train):
+    """A sigma's shard, with `n_train` of its `n` episodes marked training."""
+    folder = root / f"sigma_{float(sigma):g}" / f"seed_{int(seed)}"
+    folder.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(round(float(sigma) * 1000) + seed)
+    idx = rng.integers(0, N_ACTIONS, size=(n, 16, 1))
+    res, chan = PIXEL_RESOLUTION, PIXEL_CHANNELS
+    np.savez(folder / "shard_0.npz",
+             start_image=rng.integers(0, 256, size=(n, res, res, chan), dtype=np.uint8),
+             end_image=rng.integers(0, 256, size=(n, res, res, chan), dtype=np.uint8),
+             end_state=rng.normal(size=(n, 9)),
+             plan_continuous=np.stack([[[grid_action(int(a[0]))] for a in p] for p in idx]),
+             plan_index=idx, goal=rng.normal(size=(n, 2)),
+             success=rng.random(n) < 0.5, log_reward=-rng.random(n),
+             episode_index=np.arange(n),
+             is_train=np.arange(n) < n_train)
+
+
+class _Args:
+    def __init__(self, **kw):
+        self.action_sigma, self.demos, self.seed = None, None, 0
+        self.__dict__.update(kw)
+
+
+def _split_loader():
+    from scripts.run import load_pixel_splits
+
+    return load_pixel_splits
+
+
+def _cfg_and_root(tmp_path, sigma=0.0, n=1200, n_train=200):
+    """One sigma on disk, with `N_VAL_DEMONSTRATIONS` validation episodes after the training ones."""
+    from latentflow.data.pusht_pixel import N_VAL_DEMONSTRATIONS
+
+    _write_cell(tmp_path, sigma, 0, n_train + N_VAL_DEMONSTRATIONS, n_train)
+    return tmp_path
+
+
+def test_a_cell_off_the_pre_registered_sigma_grid_is_refused(tmp_path):
+    root = _cfg_and_root(tmp_path)
+    with pytest.raises(SystemExit, match="is not one of app:tasks's"):
+        _split_loader()(_Args(action_sigma=0.15, demos=5), {}, root, lambda *_: None)
+
+
+def test_a_cell_off_the_pre_registered_demo_grid_is_refused(tmp_path):
+    root = _cfg_and_root(tmp_path)
+    with pytest.raises(SystemExit, match="is not one of app:tasks's"):
+        _split_loader()(_Args(action_sigma=0.0, demos=7), {}, root, lambda *_: None)
+
+
+def test_neither_axis_has_a_default(tmp_path):
+    """Defaulting either is how a cell gets reported in the wrong column, with no error."""
+    root = _cfg_and_root(tmp_path)
+    for args in (_Args(action_sigma=0.0), _Args(demos=5), _Args()):
+        with pytest.raises(SystemExit, match="neither axis has a default"):
+            _split_loader()(args, {}, root, lambda *_: None)
+
+
+def test_the_demo_axis_nests_so_the_right_half_is_one_sweep(tmp_path):
+    """D-61: the 1-demo run trains on the demonstration the 500-demo run starts with.
+
+    Seven independent samples would make the right half seven experiments rather than one sweep,
+    and a non-monotone column could then be sampling noise instead of a data-efficiency effect.
+    """
+    root = _cfg_and_root(tmp_path, n_train=200)
+    load = _split_loader()
+    small, _, _ = load(_Args(action_sigma=0.0, demos=5), {}, root, lambda *_: None)
+    big, _, _ = load(_Args(action_sigma=0.0, demos=100), {}, root, lambda *_: None)
+    assert len(small) == 5 and len(big) == 100
+    assert np.array_equal(small.episode_index.numpy(), big.episode_index.numpy()[:5])
+
+
+def test_the_validation_split_does_not_move_with_the_demo_count(tmp_path):
+    from latentflow.data.pusht_pixel import N_VAL_DEMONSTRATIONS
+
+    root = _cfg_and_root(tmp_path, n_train=200)
+    load = _split_loader()
+    _, val_small, _ = load(_Args(action_sigma=0.0, demos=5), {}, root, lambda *_: None)
+    _, val_big, _ = load(_Args(action_sigma=0.0, demos=100), {}, root, lambda *_: None)
+    assert len(val_small) == len(val_big) == N_VAL_DEMONSTRATIONS
+    assert np.array_equal(val_small.episode_index.numpy(), val_big.episode_index.numpy())
+
+
+def test_a_short_validation_split_is_refused_rather_than_reported(tmp_path):
+    """A column selected on fewer held-out demonstrations is not comparable with the others."""
+    _write_cell(tmp_path, 0.0, 0, 220, 200)          # only 20 validation episodes
+    with pytest.raises(SystemExit, match="D-61 fixes"):
+        _split_loader()(_Args(action_sigma=0.0, demos=5), {}, tmp_path, lambda *_: None)
+
+
+def test_a_short_training_split_is_refused_rather_than_silently_shrunk(tmp_path):
+    from latentflow.data.pusht_pixel import N_VAL_DEMONSTRATIONS
+
+    _write_cell(tmp_path, 0.0, 0, 20 + N_VAL_DEMONSTRATIONS, 20)
+    with pytest.raises(SystemExit, match="the shards for this sigma are short|shards for this"):
+        _split_loader()(_Args(action_sigma=0.0, demos=500), {}, tmp_path, lambda *_: None)
+
+
+def test_the_split_file_is_none_because_the_holdout_axis_is_the_demo_count(tmp_path):
+    """D-22's compositional holdout is GRN-500's; this task holds out demonstrations."""
+    root = _cfg_and_root(tmp_path)
+    _, _, split_file = _split_loader()(_Args(action_sigma=0.0, demos=5), {}, root,
+                                       lambda *_: None)
+    assert split_file is None
+
+
+def test_two_sigmas_loaded_through_the_run_path_are_different_data(tmp_path):
+    from latentflow.data.pusht_pixel import N_VAL_DEMONSTRATIONS
+
+    for sigma in (0.0, 0.1):
+        _write_cell(tmp_path, sigma, 0, 200 + N_VAL_DEMONSTRATIONS, 200)
+    load = _split_loader()
+    a, _, _ = load(_Args(action_sigma=0.0, demos=100), {}, tmp_path, lambda *_: None)
+    b, _, _ = load(_Args(action_sigma=0.1, demos=100), {}, tmp_path, lambda *_: None)
+    assert len(a) == len(b) == 100
+    assert a.provenance["shard_sha256"] != b.provenance["shard_sha256"]
+    assert not np.array_equal(a.end_state.numpy(), b.end_state.numpy())
+
+
+def test_load_pusht_pixel_dataset_is_what_the_run_path_calls(tmp_path):
+    """Guards against the loader growing a second copy of the prefix rule."""
+    root = _cfg_and_root(tmp_path, n_train=200)
+    direct = load_pusht_pixel_dataset(root, 0.0, 0, "train", max_examples=20)
+    through, _, _ = _split_loader()(_Args(action_sigma=0.0, demos=20), {}, root, lambda *_: None)
+    assert np.array_equal(direct.episode_index.numpy(), through.episode_index.numpy())

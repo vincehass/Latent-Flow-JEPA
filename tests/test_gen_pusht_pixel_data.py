@@ -176,8 +176,12 @@ def test_the_generator_writes_a_shard_the_loader_can_read(tmp_path):
     assert d.measurement("state").shape == (4, 9)
     # and the provenance record names the open question rather than answering it
     import json
+    # The record's path mirrors its shard's: sigma and the data seed are in the experiment name
+    # and the shard index is the seed slot, so one shard set per (sigma, seed) keeps its own record.
     rec = json.loads(
-        (tmp_path / "r/pusht-pixel-data/PixelPushT/reference_plan/seed_0.json").read_text())
+        (tmp_path / "r/pusht-pixel-data/sigma_0.1/seed_0"
+                    "/PixelPushT/reference_plan/seed_0.json").read_text())
+    assert rec["experiment"] == "pusht-pixel-data/sigma_0.1/seed_0"
     assert rec["config"]["measurement_chosen"] is None
     assert rec["config"]["escalation"] == "ESC-017"
     assert rec["config"]["stored_actions"] == "commanded"
@@ -189,3 +193,53 @@ def test_the_grid_action_round_trip_is_what_the_gap_is_measured_against():
     for i in range(25):
         assert grid_index(grid_action(i)) == i
         assert float(np.linalg.norm(grid_action(i) - grid_action(grid_index(grid_action(i))))) == 0.0
+
+
+def test_two_sigmas_do_not_overwrite_each_others_record(tmp_path):
+    """The collision that would have cost 49 of `tab:robust`'s 50 generation records.
+
+    `save_result` writes to `<root>/<experiment>/<task>/<method>/seed_<n>.json` and `<n>` is the
+    only integer in that path. With a bare "pusht-pixel-data" experiment every (sigma, data_seed)
+    pair sharing a shard index resolved to one file, so generating the 5 sigmas x 10 seeds the
+    table needs would have left **one** record and silently overwritten the rest. Nothing would
+    have failed: `action_sigma` and `data_seed` are in each record's `config`, so the survivor
+    looks complete on its own.
+    """
+    import json
+    import subprocess
+
+    for sigma in ("0.0", "0.3"):
+        res = subprocess.run(
+            [sys.executable, "scripts/gen_pusht_pixel_data.py", "--action-sigma", sigma,
+             "--n-episodes", "2", "--horizon", "2", "--data-root", str(tmp_path / "d"),
+             "--results-root", str(tmp_path / "r")],
+            cwd=ROOT, capture_output=True, text=True, check=False)
+        assert res.returncode == 0, res.stdout[-2000:] + res.stderr[-2000:]
+
+    # Compared as a set: the two are distinct files, and their lexical order is an accident of
+    # "." sorting before "/".
+    found = sorted(q.relative_to(tmp_path / "r").as_posix()
+                   for q in (tmp_path / "r").rglob("seed_*.json"))
+    assert set(found) == {
+        "pusht-pixel-data/sigma_0/seed_0/PixelPushT/reference_plan/seed_0.json",
+        "pusht-pixel-data/sigma_0.3/seed_0/PixelPushT/reference_plan/seed_0.json",
+    }, found
+    sigmas = {json.loads((tmp_path / "r" / f).read_text())["config"]["action_sigma"]
+              for f in found}
+    assert sigmas == {0.0, 0.3}, "both sigmas must survive, not just the last one written"
+
+
+def test_two_data_seeds_do_not_overwrite_each_others_record_either(tmp_path):
+    """The same collision along the other axis: 10 run seeds, one shard index each."""
+    import subprocess
+
+    for seed in ("0", "7"):
+        res = subprocess.run(
+            [sys.executable, "scripts/gen_pusht_pixel_data.py", "--action-sigma", "0.0",
+             "--n-episodes", "2", "--horizon", "2", "--data-seed", seed,
+             "--data-root", str(tmp_path / "d"), "--results-root", str(tmp_path / "r")],
+            cwd=ROOT, capture_output=True, text=True, check=False)
+        assert res.returncode == 0, res.stdout[-2000:] + res.stderr[-2000:]
+    found = sorted(q.relative_to(tmp_path / "r").as_posix()
+                   for q in (tmp_path / "r").rglob("seed_*.json"))
+    assert len(found) == 2, found

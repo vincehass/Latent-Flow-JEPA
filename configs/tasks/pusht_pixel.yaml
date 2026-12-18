@@ -3,10 +3,11 @@
 # `scripts/run.py` still has no run path for it: `--dry-run` resolves the configs, and a real run
 # raises `NotImplementedError: task 'pusht_pixel' lands with item M2.4` -- that message names M2.4
 # because it is the one generic guard for every non-GRN task, not because this task is M2.4's.
-# Two things are settled and belong here now --
-# the name, and the planner line ORCHESTRATOR instruction 012 §2 asks for before a task's first run.
-# Whoever completes the task adds the episode counts and the rest here, and must not drop the
-# planner block while doing it.
+# The name, the planner line ORCHESTRATOR instruction 012 §2 asks for before a task's first run,
+# and -- since item 8 -- the episode counts. Every count below is mirrored from the module that
+# owns it and is asserted against it by `tests/test_pusht_pixel_run.py`, so completing the run path
+# means removing the guard in `scripts/run.py`, not adding numbers here. Whoever does that must not
+# drop the planner block while doing it.
 #
 # **ESC-015, resolved 2026-12-16 (instruction 019 §4).** `app:tasks` specifies this task as "As
 # PushT-2 with a single pusher", and PushT-2's calibration (D-27) made one pusher unable to move the
@@ -26,6 +27,29 @@ task:
   # a table about observation noise cannot have its physics vary with a config override, so this
   # line is for the record and `tests/test_pusht_pixel.py` fails if the two drift apart.
   block_frictionloss: 2.0
+
+  # ---------------------------------------------------------------- the episode counts (item 8)
+  # Every line below is MIRRORED from the module named beside it, on the same terms as the two
+  # above: the module is the source of truth, the config says it out loud so a run can be checked
+  # against the table it feeds, and `tests/test_pusht_pixel_run.py` fails if the two drift apart.
+  # None of them is a knob -- an override here would change the record and not the run.
+  #
+  # `horizon` and `n_pushers` come from `PixelPushTConfig().base`, which is PushT-2's config
+  # (D-27's T = 16, and ESC-015's single pusher). `latentflow/utils/task_dims.py` derives the
+  # world model's widths from that same object, so these two are for the reader and the record.
+  horizon: 16
+  n_pushers: 1
+  # How many demonstrations a full shard set holds, from `scripts/gen_pusht_pixel_data.py`. This
+  # is `max(demo_counts)` and the count the LEFT half of `tab:robust` is run at (D-59), so the two
+  # must agree: a left half run at anything else would not share its sigma = 0 cell with the right
+  # half's 500 column, and the table would lose the internal check D-59 chose it for.
+  n_train_demonstrations: 500
+  # D-61, from `latentflow/data/pusht_pixel.py::N_VAL_DEMONSTRATIONS`. The SAME held-out set in all
+  # twelve columns and never counted in the demonstration count -- which is what makes the demo
+  # axis mean training data alone, and what keeps the 1-demonstration column really one
+  # demonstration. A validation set that grew with the column would move the selection metric and
+  # the training set together.
+  n_val_demonstrations: 1000
 
 planner:
   # As in configs/tasks/pusht2.yaml and maze2d.yaml: a 64x64 image is not 500 genes, so D-39's

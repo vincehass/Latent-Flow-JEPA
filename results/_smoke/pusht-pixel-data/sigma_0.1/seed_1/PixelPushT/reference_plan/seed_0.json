@@ -1,0 +1,55 @@
+{
+  "config": {
+    "action_sigma": 0.1,
+    "block_frictionloss": 2.0,
+    "data_seed": 1,
+    "demonstrator": "reference_plan",
+    "escalation": "ESC-017",
+    "horizon": 16,
+    "measurement_chosen": null,
+    "measurements_stored": [
+      "state",
+      "image"
+    ],
+    "n_episodes": 1500,
+    "n_pushers": 1,
+    "n_shards": 1,
+    "n_train_demonstrations": 500,
+    "n_val_demonstrations": 1000,
+    "resolution": 64,
+    "shard": 0,
+    "stored_actions": "commanded",
+    "task": "pusht_pixel"
+  },
+  "config_hash": "3d787b4b05ec",
+  "created": "2026-12-18T03:33:41+0200",
+  "device": "cpu",
+  "experiment": "pusht-pixel-data/sigma_0.1/seed_1",
+  "extra": {
+    "shard_path": "$SCRATCH_DIR/data/pusht_pixel/sigma_0.1/seed_1/shard_0.npz"
+  },
+  "git_dirty": false,
+  "git_sha": "329951635643bb5dc0813d7552824fb80f53e003",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "reference_plan",
+  "metrics": {
+    "clipped_fraction_max": 0.3125,
+    "clipped_fraction_mean": 0.09052083333333333,
+    "cpu_seconds_per_episode": 0.003925985333333333,
+    "cpu_seconds_total": 5.888978,
+    "discretisation_gap_max": 0.3511698719279083,
+    "discretisation_gap_mean": 0.1776801902899359,
+    "episodes": 1500.0,
+    "log_reward_mean_of_the_data": -0.005725351567824833,
+    "peak_rss_mb": 272.125,
+    "shard_bytes_on_disk": 591720.0,
+    "success_rate_of_the_data": 0.4033333333333333,
+    "wall_seconds_total": 6.099684953689575
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "PixelPushT",
+  "wall_time_s": 6.099684953689575
+}

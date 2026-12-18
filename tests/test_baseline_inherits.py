@@ -178,8 +178,11 @@ def test_the_cache_miss_refusal_exempts_a_baseline_and_still_stops_an_lf_sweep()
     it.
     """
     src = (ROOT / "scripts/run.py").read_text()
-    assert "baseline_trains_its_own = args.method in BASELINES" in src
-    guard = src[src.index("baseline_trains_its_own = args.method in BASELINES"):]
+    # Instruction 029 4's rider: read the predicate, not a spelling of the membership test. What
+    # the exemption MEANS is pinned by the tests below, which call it; this one only locates the
+    # guard in order to check the two structural properties either side of it.
+    assert "baseline_trains_its_own = trains_its_own_phase1(args.method)" in src
+    guard = src[src.index("baseline_trains_its_own = trains_its_own_phase1(args.method)"):]
     guard = guard[:guard.index("raise SystemExit")]
     assert "not baseline_trains_its_own" in guard
     assert "wm_selection is not None and cached is None" in guard
@@ -212,3 +215,67 @@ def test_the_baseline_exemption_is_not_the_allow_flag():
         f"the exemption is not a top-level conjunct of the guard: {conjuncts}")
     assert "not args.allow_wm_train_on_planner_sweep" in conjuncts, (
         f"the flag no longer governs the LF path: {conjuncts}")
+
+
+# --- instruction 029 4's rider: the predicate itself, rather than its spelling in `run.py` -----
+#
+# VERIFY report 050's last point: the old test asserted the literal string
+# `args.method in BASELINES`, and the `ast` test beside it pinned only the guard's shape, so
+# `in LF_METHODS` would have satisfied every shape it checks while inverting the exemption. These
+# ask `trains_its_own_phase1` what it answers, for every method that exists, which no spelling of
+# the body can satisfy wrongly.
+
+def test_every_baseline_trains_its_own_phase1():
+    from latentflow.baselines import BASELINES as B
+    from latentflow.baselines import trains_its_own_phase1
+    assert B, "the baseline list is empty, so this test would pass vacuously"
+    for method in B:
+        assert trains_its_own_phase1(method) is True, (
+            f"{method} is in BASELINES: it builds its world model from its own class and hashes "
+            f"its own `baseline` block, so a cache miss is certain and D-45's refusal must not "
+            f"fire for it (D-67).")
+
+
+def test_no_lf_method_trains_its_own_phase1():
+    from latentflow.baselines import trains_its_own_phase1
+    from scripts.run import LF_METHODS
+    assert LF_METHODS, "the LF method list is empty, so this test would pass vacuously"
+    for method in LF_METHODS:
+        assert trains_its_own_phase1(method) is False, (
+            f"{method} reads our `--phase1-only` cache, so a miss IS the misconfigured-sweep "
+            f"symptom D-45's refusal exists to catch. Exempting it would spend 20x the budget "
+            f"that instruction 015 4 priced, in records that look like cache hits.")
+
+
+def test_the_two_method_families_do_not_overlap_or_leave_a_method_out():
+    """The predicate is total over `METHODS`, and answers differently on the two halves.
+
+    Without this, both tests above stay green if a method is dropped from one list -- the
+    exemption would then be decided for it by whichever branch `in` happens to take.
+    """
+    from latentflow.baselines import BASELINES as B
+    from scripts.run import LF_METHODS, METHODS
+    assert set(B) & set(LF_METHODS) == set(), (
+        "a method in both lists would make the exemption depend on which list is tested first")
+    assert set(B) | set(LF_METHODS) == set(METHODS), (
+        "every method `run.py` accepts must fall in exactly one family, or the predicate answers "
+        "for it by accident")
+
+
+def test_an_unknown_method_does_not_get_the_exemption():
+    """A typo or a method not yet registered must fall to the refusing side, not the exempt one.
+
+    This is the direction that matters: a wrong `True` spends phase 1 twenty times over quietly,
+    while a wrong `False` stops the run with a message naming the three things to check.
+    """
+    from latentflow.baselines import trains_its_own_phase1
+    for method in ("", "hwm_", "HWM", "lf_gfn", "not_a_method", "baseline"):
+        assert trains_its_own_phase1(method) is False, method
+
+
+def test_the_guard_in_run_py_is_the_same_predicate_and_not_a_copy_of_it():
+    """`run.py` must call it rather than re-deriving it, or the two can drift apart."""
+    src = (ROOT / "scripts/run.py").read_text()
+    assert "trains_its_own_phase1(args.method)" in src
+    assert "baseline_trains_its_own = args.method in BASELINES" not in src, (
+        "the membership test has come back alongside the predicate; one of the two will go stale")
