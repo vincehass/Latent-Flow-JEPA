@@ -124,6 +124,21 @@ episode, (b) condition the policy on `x*`, (c) one goal per run — but their we
 
 BUILD's recommendation is unchanged and now applies to both tasks: **(b) plus a masked norm.**
 
+### Extended again 2026-12-18: E9's mirror-symmetric PushT-2 is inside it too
+Checked while looking for unblocked work in item 6, and it closes the list rather than extending it
+by one. `PushT2.sample_symmetric_episode` draws `y0` per episode and puts the goal at
+`[0, y0 ± U(goal_min, goal_max)]`, so 100 test episodes carry **100 distinct goals**, mean pairwise
+distance **0.19** against the 0.05 success tolerance — about four tolerances apart. The variant is
+"its own mirror image in `x = 0`", which fixes the goal's *x* at 0 and says nothing about its *y*;
+it is a symmetry property, not a fixed goal, and I had hoped otherwise.
+
+So the escalation now covers **every goal-reaching task in the paper**: Maze2D-N, pixel Push-T and
+state PushT-2. What is left outside it is GRN-500 and GRN-500-2A, and only because
+`make_grn_target` draws one target per run — the property the other three lack. Concretely blocked:
+`tab:twoagent` (Main-3, E4), `tab:robust` (48 cells, Main-4), **E5's Maze2D-2 and GRN-500-2A
+panels, E6, E7 and E9**. E5's coordination panel is done and unaffected (report 048): `ex:qre` sets
+`u = log R̂` equal to the payoff, so no `x*` is bound at all.
+
 ### What BUILD is doing so that item 5 does not idle
 Identical to item 8's position, and for the same reason. Maze2D-2 phase 1 runs end to end through
 `scripts/run.py --task maze2d --phase1-only` (N=2 and N=8, correct widths, distinct cache keys);
