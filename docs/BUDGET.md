@@ -357,6 +357,36 @@ the seed as the **array index** (`lumi_cpu_array.sbatch` ends in `exec $CMD "$TA
 Running total on the GPU allocation at 2026-12-16 23:43: **200 / 100,000 GPU-h (0.2 %)**, CPU
 2 / 200,000 core-h, storage 7 / 300,000 TB-h. These jobs post after that snapshot.
 
+## The η = 10 chain and the rank-k ceiling (instruction 025 §2, §2.1; report 046)
+
+**0.2364 GCD-h** for D-65's three full-budget η = 10 runs on LUMI — jobs `24584873/4/5`, 284.6 /
+280.6 / 285.8 s of wall time, 20,000 phase-1 steps each on one MI250X GCD — plus **0.0219 CPU-h**
+for the seed-100 graph prep (`24584869_100`, 79 s). Instruction 026 §2 budgeted ~0.24 GCD-h; it cost
+0.2364. That closes the η grid, so **this line does not recur**.
+
+**0.0014 CPU-h** for §2.1's rank-k ceiling on Fir (job `11432177`, 4.9 s, `device: cpu`). It needs no
+world model and no GPU: `--data-root`, `load_grn_dataset`, a 5,000 × 500 SVD. A duplicate submitted on
+LUMI's CPU partition (`24595325_[100]`) was **cancelled** once Fir's returned, so the shared
+allocation was charged once for one answer.
+
+Worth recording for planning rather than for billing: **Fir's CPU queue started this job while
+LUMI's was still `(Priority)`**. ESC-011 is about Fir's *GPU* queue; it says nothing about its CPU
+queue, and instruction 028 §5 is right that CPU-only diagnostics should not be queued behind GPU
+work on LUMI when Fir can take them.
+
+### The whole ESC-016 investigation, totalled
+
+| stage | GPU-h | CPU-h |
+|---|---|---|
+| report 035's three full-budget probes (η = 0) | 0.118 | — |
+| report 044's six runs (η = 0.1, 1.0) | 0.472 | 0.044 |
+| report 046's three runs (η = 10) | 0.2364 | 0.0219 |
+| report 046's rank-k ceiling | — | 0.0014 |
+| **total** | **0.826** | **0.067** |
+
+Under one GPU-hour, against a 100,000 GPU-h allocation, for the measurement that decides whether the
+headline world model is eligible at all. Instruction 026 §4's reading — "the whole ESC-016
+investigation cost under one [GPU-hour]" — holds at 0.826.
 ## Pixel Push-T demonstration data (report 045)
 
 **Correcting a planning assumption: this is not cluster work.** Generating pixel Push-T's
