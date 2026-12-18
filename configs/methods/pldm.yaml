@@ -28,6 +28,14 @@ world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
   info_lambda: 0.0
   ema: 0.996                # unused: Sec. 3.3 has one encoder and no target network
   variance_head: false
+world_model_inherits:       # ESC-013 option (c), instruction 018 2 / 027 3.
+  # Only the selected keys THIS objective reads. Verified against latentflow/baselines/pldm.py.
+  - decoder_weight_eta       # loss() line ~254: `+ cfg.decoder_weight_eta * decoder`
+  # NOT inherited, and why:
+  #   ema         -- ema_update is a no-op (Sec. 3.3 has one encoder, no target network)
+  #   vc_gamma    -- PLDM carries its own VICReg terms with its own coefficients
+  #   info_lambda -- the intervention-information term is ours
+  #   info_sigma  -- likewise ours; not declared in the block above at all
 baseline:
   # The Two-Rooms column of Tables 13-14, which is the setting this config copies. Read through
   # an extracted summary, not source text -- see the PROVENANCE note above. Five terms, matching

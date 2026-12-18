@@ -80,6 +80,7 @@ from latentflow.utils.seed import derive_seed, seed_everything
 from latentflow.utils.selected_wm import (
     load_world_model_selection,
     refuse_hand_typed_world_model_overrides,
+    scope_selection_to_inherits,
 )
 from latentflow.utils.task_dims import task_dims
 from latentflow.utils.tuning import (
@@ -655,12 +656,28 @@ def main() -> None:
                     f"part of the selected phase-1 configuration. The selection would overwrite "
                     f"it and the run would not be the one that was typed. Remove it, or re-run "
                     f"the world-model sweep.")
-            for item in wm_selection.overrides:
+            # ESC-013 / instruction 027 3: scope the selection to the keys this method's
+            # objective uses BEFORE applying any of it. The order matters and is tested: the
+            # overrides apply in sequence, so an unscoped loop sets world_model.info_lambda on a
+            # baseline before the info_sigma key further down raises anything.
+            scoped_overrides, inherit_record = scope_selection_to_inherits(
+                cfg, args.method, wm_selection.overrides)
+            if inherit_record.get("withheld"):
+                print(f"[run] {args.method} inherits {inherit_record['inherits']}; withheld "
+                      f"{inherit_record['withheld']} (ESC-013 option (c))")
+            for item in scoped_overrides:
                 apply_override(cfg, item)
             # The seed in the world-model cache key is the SELECTED model's, not this planner
             # configuration's 100+j. Keyed on 100+j every configuration misses and retrains:
             # 20 trainings where the budget has 0.
-            wm_spec_seed = wm_selection.for_spec
+            # D-67 (instruction 028 1): an external baseline trains its OWN phase 1, so the
+            # cache spec keeps its own seed. D-45 points the spec at the selected model's seed
+            # because an LF planner sweep trains nothing and must hit that model's entry; a
+            # baseline that trains under seed_everything(args.seed) and then stored its weights
+            # under the selected model's seed would describe weights that were never trained at
+            # it. The two inherited keys still apply either way.
+            if args.method not in BASELINES:
+                wm_spec_seed = wm_selection.for_spec
             print(f"[run] phase 1 fixed by {wm_selection.source}: config "
                   f"{wm_selection.config_index} at seed {wm_selection.seed} "
                   f"({wm_selection.metric}={wm_selection.value:.6f}); overrides "
@@ -668,7 +685,8 @@ def main() -> None:
             tune_record["world_model_selection"] = {
                 "source": wm_selection.source, "config_index": wm_selection.config_index,
                 "seed": wm_selection.seed, "metric": wm_selection.metric,
-                "value": wm_selection.value, "overrides": list(wm_selection.overrides)}
+                "value": wm_selection.value, "overrides": list(wm_selection.overrides),
+                "inheritance": inherit_record}
 
     device = get_device(None if cfg.get("device") == "auto" else cfg.get("device"))
     # Instruction 016 §3. SIGUSR1 arrives 60 s before Slurm's kill (`--signal=B:USR1@60`); the
@@ -840,7 +858,15 @@ def main() -> None:
     wm_key = cache_key(spec)
     use_cache = not args.no_wm_cache
     cached = load_world_model(args.wm_cache, spec, model) if use_cache else None
-    if wm_selection is not None and cached is None and not args.allow_wm_train_on_planner_sweep:
+    # D-67 (instruction 028 1): never for an external baseline. A miss is CERTAIN and correct
+    # there -- `model_class` returns the baseline's own class, its `world_model` block is its own
+    # on the keys it does not inherit, and `world_model_spec` hashes the `baseline` block too, so
+    # no --phase1-only sweep of ours has ever cached, or could cache, the entry it asks for. A
+    # baseline trains its own phase 1 by design, which is the opposite of the state D-45's guard
+    # infers from a miss. VERIFY report 048 note 1.
+    baseline_trains_its_own = args.method in BASELINES
+    if (wm_selection is not None and cached is None and not baseline_trains_its_own
+            and not args.allow_wm_train_on_planner_sweep):
         # Instruction 015 4 budgets a planner sweep at "0 new world-model trainings and 20 cache
         # hits". A miss here is the one state that quietly breaks that: the run would train the
         # selected configuration's phase 1 again, correctly but at 20x the cost, and the records

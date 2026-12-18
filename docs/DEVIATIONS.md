@@ -278,8 +278,19 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   `world_model` block is tuned once, in its own 20-configuration sweep
   (`configs/methods/world_model.yaml`), on D-18's `val_end_point_relative` -- the world model's own
   validation objective. Each LF method's own sweep then varies its **planner** block alone with
-  that world model frozen. The external baselines keep full per-method tuning, as published,
-  because each trains its own objective on the encoder and cannot share ours.
+  that world model frozen. The external baselines are handled by **ESC-013's ruling**, not by this
+  entry: instruction 018 §2 answered that question as **option (c)** on 2026-12-15 — each baseline
+  config declares `world_model_inherits: [...]`, naming the keys it takes from `selected.json`, and
+  keeps its own value for every other key, with HWM, SIGReg-WM, PLDM and LatDiff **never**
+  inheriting `info_lambda` or `info_sigma`.
+  *Corrected 2026-12-17 (ORCHESTRATOR, instruction 027 §3). This sentence previously read "The
+  external baselines keep full per-method tuning, as published, because each trains its own
+  objective on the encoder and cannot share ours", which is ESC-013's option (b) and was written
+  before that escalation was raised. It contradicted the ruling, and `docs/PAPER_TODO.md` 34 points
+  a paper sentence at this entry, so it is the sentence a reader would have got wrong. The
+  deviation this entry records -- the LF methods sharing one world model -- is unchanged; only the
+  clause about the baselines is. The asymmetry entry that instruction 018 §2 required in its own
+  right is still owed and is instruction 027 §3's second item.*
 - Why: `tab:grn` compares **planners**, and the five LF methods are "single-component
   substitutions" of one another. If each tuned its own world model, five different world models
   would be compared and the column would no longer isolate the planner -- which is the one thing it
