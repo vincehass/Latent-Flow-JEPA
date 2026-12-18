@@ -32,8 +32,14 @@ from make_tables import (
     build,
     parse_frontmatter,
     passing_commits,
+    render,
     verify_ledger,
 )
+from run import LF_METHODS
+
+from latentflow.baselines import BASELINES, PIXEL_ONLY_BASELINES
+from latentflow.models.world_model import WorldModelConfig
+from latentflow.utils.tuning import DECODER_R2_FLOOR
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "make_tables.py"
@@ -103,11 +109,31 @@ def build_one(tmp_path: Path, *, verdict="PASS", commit=SHA[:7], item="M9.9",
 # --------------------------------------------------------------------------------------------
 
 
+# The appendix's own tables. BUILD must not add to or drop from this set: that is scope (E-5).
+PRE_REGISTERED_TABLES = {"tab:grn", "tab:cipe", "tab:twoagent", "tab:robust", "tab:ablation",
+                         "tab:perturbseq"}
+# Tables ORCHESTRATOR asked for that the appendix does not pre-register. Each needs an instruction
+# naming it, because an extra table is as much a scope change as a missing one -- the difference is
+# only who decided. Kept in a separate set so that "did BUILD invent a table?" stays answerable.
+ADDED_BY_ORCHESTRATOR = {
+    # instruction 034 section 3, docs/PAPER_TODO.md row 59: the anti-collapse audit made
+    # comparative. No new runs; reads main1, which tab:grn already reads.
+    "tab:collapse": "reports/orchestrator/2026-12-18_034_instruction.md",
+}
+
+
 def test_the_pre_registered_tables_are_the_whole_set():
     # Six since tab:perturbseq (Main-5) was added with its runner; it was five while M4.4a's list
     # from instruction 017 section 10 was the whole set.
-    assert set(TABLES) == {"tab:grn", "tab:cipe", "tab:twoagent", "tab:robust", "tab:ablation",
-                           "tab:perturbseq"}
+    assert set(TABLES) - set(ADDED_BY_ORCHESTRATOR) == PRE_REGISTERED_TABLES
+
+
+def test_every_table_that_is_not_pre_registered_names_the_instruction_that_asked_for_it():
+    """An added table is a scope change too; this is what keeps it traceable to a ruling."""
+    for label in set(TABLES) - PRE_REGISTERED_TABLES:
+        assert label in ADDED_BY_ORCHESTRATOR, (
+            f"{label} is neither pre-registered nor traceable to an instruction")
+        assert (ROOT / ADDED_BY_ORCHESTRATOR[label]).exists(), ADDED_BY_ORCHESTRATOR[label]
 
 
 @pytest.mark.parametrize("label", sorted(TABLES))
@@ -392,9 +418,8 @@ def test_the_cli_writes_one_file_per_table(tmp_path):
         cwd=ROOT, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     written = sorted(p.name for p in out.glob("*.tex"))
-    assert written == ["tab_ablation.tex", "tab_cipe.tex", "tab_grn.tex", "tab_perturbseq.tex",
-                       "tab_robust.tex",
-                       "tab_twoagent.tex"]
+    assert written == ["tab_ablation.tex", "tab_cipe.tex", "tab_collapse.tex", "tab_grn.tex",
+                       "tab_perturbseq.tex", "tab_robust.tex", "tab_twoagent.tex"]
     assert "0/" in proc.stdout
 
 
@@ -532,3 +557,84 @@ def test_the_rendered_two_agent_header_shows_both_success_columns(tmp_path):
     assert "SR/agent" in header[0]
     assert header[0].count("Success") == 2          # one per task group
     assert "\\multicolumn{5}{c}{Maze2D-2}" in text
+
+
+# ------------------------------------------------------------------ tab:collapse (instruction 034)
+def test_the_collapse_table_carries_all_nine_grn_methods_and_no_others():
+    """"All nine methods" is the instruction's own scope, so it is pinned rather than trusted."""
+    rows = tuple(r.method for r in TABLES["tab:collapse"].rows)
+    expected = tuple(LF_METHODS) + tuple(b for b in BASELINES if b not in PIXEL_ONLY_BASELINES)
+    assert len(rows) == 9
+    assert set(rows) == set(expected), (set(rows) ^ set(expected))
+    assert len(set(rows)) == len(rows), "a method appears twice"
+
+
+def test_the_floor_printed_on_the_collapse_table_is_the_floor_the_code_enforces():
+    """A hand-typed threshold in a caption drifts from the constant it quotes. This reads both.
+
+    `latentflow/utils/tuning.py` is the one place the floor lives; if `DECODER_R2_FLOOR` or the
+    rank fraction moves, the table must move with it or it prints a floor nothing enforces.
+    """
+    t = TABLES["tab:collapse"]
+    assert len(t.floor) == len(t.columns)
+    assert f"{DECODER_R2_FLOOR}" in t.floor[1], (t.floor[1], DECODER_R2_FLOOR)
+    # the rank floor is 0.1 * d at the configured latent width
+    d = WorldModelConfig().dim_static + WorldModelConfig().dim_int
+    assert f"{0.1 * d}" in t.floor[0], (t.floor[0], 0.1 * d)
+    # the rollout column has no floor and says so, rather than borrowing the decoder's
+    assert t.floor[2] == "--"
+
+
+def test_a_floor_row_of_the_wrong_width_is_refused_by_the_renderer():
+    """A floor printed under the wrong column is worse than no floor at all."""
+    from dataclasses import replace
+
+    t = replace(TABLES["tab:collapse"], floor=("$\\geq 0.5$",))
+    cells = [["x"] * len(t.columns) for _ in t.rows]
+    with pytest.raises(ValueError, match="floor row has 1 entries"):
+        render(t, cells, unverified=False)
+
+
+def test_the_collapse_table_s_configuration_note_matches_the_config_files():
+    """The note claims a difference between LF and the baselines. It is read off the YAML here,
+    because the instruction that asked for the table states it in a form the files do not support:
+    `vc_gamma = 0.0` on PLDM means OUR term is off while PLDM keeps its own VICReg, and
+    `info_lambda` differs alongside it."""
+    import yaml
+
+    def block(name):
+        with open(ROOT / "configs" / "methods" / f"{name}.yaml") as fh:
+            return yaml.safe_load(fh)["world_model"]
+
+    for m in LF_METHODS:
+        assert block(m)["vc_gamma"] == 1.0 and block(m)["info_lambda"] == 0.1, m
+    for m in ("hwm", "sigreg_wm", "pldm", "latdiff"):
+        assert block(m)["vc_gamma"] == 0.0 and block(m)["info_lambda"] == 0.0, m
+    # SIGReg's own coefficient is in the `baseline` block, not `world_model`: it is that paper's
+    # term, not a value of ours.
+    with open(ROOT / "configs" / "methods" / "sigreg_wm.yaml") as fh:
+        assert yaml.safe_load(fh)["baseline"]["sigreg_weight"] == 0.1
+    note = " ".join(TABLES["tab:collapse"].notes)
+    assert "info_lambda" in note, "the note names only vc_gamma; info_lambda differs too"
+    assert "own VICReg" in note, "the note reads a zero as 'unregularised'"
+    assert "dino_wm" in PIXEL_ONLY_BASELINES
+
+
+def test_the_collapse_table_adds_no_run_of_its_own():
+    """Section 3's first rule. Every cell must read an experiment another table already reads."""
+    from make_tables import TABLES
+
+    t = TABLES["tab:collapse"]
+    others = {x.experiment for lbl, x in TABLES.items() if lbl != "tab:collapse"}
+    assert t.experiment in others, f"{t.experiment} is not read by any other table"
+    assert t.experiment == TABLES["tab:grn"].experiment
+
+
+def test_nothing_sorts_or_filters_the_collapse_rows():
+    """Section 3's second rule: if a baseline beats LF the table says so. The rows are rendered in
+    specification order, so a baseline above LF prints above LF."""
+    t = TABLES["tab:collapse"]
+    cells = [[f"{r.method}-{c.metric}" for c in t.columns] for r in t.rows]
+    out = render(t, cells, unverified=False)
+    positions = [out.index(f"{r.method}-val_effective_rank") for r in t.rows]
+    assert positions == sorted(positions), "the renderer reordered the rows"

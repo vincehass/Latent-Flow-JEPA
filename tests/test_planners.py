@@ -566,3 +566,116 @@ def test_at_beta_16_the_sampler_is_exact_while_the_tb_loss_keeps_an_epsilon_unif
         regret = float(log_r_all.max()) - float(log_r_hat(sampled).mean())
     assert regret < 0.01                      # nats: rule S returns an optimal plan
     assert history[-1]["tb_loss"] > 1.0       # and the loss is still above VERIFY's threshold
+
+
+# ---------------------------------------------------------------------------------------------
+# VERIFY report 054 on PR #46 note (b), made a required fix by ORCHESTRATOR instruction 031 §3.
+# `train_tb` dispatches a 1-argument callable as `fn(plans)`. An EVALUATION-style `prior_fn` --
+# one that scores a fixed candidate set and returns a vector of width `n_candidates` -- has that
+# arity, so it can be handed to training, where it trains against something else without a word.
+
+def _tiny_planner(n_actions: int = 3, horizon: int = 2):
+    from latentflow.planners import GFlowNetPlanner, PlannerConfig
+
+    torch.manual_seed(0)
+    cfg = PlannerConfig(action_sizes=(n_actions,), horizon=horizon, latent_dim=4, head_width=16)
+    return GFlowNetPlanner(cfg), cfg
+
+
+@pytest.mark.parametrize("width", [7, 63, 256])
+def test_a_prior_of_the_wrong_width_is_refused_by_train_tb(width):
+    """A width that is not the batch's broadcasts or truncates; all of them now raise.
+
+    `width = 7` would broadcast to a (64, 7) matrix that still reduces to a scalar loss; 63 and
+    256 are the near-miss and the default `logz_batch`, which is the width an evaluation-style
+    prior built for the uniform pre-pass would have.
+
+    `init_logz=False` because the uniform-logz pre-pass scores `logz_batch = 256` plans before
+    the loop, so with it on the refusal fires there and the batch in the message is 256 rather
+    than the training batch this test is about. The check is the same one either way -- the test
+    is about the width, so the batch it names should be the one the test chose.
+    """
+    from latentflow.planners.train import TBTrainConfig, train_tb
+
+    planner, cfg = _tiny_planner()
+    z0 = torch.zeros(1, cfg.latent_dim)
+
+    def log_r_hat(plans):
+        return torch.zeros(plans.shape[0])
+
+    # NOT `def bad_prior(plans, width=width)`: `_call` sniffs POSITIONAL_OR_KEYWORD parameters
+    # to decide between `fn(z0, plans)` and `fn(plans)`, and a defaulted second parameter counts,
+    # so that spelling would be dispatched as the 2-argument form and `width` would receive the
+    # plans. A closure keeps the arity at one, which is the form the note is about.
+    def make_prior(w):
+        def bad_prior(plans):
+            return torch.zeros(w)
+        return bad_prior
+
+    bad_prior = make_prior(width)
+
+    with pytest.raises(ValueError, match="log_prior_fn") as exc:
+        train_tb(planner, z0, log_r_hat,
+                 TBTrainConfig(steps=2, batch_size=64, init_logz=False),
+                 log_prior_fn=bad_prior)
+    # BOTH widths are in the message, because "a shape error" without them is a bug report
+    assert f"({width},)" in str(exc.value), str(exc.value)
+    assert "batch of 64" in str(exc.value) and "(64,)" in str(exc.value)
+
+
+def test_a_reward_of_the_wrong_width_is_refused_by_train_tb():
+    """The same sniff dispatches `log_r_hat_fn`, so it gets the same check."""
+    from latentflow.planners.train import TBTrainConfig, train_tb
+
+    planner, cfg = _tiny_planner()
+    z0 = torch.zeros(1, cfg.latent_dim)
+    with pytest.raises(ValueError, match="log_r_hat_fn"):
+        train_tb(planner, z0, lambda plans: torch.zeros(5),
+                 TBTrainConfig(steps=2, batch_size=64, init_logz=False))
+
+
+def test_a_correctly_shaped_prior_still_trains():
+    """The guard must not be satisfied by refusing everything."""
+    from latentflow.planners.train import TBTrainConfig, train_tb
+
+    planner, cfg = _tiny_planner()
+    z0 = torch.zeros(1, cfg.latent_dim)
+    history = train_tb(planner, z0, lambda plans: torch.zeros(plans.shape[0]),
+                       TBTrainConfig(steps=3, batch_size=16),
+                       log_prior_fn=lambda plans: torch.zeros(plans.shape[0]))
+    assert len(history) >= 1
+
+
+def test_the_width_check_does_not_catch_a_candidate_prior_of_exactly_the_batch_width():
+    """The gap the shape check cannot close, pinned so nobody reads it as covered.
+
+    Instruction 031 §3's own example is "a per-candidate vector of width 256 ... against batch
+    256", and when the two numbers agree **no shape check can tell them apart**: the vector is
+    the right length and indexes the wrong thing. This test asserts the gap exists, so that if
+    someone later closes it this test fails and the person closing it is told that the fact was
+    recorded here rather than overlooked.
+
+    What would close it is a semantic check, not a shape one -- an evaluation-style prior is
+    *constant in the plans*, so probing it with two different plan batches would expose it. That
+    is not done here because a uniform plan prior is legitimate and also constant, so the probe
+    would refuse a legal input; it is raised in build report 049 §4 for ORCHESTRATOR rather than
+    decided by me. The width check is what instruction 031 §3 asked for and it is in place.
+    """
+    from latentflow.planners.train import TBTrainConfig, train_tb
+
+    planner, cfg = _tiny_planner()
+    z0 = torch.zeros(1, cfg.latent_dim)
+    batch = 64
+
+    # a prior that ignores the plans entirely and returns a fixed per-candidate vector
+    fixed = torch.linspace(-1.0, 1.0, batch)
+
+    def candidate_prior(plans):
+        return fixed
+
+    history = train_tb(planner, z0, lambda plans: torch.zeros(plans.shape[0]),
+                       TBTrainConfig(steps=2, batch_size=batch, init_logz=False),
+                       log_prior_fn=candidate_prior)
+    assert len(history) >= 1, (
+        "if this now raises, the semantic gap has been closed: update build report 049 §4 and "
+        "this test, which exists to record that it was open and known")

@@ -81,7 +81,8 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
              cfg: TBTrainConfig | None = None, log_prior_fn=None,
              generator: torch.Generator | None = None,
              checkpoint_dir=None, checkpoint_every: int = 0,
-             checkpoint_spec: dict | None = None, stop=None) -> list[dict]:
+             checkpoint_spec: dict | None = None, stop=None,
+             goals: torch.Tensor | None = None) -> list[dict]:
     """Train `planner` in place. Returns the per-step diagnostics, including the per-agent losses
     `lem:localglobal` asks to be reported.
 
@@ -91,6 +92,14 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
     `log_r_hat_fn` is the *untempered* model log-reward. It is called as
     `log_r_hat_fn(z0_batch, plans) -> (B,)` with `z0_batch` (B, latent_dim); a callable that
     takes only `plans` is also accepted, for a fixed conditioning. Likewise `log_prior_fn`.
+
+    `goals` is D-72's: a pool of `x*` **parallel to `z0`**, one row per start latent, so that a
+    step draws `(z_0, x*)` together and the policy is fitted over the joint distribution of
+    starts and goals rather than over starts at one goal. It is indexed by the **same rows** as
+    `z0`, which is what makes the pair come from one episode; drawing them independently would
+    train the planner on start/goal combinations the task never presents. With `goals`, the
+    reward callable is given three arguments -- `log_r_hat_fn(z0_batch, plans, goal_batch)` --
+    because a reward that does not see `x*` is not the reward being fitted.
 
     **Resumable** on the same terms as phase 1 (instruction 016 §3): give `checkpoint_dir` and the
     run continues where a killed job left it. Phase 2 has no epoch structure -- every draw comes
@@ -106,6 +115,23 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
     if pool and planner.cfg.logz_head is False:
         raise ValueError("a pool of start latents needs a conditional log Z "
                          "(PlannerConfig.logz_head=True): Z = sum_u R~(u | z_0) depends on z_0")
+    # D-72. The two pools are indexed together, so they have to be the same length; a mismatch
+    # would pair a start with another episode's goal on every step and still run.
+    if goals is not None:
+        goals = goals.reshape(1, -1) if goals.dim() == 1 else goals
+        if goals.shape[0] != z0.shape[0]:
+            raise ValueError(
+                f"goals has {goals.shape[0]} row(s) and z0 has {z0.shape[0]}. They are indexed "
+                f"by the same rows so that each step draws a start and the goal from the SAME "
+                f"episode; different lengths mean they are not from the same episodes at all.")
+        if planner.cfg.goal_dim != goals.shape[-1]:
+            raise ValueError(
+                f"goals are {goals.shape[-1]} wide and the planner was built for "
+                f"goal_dim={planner.cfg.goal_dim}; no head could read them.")
+    elif planner.cfg.goal_dim:
+        raise ValueError(
+            f"the planner is goal-conditioned (goal_dim={planner.cfg.goal_dim}) but no goals "
+            f"pool was given, so every head would be asked for a goal that does not exist.")
     pc = planner.cfg
     opt = torch.optim.Adam([
         {"params": planner.policy_parameters(), "lr": cfg.policy_lr},
@@ -121,11 +147,13 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
                                   generator=generator) if pool
                     else torch.zeros(cfg.logz_batch, dtype=torch.long, device=z0.device))
             z_unif = z0[rows]
+            goal_unif = None if goals is None else goals[rows]
             plans_unif = planner.sample_uniform(cfg.logz_batch, device=z0.device,
                                                 generator=generator)
-            log_r_uniform = _call(log_r_hat_fn, z_unif, plans_unif)
+            log_r_uniform = _call(log_r_hat_fn, z_unif, plans_unif, goal=goal_unif)
             log_prior_uniform = (None if log_prior_fn is None
-                                 else _call(log_prior_fn, z_unif, plans_unif))
+                                 else _call(log_prior_fn, z_unif, plans_unif, "log_prior_fn",
+                                            goal=goal_unif))
 
     def logz_estimate(beta: float) -> float:
         """`log Z ~ log N + logsumexp_b log R~(u_b) - log B` over uniform plans `u_b`.
@@ -140,7 +168,7 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
                      - math.log(log_rt_u.shape[0]) - planner.log_uniform())
 
     def onpolicy_logz(plans: torch.Tensor, z_batch: torch.Tensor,
-                      log_rt: torch.Tensor) -> float:
+                      log_rt: torch.Tensor, goal: torch.Tensor | None = None) -> float:
         """`log Z ~ logsumexp_b(log R~(u_b) - log nu(u_b)) - log B`, over the behaviour samples.
 
         `Z = sum_u R~(u) = E_{u ~ nu}[R~(u) / nu(u)]` for any `nu` with full support, and the
@@ -148,7 +176,7 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
         `nu` used here -- not the bare policy, whose support shrinks as it concentrates.
         """
         with torch.no_grad():
-            log_pi = planner.forward(z_batch, plans)["log_prob"]
+            log_pi = planner.forward(z_batch, plans, goal)["log_prob"]
             eps = pc.explore_eps
             log_nu = (log_pi if eps <= 0 else torch.logaddexp(
                 log_pi + math.log1p(-eps),
@@ -189,17 +217,21 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
             rows = torch.randint(0, z0.shape[0], (cfg.batch_size,), device=z0.device,
                                  generator=generator)
             z_batch = z0[rows]
+            goal_batch = None if goals is None else goals[rows]
         else:
             z_batch = z0.expand(cfg.batch_size, -1)
+            goal_batch = None if goals is None else goals.expand(cfg.batch_size, -1)
         plans = planner.sample(z_batch, cfg.batch_size, epsilon=pc.explore_eps,
-                              generator=generator)
+                              generator=generator, goal=goal_batch)
         with torch.no_grad():
-            log_r = _call(log_r_hat_fn, z_batch, plans)
-            log_prior = None if log_prior_fn is None else _call(log_prior_fn, z_batch, plans)
+            log_r = _call(log_r_hat_fn, z_batch, plans, goal=goal_batch)
+            log_prior = (None if log_prior_fn is None
+                         else _call(log_prior_fn, z_batch, plans, "log_prior_fn",
+                                    goal=goal_batch))
             log_rt = tempered_log_reward(log_r, beta, log_prior, pc.prior_beta0)
         # D-32: the on-policy estimate is formed from this step's own batch, before the gradient
         # step, and both estimates are recorded so the two curves can be compared.
-        on_logz = (onpolicy_logz(plans, z_batch, log_rt)
+        on_logz = (onpolicy_logz(plans, z_batch, log_rt, goal_batch)
                    if cfg.init_logz and cfg.logz_source != "uniform" else float("-inf"))
         if math.isfinite(on_logz):
             gap = (on_logz - uniform_logz) / max(beta, 1e-12)
@@ -208,7 +240,7 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
         if (cfg.init_logz and cfg.logz_source == "max" and on_ema is not None
                 and on_ema > cfg.logz_onpolicy_margin):
             planner.set_logz_baseline(uniform_logz + beta * on_ema)
-        loss, diag = planner.tb_loss(z_batch, plans, log_rt)
+        loss, diag = planner.tb_loss(z_batch, plans, log_rt, goal=goal_batch)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(planner.parameters(), cfg.grad_clip)
@@ -239,8 +271,45 @@ def train_tb(planner: GFlowNetPlanner, z0: torch.Tensor, log_r_hat_fn,
     return history
 
 
-def _call(fn, z0: torch.Tensor, plans: torch.Tensor) -> torch.Tensor:
-    """Call `fn(z0, plans)`, or `fn(plans)` for the fixed-conditioning form."""
+def _call(fn, z0: torch.Tensor, plans: torch.Tensor, what: str = "log_r_hat_fn",
+          goal: torch.Tensor | None = None) -> torch.Tensor:
+    """Call `fn(z0, plans)`, or `fn(plans)` for the fixed-conditioning form, and check its width.
+
+    VERIFY report 054 on PR #46, made a required fix by ORCHESTRATOR instruction 031 §3. The
+    arity sniff below dispatches a 1-argument callable as `fn(plans)`, which is how an
+    *evaluation*-style `prior_fn` -- one that scores a fixed candidate set and returns a vector
+    of width `n_candidates` -- can be handed to training. If that width happens to equal
+    `batch_size`, `tempered_log_reward`'s `beta * log_r + beta0 * log_prior` adds two vectors
+    that index different things and the objective is silently of something else; if it does not,
+    broadcasting makes a `(B, N)` matrix and the loss still reduces to a scalar. Either way every
+    log reads normally.
+
+    That is the class of fault ESC-016 cost three weeks to, so this refuses instead. One row per
+    plan, and the width is in the message because "a shape error" without the two numbers is a
+    bug report, not a diagnosis.
+    """
     n = len([p for p in inspect.signature(fn).parameters.values()
              if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)])
-    return fn(z0, plans) if n >= 2 else fn(plans)
+    if goal is None:
+        out = fn(z0, plans) if n >= 2 else fn(plans)
+    elif n >= 3:
+        out = fn(z0, plans, goal)
+    else:
+        # D-72. A goal-conditioned run whose reward took two arguments would score every plan
+        # against whatever `x*` was bound at construction, while the POLICY was conditioned on
+        # the per-episode goal -- the planner would be taught to aim at one target and graded on
+        # another, and the TB residual would never settle for a reason no log would show.
+        raise ValueError(
+            f"{what} takes {n} positional argument(s) but this run is goal-conditioned, so it "
+            f"must take (z0, plans, goal). A two-argument reward holds one x* fixed, and the "
+            f"policy would then be conditioned on a goal the reward does not score.")
+    expected = int(plans.shape[0])
+    if out.shape != (expected,):
+        raise ValueError(
+            f"{what} returned shape {tuple(out.shape)} for a batch of {expected} plan(s); "
+            f"expected ({expected},), one log-reward per plan. A callable that scores a FIXED "
+            f"candidate set returns one entry per candidate, not per plan: it cannot be used for "
+            f"training, because the two vectors index different things and adding them is "
+            f"silent. Pass a callable of (z0, plans) -- or of (plans) alone for a fixed "
+            f"conditioning -- that maps this batch's plans to this batch's rewards.")
+    return out

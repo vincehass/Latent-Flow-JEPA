@@ -69,6 +69,13 @@ METRIC_SOURCES = {
     # D-41: `latentflow/envs/maze2d.py:per_agent_success` computes it, but no runner records it.
     "success_rate_agent": "M3.1 (envs.maze2d.per_agent_success exists; run.py does not record it)",
     "optimality_gap_log": "runner",
+    # `tab:collapse`'s three (instruction 034 §3). `latent_health` wrote them only on the
+    # `--phase1-only` path until this item; a full run records them too, which is what lets the
+    # table read the four external baselines -- each of which trains its own phase 1 inside a full
+    # run and never appears in a sweep (D-67) -- without a run of its own.
+    "val_effective_rank": "runner",
+    "val_decoder_r2": "runner",
+    "val_decoder_r2_rollout": "runner",
     "plan_seconds_median": "runner",
     # Pre-registered columns whose eval function exists in `latentflow/eval/` but which no runner
     # puts into a result record yet.
@@ -146,6 +153,11 @@ class Table:
     default_task: str | None = None
     groups: tuple[tuple[str, int], ...] = ()     # (group header, n columns) for a banded header
     notes: tuple[str, ...] = field(default_factory=tuple)
+    # A threshold row printed below the data, one entry per column, `--` where the column has no
+    # threshold. Drawn ON the table rather than left to the caption because a reader comparing
+    # nine rows against a floor should not have to hold the number in their head.
+    floor: tuple[str, ...] = ()
+    floor_label: str = ""
 
 
 # `tab:grn` -- Main-1, GRN-500. main.tex l. 399.
@@ -349,8 +361,85 @@ TAB_PERTURBSEQ = Table(
             "the text of the source reports (DEV-011)."),),
 )
 
+# `tab:collapse` -- the comparative anti-collapse audit (ORCHESTRATOR instruction 034 section 3,
+# `docs/PAPER_TODO.md` row 59). Vincent's "show it clearly against the baselines".
+#
+# The audit used to be about OUR model alone, which is the one shape an audit must not have: a
+# floor that only our own configurations are measured against cannot distinguish "LF resists
+# collapse" from "this floor is easy". These are the same three numbers the validity floor screens
+# on (D-53(b), D-56), read off every method's own phase 1 on the same validation split.
+#
+# **The configurations differ, and the table note says how** -- read off `configs/methods/*.yaml`
+# rather than from the instruction, which costs two corrections. LF carries `vc_gamma = 1.0` and
+# `info_lambda = 0.1`; the other five carry 0.0 for both. But `vc_gamma = 0.0` is "our VC term is
+# off", not "no anti-collapse term": PLDM's config comment says it carries its own VICReg at its
+# own coefficients, and SIGReg-WM carries SIGReg (`sigreg_weight: 0.1`). So the axis is OUR term
+# present against absent, with each baseline keeping whatever its own paper specifies -- which is
+# the honest version of the comparison and is what the note prints. DINO-WM is absent for a
+# different reason: it is pixel-only (`latentflow.baselines.PIXEL_ONLY_BASELINES`) and GRN-500 has
+# no frames for it to encode.
+#
+# Two rules from section 3, both structural rather than promised:
+#  * no new runs -- every cell reads `main1`, which `tab:grn` already reads, and the three metrics
+#    are now in a full run's record for that reason;
+#  * if a baseline's rank is BETTER than LF's, the table says so. Nothing here sorts, highlights or
+#    filters rows, so a baseline above LF prints above LF. An audit that can only flatter is not an
+#    audit.
+TAB_COLLAPSE = Table(
+    label="tab:collapse",
+    experiment="main1",
+    item="M2.2",
+    caption=("Anti-collapse audit, GRN-500, all nine methods. Latent health after phase 1, on the "
+             "same held-out split the world model is selected on. IQM over seeds 0--9 with a "
+             "95\\% stratified bootstrap CI."),
+    default_task="GRN-500",
+    columns=(
+        Column("Effective rank", "val_effective_rank", "up", digits=1),
+        Column("Decoder $R^2$", "val_decoder_r2", "up"),
+        Column("Rollout $R^2$", "val_decoder_r2_rollout", "up"),
+    ),
+    rows=(
+        # The five LF methods share ONE world model per seed (D-18), so these five rows are
+        # identical by construction rather than five measurements. Kept as five because the table
+        # is "all nine methods" and because a reader looking up LF-CEM should find it; the note
+        # says why they agree, so an identical column is not read as a coincidence.
+        Row("LF-GFN", "lf_gfn"),
+        Row(r"LF-GFN-$\otimes$", "lf_gfn_product"),
+        Row("LF-Joint", "lf_joint"),
+        Row("LF-CEM", "lf_cem"),
+        Row("LF-Shoot", "lf_shoot"),
+        Row("HWM", "hwm"),
+        Row("SIGReg-WM", "sigreg_wm"),
+        Row("PLDM", "pldm"),
+        Row("LatDiff", "latdiff"),
+    ),
+    floor=("$\\geq 12.8$", "$\\geq 0.5$", "--"),
+    floor_label=r"\textit{Validity floor}",
+    notes=(
+        ("The floor is D-53(b) and D-56: effective rank $\\geq 0.1d = 12.8$ at $d = 128$ and "
+         "decoder $R^2 \\geq 0.5$, both on the EMA target as well (D-56). The rollout column has "
+         "no floor and is reported for comparison."),
+        ("The five LF rows read one world model per seed (D-18 tunes the `world_model` block once "
+         "for all five methods), so they agree by construction."),
+        # Read off `configs/methods/*.yaml`, not copied from the instruction that asked for the
+        # table: two of its clauses do not survive the files. `vc_gamma = 0.0` on a baseline means
+        # OUR variance-covariance term is off, which is not the same as "no anti-collapse term" --
+        # PLDM's own config comment says it "carries its own VICReg terms, with its own
+        # coefficients", and HWM's says App. A.4 applies VICReg to the Maze low level via PLDM. And
+        # `info_lambda` differs alongside `vc_gamma`: 0.1 on all five LF methods, 0.0 on all five
+        # others. A reader told only about `vc_gamma` would attribute the whole difference to it.
+        ("LF carries vc_gamma = 1.0 and info_lambda = 0.1. All five other methods carry 0.0 for "
+         "both: SIGReg-WM has SIGReg in place of the VC term (sigreg_weight = 0.1) and PLDM has "
+         "its own VICReg terms at its own coefficients, so a zero here means our term is absent "
+         "and not that the method is unregularised. DINO-WM is pixel-only and has no GRN-500 "
+         "row."),
+        ("Row 59 of docs/PAPER_TODO.md: the floor's refusal of our own first-ranked Main-1 "
+         "configuration is reported with this table, not separately from it."),
+    ),
+)
+
 TABLES = {t.label: t for t in (TAB_GRN, TAB_CIPE, TAB_TWOAGENT, TAB_ROBUST, TAB_ABLATION,
-                               TAB_PERTURBSEQ)}
+                               TAB_PERTURBSEQ, TAB_COLLAPSE)}
 
 
 # --------------------------------------------------------------------------------------------
@@ -547,6 +636,13 @@ def render(table: Table, cells: list[list[str]], unverified: bool) -> str:
     lines.append(f"Method & {headers} \\\\ \\midrule")
     for row, values in zip(table.rows, cells):
         lines.append(f"{row.label} & " + " & ".join(values) + r" \\")
+    if table.floor:
+        if len(table.floor) != n:
+            raise ValueError(
+                f"{table.label}: the floor row has {len(table.floor)} entries and the table has "
+                f"{n} columns; a floor printed under the wrong column is worse than none.")
+        lines[-1] += r" \midrule"
+        lines.append(f"{table.floor_label} & " + " & ".join(table.floor) + r" \\")
     lines[-1] += r" \bottomrule"
     lines += [r"\end{tabular}"]
     for note in table.notes:

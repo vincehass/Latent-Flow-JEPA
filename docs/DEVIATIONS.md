@@ -746,3 +746,53 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   `scope_selection_to_inherits` refuses an undeclared listed key and withholds an unlisted selected
   key, before any override is applied, and every run record carries `inherits`, `applied`,
   `withheld` and a `reason`.
+
+## DEV-018 — the planner's policy is conditioned on the goal, and the model reward is masked to the slots the task scores
+
+- Appendix says: `app:model` gives the policy head the latent `z_t` and the peers' actions at
+  time `t`, and names no goal input. `app:cost` says phase 2 is paid once per seed. The reward is
+  `R̂ = exp(-‖D ẑ_T − x*‖²)` over the whole measurement vector.
+- We do instead: **(a)** every policy head, and the amortised `log Z` head, take `x*` as an extra
+  input, so one planner serves all 100 test episodes; **(b)** the squared error is **masked** to
+  the slots the task's own reward scores, and the goal-conditioning input carries those slots
+  rather than the whole measurement vector.
+- Why: **ESC-019.** Maze2D-N, pixel Push-T and state PushT-2 all draw a goal **per episode**
+  (`maze2d.sample_episode` under D-24; `PushT2.sample_symmetric_episode`), while every planner
+  builder — `fit_amortised_gfn`, `cem_plan_fn`, `shoot_plan_fn`, `baseline_plan_fn` — binds one
+  `x*` at construction. Measured rather than assumed: Maze2D-2's goals are 100 distinct vectors a
+  mean 4.65 apart against a tolerance of 1.0, and PushT-2's are 100 distinct, 0.19 apart against a
+  tolerance of 0.05. One bound `x*` is not an approximation of the other 99 goals; it is a
+  different task. **Vincent, 2026-12-18 16:59 UTC+2, decision card: "Condition the policy on the
+  goal"** — ESC-019's option (b), recorded as **D-72**. ORCHESTRATOR extended it to Maze2D-N
+  (instruction 034 §4) because the mechanism is identical and ruling the two apart would make
+  `tab:twoagent` and `tab:robust` incomparable on the one axis they share.
+- Why **(b)** as well, and why it is not cosmetic: **D-73.** Pixel Push-T measures `x` in PushT-2's
+  **9-float state** (D-58: block x, y, cos θ, sin θ, vx, vy, ω, then the pusher's x, y), and the
+  task's own reward is `-‖block_pose[:2] − goal‖²` — **2 of the 9**. Writing zeros into the other
+  seven would make `R̂` penalise end velocity, block angle and pusher position, none of which the
+  task scores, so the model reward would differ from the true reward **by construction** and E9's
+  `prop:cem` gap would be measuring partly that definitional mismatch rather than approximation
+  error. Each task's mask is read off its own reward function, never assumed from another's:
+
+  | task | measurement vector | what its reward reads | mask |
+  |---|---|---|---|
+  | pixel Push-T | `observe()`'s `7 + 2N` floats, `N = 1` → 9 | `PushT2.log_reward`: `block_pose[:2]` | slots 0–1 |
+  | Maze2D-N | `observe()`'s `4N` floats: `[pos (2N), vel (2N)]` | `maze2d.log_reward`: `state.pos` | slots 0 … 2N−1 |
+  | GRN-500 | the 500-gene profile | the whole profile | none (unmasked) |
+
+  `tests/test_reward_mask.py` checks each mask **against the environment's own reward
+  numerically**, so a mask that drifts from the reward it mirrors fails rather than quietly
+  scoring something else.
+- Scope: Main-3's Maze2D-2 and PushT-2 rows, Main-4 (`tab:robust`), E4, E5's Maze2D-2 panel, E6,
+  E7 and E9. **GRN-500 and GRN-500-2A are untouched** — `make_grn_target` draws one target per
+  run, which is the property the other tasks lack, so their planners keep one bound `x*` and an
+  unmasked reward, and every number already measured on them stands.
+- Alternatives rejected, and by whom: **(a) re-fit the planner per episode** — Vincent's card
+  rejected it; it multiplies phase 2 by 100 and destroys `app:cost`'s "paid once". **(c) one goal
+  per run** — rejected by the same card; it would make `tab:robust` a measurement of 10 goals
+  rather than 1,000 and narrow what the table claims. **Zeros in the unscored slots** — rejected
+  by D-73, for the reason above.
+- Effect on comparability: every method on these tasks is given the same goal-conditioned
+  interface and the same masked reward, so equal treatment holds. The baselines' planners take the
+  goal by the same route, because a goal-conditioned LF against a goal-blind baseline would be a
+  comparison of interfaces rather than of methods.

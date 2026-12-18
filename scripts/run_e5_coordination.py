@@ -179,25 +179,45 @@ def aggregate(results_root: Path, experiment: str) -> dict:
     """
     game = CoordinationGame()
     by_beta: dict[str, list[float]] = {}
+    res_by_beta: dict[str, list[float]] = {}
     annealed: list[float] = []
+    annealed_res: list[float] = []
     for beta in (*BETAS, ANNEALED):
         d = Path(results_root, experiment, beta_label(beta), TASK, METHOD)
-        vals = []
+        vals, res = [], []
         for p in sorted(d.glob("seed_*.json")):
-            vals.append(float(json.loads(p.read_text())["metrics"]["nashconv_exact"]))
+            m = json.loads(p.read_text())["metrics"]
+            vals.append(float(m["nashconv_exact"]))
+            # VERIFY report 054 note 1, ruled by ORCHESTRATOR instruction 032 3: the records
+            # carry the resolution the NashConv was measured at and `figure_data.json` did not,
+            # so the two points sitting on the float32 floor were indistinguishable in the plot
+            # from measured ones -- and the figure, not the record, is what goes in the paper.
+            #
+            # BOTH fields are copied, and the FLAG is what the figure marks on. `measure` calls a
+            # value floor-bound at `nc < 100 * eps`, and at beta = 16 the measured 4.77e-07 is
+            # four quanta ABOVE a bare eps of 1.19e-07 -- so a figure that re-derived the test as
+            # "at or below the resolution" would mark nothing and leave exactly the two points
+            # report 048 section 4 is about looking measured. Two thresholds for one question is
+            # how they come apart; the resolution travels so a reader sees the number, the flag
+            # travels so there is one definition of it.
+            res.append({"resolution": float(m["nashconv_resolution"]),
+                        "at_floor": bool(m["nashconv_at_resolution_floor"]),
+                        "quanta": float(m["nashconv_quanta"])})
         if not vals:
             continue
         if beta == ANNEALED:
-            annealed = vals
+            annealed, annealed_res = vals, res
         else:
             by_beta[str(int(beta))] = vals
+            res_by_beta[str(int(beta))] = res
     if not by_beta:
         raise SystemExit(f"no records under {Path(results_root, experiment)}; run without "
                          f"--aggregate first")
     spec = {"horizon": game.horizon, "action_sizes": list(action_sizes(game)),
-            "nashconv_by_beta": by_beta}
+            "nashconv_by_beta": by_beta, "nashconv_resolution_by_beta": res_by_beta}
     if annealed:
         spec["nashconv_annealed"] = annealed
+        spec["nashconv_annealed_resolution"] = annealed_res
     return {"tasks": {PANEL: spec}}
 
 

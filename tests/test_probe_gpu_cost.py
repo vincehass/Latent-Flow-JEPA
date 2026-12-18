@@ -108,16 +108,35 @@ def test_the_shared_world_model_figure_excludes_phase_1_entirely():
 
 
 def test_two_identical_checkpoints_compare_bit_exact_and_a_perturbed_one_does_not(tmp_path):
-    """The CUDA bit-exactness check (VERIFY 019 note 2) must be able to fail, not just pass."""
+    """The CUDA bit-exactness check (VERIFY 019 note 2) must be able to fail, not just pass.
+
+    The perturbation is **one ULP**, not a fixed 1e-7, and the draw is seeded. Both matter, and
+    the reason is a measured flake rather than tidiness: this test used an unseeded
+    `torch.randn` and nudged by an absolute 1e-7, and float32's spacing at |x| >= 2 is 2.38e-07,
+    so a 1e-7 nudge there is **below half the spacing and rounds away to nothing**. The weight
+    then compared bit-identical and `bit_exact` came back True. P(|N(0,1)| >= 2) = 4.55 %, and
+    2,000 trials put the no-op rate at 4.3 % -- so this failed roughly one run in twenty-three,
+    with no change to the code it tests. It was caught in the full suite of build report 049.
+
+    `torch.nextafter` is the right perturbation for what the test is for: it is the smallest
+    change that is still a different float, at any magnitude, so the assertion is now the
+    strongest form of the claim -- the check detects a one-ULP difference -- instead of a
+    weaker claim that silently stopped holding for a twentieth of the real line.
+    """
     torch = pytest.importorskip("torch")
     a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
-    weights = {"enc.weight": torch.randn(4, 4), "enc.bias": torch.randn(4)}
+    gen = torch.Generator().manual_seed(0)
+    weights = {"enc.weight": torch.randn(4, 4, generator=gen),
+               "enc.bias": torch.randn(4, generator=gen)}
     for d in (a, b, c):
         d.mkdir()
     torch.save({"state_dict": weights}, a / "wm.pt")
     torch.save({"state_dict": {k: v.clone() for k, v in weights.items()}}, b / "wm.pt")
     nudged = {k: v.clone() for k, v in weights.items()}
-    nudged["enc.weight"][0, 0] += 1e-7
+    one_ulp_up = torch.nextafter(nudged["enc.weight"][0, 0],
+                                 torch.tensor(float("inf"), dtype=nudged["enc.weight"].dtype))
+    assert one_ulp_up != nudged["enc.weight"][0, 0], "the perturbation must change the bits"
+    nudged["enc.weight"][0, 0] = one_ulp_up
     torch.save({"state_dict": nudged}, c / "wm.pt")
 
     same = probe.compare_checkpoints(a, b)

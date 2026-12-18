@@ -18,6 +18,58 @@
         6.437286149019172e-06,
         4.529946303399868e-06
       ],
+      "nashconv_annealed_resolution": [
+        {
+          "at_floor": true,
+          "quanta": 28.99997016787529,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 26.999966997653246,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 27.99996469542384,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 37.99993658065796,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 39.99994085356593,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 40.999931797385216,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 33.99994845688343,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 37.99993613362312,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 53.99987008795142,
+          "resolution": 1.1920928955078125e-07
+        },
+        {
+          "at_floor": true,
+          "quanta": 37.99994380027056,
+          "resolution": 1.1920928955078125e-07
+        }
+      ],
       "nashconv_by_beta": {
         "1": [
           0.6085799374861134,
@@ -78,6 +130,268 @@
           0.0012668370379129712,
           0.0017069649258210084,
           0.0015612402794595859
+        ]
+      },
+      "nashconv_resolution_by_beta": {
+        "1": [
+          {
+            "at_floor": false,
+            "quanta": 5105138.532235511,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5154810.545926288,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5116762.984992459,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5121504.328186914,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5112706.815282702,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5133775.5739637315,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5156162.54250747,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5119045.082566097,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5173107.666952558,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 5155290.105555989,
+            "resolution": 1.1920928955078125e-07
+          }
+        ],
+        "16": [
+          {
+            "at_floor": true,
+            "quanta": 2.999999552965164,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 2.99999962747097,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 3.999999314546585,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 2.9999995827674866,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 4.999998968094587,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 3.999999236315489,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 3.999999228864908,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 3.999999340623617,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 5.999998573213816,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": true,
+            "quanta": 5.999998636543751,
+            "resolution": 1.1920928955078125e-07
+          }
+        ],
+        "2": [
+          {
+            "at_floor": false,
+            "quanta": 1879214.1522230357,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1885533.669942852,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1830908.2361850291,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1921801.6200236678,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1937584.920018021,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1979126.206792377,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1955488.9389092326,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1892581.7668937221,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1963882.173304312,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 1897622.226129841,
+            "resolution": 1.1920928955078125e-07
+          }
+        ],
+        "4": [
+          {
+            "at_floor": false,
+            "quanta": 376486.7881021872,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 359275.5338344686,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 358152.731293913,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 340793.22621484473,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 400592.4318443835,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 383688.6850626506,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 384307.0248237327,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 350494.1706581339,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 404938.5501109101,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 381429.844661355,
+            "resolution": 1.1920928955078125e-07
+          }
+        ],
+        "8": [
+          {
+            "at_floor": false,
+            "quanta": 10947.073791448027,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 9547.953966744244,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 10292.321049872786,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 10197.375720191747,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 12017.828080117702,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 11979.803279779851,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 12209.33430532366,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 10626.999310933053,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 14319.059632461518,
+            "resolution": 1.1920928955078125e-07
+          },
+          {
+            "at_floor": false,
+            "quanta": 13096.632698196918,
+            "resolution": 1.1920928955078125e-07
+          }
         ]
       }
     }

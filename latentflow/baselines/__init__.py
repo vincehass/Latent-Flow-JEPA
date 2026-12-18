@@ -123,21 +123,29 @@ def build_baseline(name: str, cfg: dict) -> WorldModel:
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")
 
 
-def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = False):
-    """`log R_hat(z) = -|| D z - x* ||^2` as a function of a **latent**, not of a plan.
+def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = False,
+                      mask=None):
+    """`log R_hat(z) = -|| M(D z - x*) ||^2` as a function of a **latent**, not of a plan.
 
     HWM's high level proposes macro-actions and rolls them out in latent space, so it needs to
     score a latent directly; `planners/interface.model_log_reward` scores plans. `per_gene`
     divides by the observation width, exactly as that function does, so that HWM is scored by
     the same reward as every other method on GRN-500 (D-39).
+
+    `mask` is D-73's, and it is here for the same reason `per_gene` is: equal treatment is about
+    the reward every method is given. A goal-conditioned LF scored on two slots against a
+    baseline scored on nine would be a comparison of reward definitions, not of methods.
     """
     device = device or next(model.parameters()).device
     x = torch.as_tensor(np.asarray(x_star), dtype=torch.float32, device=device)
-    scale = float(x.reshape(-1).shape[0]) if per_gene else 1.0
+    mask_t = (None if mask is None
+              else torch.as_tensor(np.asarray(mask), dtype=torch.float32, device=device))
+    width = float(x.reshape(-1).shape[0]) if mask_t is None else float(mask_t.sum())
+    scale = width if per_gene else 1.0
 
     def log_r(z: torch.Tensor) -> torch.Tensor:
         with torch.no_grad():
-            return model.log_reward(z, x) / scale
+            return model.log_reward(z, x, mask=mask_t) / scale
 
     return log_r
 
@@ -145,7 +153,7 @@ def latent_log_reward(model: WorldModel, x_star, device=None, per_gene: bool = F
 def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: int,
                      action_sizes: tuple[int, ...],
                      generator: torch.Generator | None = None,
-                     per_gene: bool = False):
+                     per_gene: bool = False, mask=None, goal_log_r=None):
     """The planner each paper specifies, as the `plan_fn` the evaluation loop calls.
 
     * `hwm`: App. B's two-level CEM (`HierarchicalPlanner`).
@@ -162,6 +170,13 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
     It is passed through regardless, because equal treatment is about the reward every method is
     given, not about which methods happen to be invariant to it.
 
+    `goal_log_r` is D-72/D-73's per-episode reward, the same three-argument callable the LF
+    methods are given (`goal_conditioned_log_reward`). It is threaded to every baseline for the
+    reason `per_gene` is: pixel Push-T and Maze2D-N draw a **new goal every episode**, so a
+    baseline scored against one `x*` bound at construction would be solving a different task on 99
+    of the 100 test episodes, and `tab:robust` and `tab:twoagent` would be comparing LF against
+    that. Equal treatment is about the reward every method is given.
+
     `action_sizes` is the task's, from `latentflow/utils/task_dims.py`, and is one entry per agent.
     It used to be a gene count this derived `(n_genes + 1,)` from, which silently made every
     baseline single-agent: Maze2D-N is the first task where that is wrong, and the planners
@@ -170,7 +185,12 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
     # imported here, not at module scope, because `planners.interface` imports the world model
     # and the planners, and a top-level import would make the two packages circular
     from latentflow.planners.cem import CEMConfig
-    from latentflow.planners.interface import cem_plan_fn, encode_profile, freeze
+    from latentflow.planners.interface import (
+        cem_plan_fn,
+        encode_profile,
+        episode_goal_vector,
+        freeze,
+    )
 
     # An int here is the old `n_genes` argument reaching a new signature. `len()` would raise
     # anyway, three frames down and about something else, so it is named here instead.
@@ -187,11 +207,18 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
         pcfg = HWMPlanConfig.from_dict({**b, "horizon": horizon, "n_agents": len(action_sizes),
                                         "action_sizes": action_sizes})
         planner = HierarchicalPlanner(model, pcfg)
-        log_r = latent_log_reward(model, x_star, per_gene=per_gene)
+        log_r = latent_log_reward(model, x_star, per_gene=per_gene, mask=mask)
 
         def plan_fn(episode) -> np.ndarray:
             z0 = encode_profile(model, episode.o_0)
-            return planner.plan(z0, log_r, generator=generator)["plan"].cpu().numpy()
+            scorer = log_r
+            if goal_log_r is not None:
+                goal = episode_goal_vector(episode, model, who=f"the {name} baseline")
+                # HWM's planner calls its reward as `f(z)`, on latents it has rolled out itself,
+                # so the goal is bound here rather than passed as a third argument.
+                def scorer(z, _goal=goal):
+                    return goal_log_r.of_latent(z, _goal)
+            return planner.plan(z0, scorer, generator=generator)["plan"].cpu().numpy()
 
         return plan_fn
 
@@ -200,12 +227,19 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
         mcfg = MPPIConfig.from_dict({**b, "horizon": horizon, "n_agents": len(action_sizes),
                                      "action_sizes": action_sizes})
         planner = MPPIPlanner(mcfg)
-        log_r = model_log_reward(model, x_star, per_gene=per_gene)
+        log_r = model_log_reward(model, x_star, per_gene=per_gene, mask=mask)
 
         def plan_fn(episode) -> np.ndarray:
             z0 = encode_profile(model, episode.o_0)
-            out = planner.plan(lambda plans: log_r(z0, plans), device=z0.device,
-                               generator=generator)
+            if goal_log_r is None:
+                def scorer(plans):
+                    return log_r(z0, plans)
+            else:
+                goal = episode_goal_vector(episode, model, who="the pldm baseline")
+
+                def scorer(plans, _g=goal):
+                    return goal_log_r(z0, plans, _g)
+            out = planner.plan(scorer, device=z0.device, generator=generator)
             return out["plan"].cpu().numpy()
 
         return plan_fn
@@ -226,6 +260,6 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
                                     "n_agents": len(action_sizes),
                                     "space": "categorical", "action_sizes": action_sizes})
         return cem_plan_fn(model, x_star, ccfg, generator=generator,
-                           per_gene=per_gene)
+                           per_gene=per_gene, mask=mask, goal_log_r=goal_log_r)
 
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")

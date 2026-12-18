@@ -105,11 +105,27 @@ def test_two_methods_are_scored_on_identical_noise(maze, cfg):
 
 
 def test_the_exec_rng_is_derived_from_the_seed_tag_and_index(maze, cfg):
-    ep = make_maze_episodes(maze, cfg, eval_seed=5, n_episodes=1)[0]
-    assert np.array_equal(ep.exec_rng("exec").integers(0, 1 << 30, 4),
-                          make_rng(5, "exec", 0).integers(0, 1 << 30, 4))
-    assert not np.array_equal(ep.exec_rng("exec").integers(0, 1 << 30, 4),
-                              ep.exec_rng("other").integers(0, 1 << 30, 4))
+    """All three parts of the seed, checked on more than one episode.
+
+    This test used to draw `n_episodes=1`, and at one episode the index is 0. That is enough
+    to catch an index dropped from the seed outright -- `derive_seed(5, "exec")` is 1102414071
+    and `derive_seed(5, "exec", 0)` is 4088422361, so the comparison below fails -- but it
+    cannot see the likelier mutation, a hard-coded `0` standing in for `self.index`. At one
+    episode those two are the same program. Three episodes separate them: every episode would
+    then share one execution noise stream, which is what the per-episode assertion rules out.
+    """
+    eps = make_maze_episodes(maze, cfg, eval_seed=5, n_episodes=3)
+    assert [ep.index for ep in eps] == [0, 1, 2], "the episode index is the position in the list"
+    for ep in eps:
+        assert np.array_equal(ep.exec_rng("exec").integers(0, 1 << 30, 4),
+                              make_rng(5, "exec", ep.index).integers(0, 1 << 30, 4)), (
+            f"episode {ep.index}'s execution noise is not make_rng(eval_seed, tag, index)")
+    # The index has to reach the seed: two episodes of one evaluation must not share a stream.
+    streams = [tuple(ep.exec_rng("exec").integers(0, 1 << 30, 4).tolist()) for ep in eps]
+    assert len(set(streams)) == len(streams), (
+        f"two episodes of eval_seed=5 draw the same execution noise: {streams}")
+    assert not np.array_equal(eps[0].exec_rng("exec").integers(0, 1 << 30, 4),
+                              eps[0].exec_rng("other").integers(0, 1 << 30, 4))
     assert EPISODE_TAG != "exec", "the episode tag and the execution tag must not collide"
 
 
@@ -139,16 +155,33 @@ def test_the_joint_rate_never_exceeds_the_per_agent_rate(maze, cfg):
 
 
 def test_a_collided_episode_scores_zero_for_all_its_agents_in_the_gated_rate(maze, cfg):
-    """D-41's diagnostic: the gap between the two is how much of SR_agent comes from collisions."""
-    eps = make_maze_episodes(maze, cfg, eval_seed=11, n_episodes=40)
+    """D-41's diagnostic: the gap between the two is how much of SR_agent comes from collisions.
+
+    The fixture is chosen, not inherited. At `eval_seed=11` this evaluation had one collision
+    and no agent on its goal in it, so `per_agent[collided]` was already all zeros: deleting the
+    gating left every assertion here passing and the two rates equal at 0.0375. `eval_seed=2`
+    has three collisions and an agent on its goal in one of them, so the gating has something
+    to zero -- SR_agent 0.0500 against SR_agent_gated 0.0375 -- and the strict inequality below
+    is what fails if the gate goes away.
+    """
+    eps = make_maze_episodes(maze, cfg, eval_seed=2, n_episodes=40)
     out = evaluate_maze(eps, _fixed_plan_fn(cfg), maze, cfg)
     collided = np.asarray(out["collided"], dtype=bool)
-    if not collided.any():
-        pytest.skip("no collision in this sample, so there is nothing to gate")
+    per_agent = np.asarray(out["per_agent"], dtype=float)
+
+    # Pin the fixture itself. Without these the rest of the test can pass on an empty premise,
+    # which is how it passed for 37 runs while measuring nothing.
+    assert collided.sum() >= 2, f"the fixture must collide at least twice, got {collided.sum()}"
+    assert per_agent[collided].sum() >= 1, (
+        "at least one agent must reach its goal in a collided episode, or the gating has "
+        f"nothing to take away; got {per_agent[collided].tolist()}")
+
     assert np.all(out["per_agent_gated"][collided] == 0.0)
     assert np.array_equal(out["per_agent_gated"][~collided], out["per_agent"][~collided])
     m = maze_metrics(out)
-    assert m["success_rate_agent_gated"] <= m["success_rate_agent"] + 1e-12
+    assert m["success_rate_agent_gated"] < m["success_rate_agent"], (
+        "the gated rate must be strictly below the ungated one on this fixture: "
+        f"{m['success_rate_agent_gated']} vs {m['success_rate_agent']}")
 
 
 def test_a_successful_joint_episode_has_every_agent_on_its_goal(maze, cfg):

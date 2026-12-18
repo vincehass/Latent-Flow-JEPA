@@ -389,27 +389,45 @@ class WorldModel(nn.Module):
         return (sigma_diag * col_sq).sum(dim=-1)
 
     def log_reward(self, z_T: torch.Tensor, x_star: torch.Tensor, beta: float = 1.0,
-                   sigma_diag: torch.Tensor | None = None) -> torch.Tensor:
-        """log R~ = beta * log R_hat, with log R_hat = -||D z_T - x*||^2.
+                   sigma_diag: torch.Tensor | None = None,
+                   mask: torch.Tensor | None = None) -> torch.Tensor:
+        """log R~ = beta * log R_hat, with log R_hat = -||M(D z_T - x*)||^2.
 
         Passing `sigma_diag` gives the variance-aware reward of `prop:endpoint`(c):
         log R_hat_var = -||D z_T - x*||^2 - tr(D Sigma D^T).
+
+        `mask` is D-73's: a 0/1 vector over the measurement, selecting the slots the task's own
+        reward reads. `None` means **all of them**, which is GRN-500's case and the behaviour
+        every number measured so far was produced under -- so a run without a mask is unchanged.
+        It is not a default to be guessed at: on pixel Push-T the measurement is PushT-2's
+        9-float state and the task scores 2 of them, so an unmasked reward would penalise end
+        velocity, block angle and pusher position, which the task does not score, and the model
+        reward would differ from the true reward by construction. The masks live in
+        `latentflow/utils/reward_mask.py`, each beside the line of the reward it mirrors.
         """
-        log_r = -((self.decode(z_T) - x_star) ** 2).sum(dim=-1)
+        err = self.decode(z_T) - x_star
+        if mask is not None:
+            err = err * mask
+        log_r = -(err ** 2).sum(dim=-1)
         if sigma_diag is not None:
             log_r = log_r - self.variance_penalty(sigma_diag)
         return beta * log_r
 
     def reward(self, z_T: torch.Tensor, x_star: torch.Tensor, beta: float = 1.0,
                variance_aware: bool = False, z0: torch.Tensor | None = None,
-               plan: torch.Tensor | None = None) -> torch.Tensor:
-        """R~ in linear space. Prefer `log_reward`: this underflows for large measurement dims."""
+               plan: torch.Tensor | None = None,
+               mask: torch.Tensor | None = None) -> torch.Tensor:
+        """R~ in linear space. Prefer `log_reward`: this underflows for large measurement dims.
+
+        `mask` is forwarded rather than dropped: the two must not be able to disagree about what
+        the reward scores.
+        """
         sigma = None
         if variance_aware:
             if z0 is None:
                 raise ValueError("variance_aware reward needs z0 for Sigma_omega(X)")
             sigma = self.predicted_variance(z0, plan=plan, z_T=z_T)
-        return torch.exp(self.log_reward(z_T, x_star, beta=beta, sigma_diag=sigma))
+        return torch.exp(self.log_reward(z_T, x_star, beta=beta, sigma_diag=sigma, mask=mask))
 
     # ----------------------------------------------------------------------------- loss terms
     def vc_loss(self, z: torch.Tensor) -> torch.Tensor:

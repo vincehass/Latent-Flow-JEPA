@@ -169,3 +169,91 @@ def test_the_resolution_floor_does_not_reach_the_bound_at_any_beta():
     eps = float(np.finfo(np.float32).eps)
     tightest = min(softnash_bound(game.horizon, list(action_sizes(game)), b) for b in BETAS)
     assert tightest / eps > 1e5, (tightest, eps)
+
+
+# ---------------------------------------------------------------------------------------------
+# VERIFY report 054 note 1, ruled by ORCHESTRATOR instruction 032 §3. `figure_data.json` carried
+# no resolution, so the two points at the float32 floor were indistinguishable in the PLOT from
+# measured ones -- and the plot, not the record, is what goes in the paper.
+
+def test_the_aggregate_carries_the_resolution_and_the_flag_not_just_the_value(tmp_path):
+    run(tmp_path, seeds=[0], betas=(1.0, 4.0, 16.0, ANNEALED), steps=20, experiment="e5_res")
+    spec = aggregate(tmp_path, "e5_res")["tasks"][PANEL]
+    assert sorted(spec["nashconv_resolution_by_beta"]) == sorted(["1", "4", "16"])
+    entry = spec["nashconv_resolution_by_beta"]["16"][0]
+    assert set(entry) == {"resolution", "at_floor", "quanta"}
+    assert entry["resolution"] == pytest.approx(float(np.finfo(np.float32).eps))
+    assert len(spec["nashconv_annealed_resolution"]) == 1
+
+
+def test_a_point_its_record_calls_floor_bound_is_drawn_hollow(tmp_path):
+    """The marker is the deliverable: `at_resolution_floor` has to reach the figure's output."""
+    from scripts.fig_e5 import build
+
+    data = aggregate_from_records(
+        {"1": (0.6, False), "4": (0.04, False), "16": (4.7683716e-07, True)},
+        annealed=(4.5e-06, True))
+    panel = build(data, tmp_path / "fig", formats=("png",))["panels"][0]
+    assert panel["at_resolution_floor"] == [False, False, True]
+    assert panel["annealed_at_resolution_floor"] is True
+
+
+def test_the_figure_does_not_re_derive_the_floor_test_from_the_resolution(tmp_path):
+    """The one that pins §3's real difficulty.
+
+    `measure` calls a value floor-bound at `nc < 100 * eps`. The measured beta=16 NashConv is
+    4.77e-07 -- **four quanta above** a bare eps of 1.19e-07 -- so a figure that re-derived the
+    test as "at or below the resolution" would mark nothing, and the defect instruction 032 §3
+    exists to fix would survive the fix. The flag travels from the record for that reason; this
+    test fails if anyone reintroduces the comparison.
+    """
+    from scripts.fig_e5 import build
+
+    value, resolution = 4.7683716e-07, float(np.finfo(np.float32).eps)
+    assert value > resolution, "the premise: the flagged point is ABOVE a bare eps"
+
+    data = aggregate_from_records({"1": (0.6, False), "4": (0.04, False), "16": (value, True)})
+    panel = build(data, tmp_path / "fig", formats=("png",))["panels"][0]
+    assert panel["at_resolution_floor"][-1] is True
+    assert panel["resolution"][-1] == pytest.approx(resolution)
+
+
+def test_a_point_below_its_resolution_but_unflagged_is_not_marked(tmp_path):
+    """The other direction: the figure asks the record, it does not second-guess it."""
+    from scripts.fig_e5 import build
+
+    data = aggregate_from_records({"1": (0.6, False), "4": (0.04, False), "16": (1e-12, False)})
+    panel = build(data, tmp_path / "fig", formats=("png",))["panels"][0]
+    assert panel["at_resolution_floor"] == [False, False, False]
+
+
+def test_a_spec_with_no_resolution_fields_still_draws(tmp_path):
+    """Every earlier `figure_data.json` lacks them, and so does `--self-test`'s synthetic input.
+
+    No marker is the right answer there: a run that did not record a resolution has not earned a
+    claim about one either way.
+    """
+    from scripts.fig_e5 import build, synthetic
+
+    panel = build(synthetic(4), tmp_path / "fig", formats=("png",))["panels"][0]
+    assert panel["at_resolution_floor"] == [False] * 5
+    assert panel["annealed_at_resolution_floor"] is False
+
+
+def aggregate_from_records(by_beta, annealed=None):
+    """A `figure_data.json` body from {beta: (value, at_floor)}, for the marker tests."""
+    eps = float(np.finfo(np.float32).eps)
+
+    def entry(value, flag):
+        return {"resolution": eps, "at_floor": flag, "quanta": value / eps}
+
+    spec = {
+        "horizon": 1, "action_sizes": [2, 2],
+        "nashconv_by_beta": {b: [v] * 3 for b, (v, _) in by_beta.items()},
+        "nashconv_resolution_by_beta": {b: [entry(v, f)] * 3 for b, (v, f) in by_beta.items()},
+    }
+    if annealed is not None:
+        value, flag = annealed
+        spec["nashconv_annealed"] = [value] * 3
+        spec["nashconv_annealed_resolution"] = [entry(value, flag)] * 3
+    return {"tasks": {PANEL: spec}}

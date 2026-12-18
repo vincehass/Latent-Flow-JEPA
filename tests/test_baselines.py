@@ -580,3 +580,57 @@ def test_the_added_temperatures_are_where_the_mppi_softmax_stops_being_an_argmax
     # ordered. That they are indistinguishable is the finding, not a defect in the test.
     assert ess[0.0025] <= ess[0.005] < ess[0.05] < ess[0.5]
 
+
+
+# ---------------------------------------------------------------------------------------------
+# VERIFY report 054 note 4, ruled by ORCHESTRATOR instruction 032 §5. `check_agent_count` catches
+# a baseline built at the wrong agent count -- but restoring the literal `"n_agents": 1` in
+# `baseline_plan_fn`'s CEM branch left 100 of 100 tests passing, because no test built a baseline
+# at a multi-agent `action_sizes` and CI never reached the guard. A guard CI cannot reach is a
+# guard that is counted and not held.
+
+TWO_AGENT_SIZES = (5, 5)        # Maze2D-2's, from latentflow/utils/task_dims.py
+
+
+def _two_agent_cfg(**baseline) -> dict:
+    """A world model whose action space is Maze2D-2's, not GRN-500's."""
+    wm = dict(SHARED_WM, action_sizes=list(TWO_AGENT_SIZES))
+    return {"world_model": wm, "baseline": baseline}
+
+
+@pytest.mark.parametrize("name", BASELINES)
+def test_every_baseline_plans_for_both_agents_on_a_two_agent_task(name):
+    """The plan's own shape, because that is what `tab:twoagent` would have been built from.
+
+    A baseline pinned to one agent does not raise: it returns a `(horizon, 1)` plan, the episode
+    loop steps it, the record is written and the cell is filled. The number would be of a
+    one-agent policy on a two-agent task, for four of the nine methods in the table.
+    """
+    model = build_baseline(name, _two_agent_cfg())
+    cfg = _two_agent_cfg(high_samples=32, high_iterations=2, low_samples=16, low_iterations=2,
+                         n_samples=32, iterations=2, population=32)
+    g = torch.Generator().manual_seed(5)
+    plan = baseline_plan_fn(name, model, np.zeros(N_GENES, dtype="float32"), cfg, HORIZON,
+                            TWO_AGENT_SIZES, generator=g)(_episode())
+    assert plan.shape == (HORIZON, len(TWO_AGENT_SIZES)), (
+        f"{name} planned for {plan.shape[1]} agent(s) on a {len(TWO_AGENT_SIZES)}-agent task")
+    assert plan.min() >= 0 and plan.max() < min(TWO_AGENT_SIZES)
+
+
+@pytest.mark.parametrize("name", BASELINES)
+def test_the_task_s_agent_count_wins_over_a_stray_one_in_the_config(name):
+    """`baseline_plan_fn` derives `n_agents` from `action_sizes` and puts it AFTER `**b`.
+
+    So a `baseline.n_agents` left in a config -- a plausible leftover, since four of the five
+    planner configs carry the field -- cannot quietly re-point a baseline at one agent. Written
+    after the obvious version of this test ("a mismatched count is refused") turned out to be
+    unreachable: there is no way to reach `check_agent_count` through this function, because this
+    function never gets the count wrong. That is the stronger property, so it is the one pinned.
+    """
+    model = build_baseline(name, _two_agent_cfg())
+    cfg = _two_agent_cfg(n_agents=1, population=32, n_samples=32, iterations=2,
+                         high_samples=32, high_iterations=2, low_samples=16, low_iterations=2)
+    g = torch.Generator().manual_seed(7)
+    plan = baseline_plan_fn(name, model, np.zeros(N_GENES, dtype="float32"), cfg, HORIZON,
+                            TWO_AGENT_SIZES, generator=g)(_episode())
+    assert plan.shape == (HORIZON, len(TWO_AGENT_SIZES))

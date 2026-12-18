@@ -21,10 +21,28 @@ Input JSON, which `--self-test` also generates:
 
     {"tasks": {"<task name>": {"horizon": 3, "action_sizes": [2, 2],
                                "nashconv_by_beta": {"1": [per-seed, ...], "2": [...], ...},
-                               "nashconv_annealed": [per-seed, ...]}}}
+                               "nashconv_annealed": [per-seed, ...],
+                               "nashconv_resolution_by_beta": {"1": [per-seed entry, ...], ...},
+                               "nashconv_annealed_resolution": [per-seed entry, ...]}}}
+
+where a per-seed resolution entry is
+`{"resolution": 1.19e-07, "at_floor": true, "quanta": 4.0}`, copied from the run record.
 
 Per-seed lists, one entry per seed, so every interval is a stratified bootstrap over seeds like
 every other interval in the paper.
+
+The two resolution fields are optional. A point is drawn **hollow** when a seed's own record
+says `at_floor` -- the test is `measure`'s, in `scripts/run_e5_coordination.py`, and is NOT
+re-derived here. At beta = 16 the coordination game's ten values are exact integer multiples of
+2^-23, three to six quanta of 1.19e-07 (build report 048 section 4), so the measured 4.77e-07 is
+*above* a bare eps and "at or below the resolution" would mark nothing: the number is a bound on
+the NashConv rather than a measurement of it, and a reader cannot tell that from a filled marker.
+Omit the fields and every marker is filled, which is what a run that did not record a resolution
+deserves.
+
+CAPTION CLAUSE, for whoever writes it (`docs/PAPER_TODO.md` carries this too): "Hollow markers
+sit at or below the float32 resolution the exact NashConv was evaluated at and bound it from
+above rather than measuring it."
 """
 from __future__ import annotations
 
@@ -75,6 +93,11 @@ def synthetic(n_seeds: int = 10) -> dict:
     return {"tasks": tasks, "synthetic": True}
 
 
+def _key(beta: float) -> str:
+    """The string `nashconv_by_beta` is keyed by. Spelled once: it was spelled three times."""
+    return str(int(beta)) if float(beta).is_integer() else str(beta)
+
+
 def panel(ax, name: str, spec: dict) -> dict:
     betas = sorted(float(b) for b in spec["nashconv_by_beta"])
     bounds = {b: softnash_bound(spec["horizon"], spec["action_sizes"], b) for b in betas}
@@ -82,23 +105,46 @@ def panel(ax, name: str, spec: dict) -> dict:
     points, los, his = [], [], []
     for b in betas:
         p, lo, hi = stratified_bootstrap_ci(
-            np.asarray(spec["nashconv_by_beta"][str(int(b)) if b.is_integer() else str(b)], float))
+            np.asarray(spec["nashconv_by_beta"][_key(b)], float))
         points.append(p)
         los.append(lo)
         his.append(hi)
 
+    # ANY seed at its floor marks the point: an aggregate over ten seeds of which some are bounds
+    # rather than measurements is itself partly a bound, and the honest flag is the one that
+    # fires. The coarsest resolution of the seeds travels with it so the caption can quote a
+    # number.
+    res = spec.get("nashconv_resolution_by_beta") or {}
+    floors = [max((e["resolution"] for e in res.get(_key(b), [])), default=0.0) for b in betas]
+    at_floor = [any(e["at_floor"] for e in res.get(_key(b), [])) for b in betas]
+
     style = series_style(0)
     ax.plot(betas, points, label=r"LF-GFN-$\otimes$", **style)
     ax.fill_between(betas, los, his, color=style["color"], alpha=0.18, linewidth=0)
+    if any(at_floor):
+        # Drawn OVER the line, with the surface colour inside, so the marker reads as hollow
+        # rather than as a second series.
+        ax.plot([b for b, f in zip(betas, at_floor, strict=True) if f],
+                [p for p, f in zip(points, at_floor, strict=True) if f],
+                marker="o", markersize=7, linestyle="none", color=style["color"],
+                markerfacecolor="white", markeredgewidth=1.4, zorder=6,
+                label="at float32 resolution")
     ax.plot(betas, [bounds[b] for b in betas], label=r"$T\sum_i\log|\mathcal{A}^i|/\beta$",
             **BOUND_STYLE)
 
     annealed = spec.get("nashconv_annealed")
+    anneal_at_floor = False
     if annealed:
         ap, alo, ahi = stratified_bootstrap_ci(np.asarray(annealed, float))
+        anneal_res = spec.get("nashconv_annealed_resolution") or []
+        anneal_at_floor = any(e["at_floor"] for e in anneal_res)
+        marker = dict(ANNEAL_MARKER)
+        if anneal_at_floor:
+            marker["markerfacecolor"] = "white"
+            marker["markeredgecolor"] = series_style(2)["color"]
         ax.errorbar([betas[-1]], [ap], yerr=[[ap - alo], [ahi - ap]],
                     color=series_style(2)["color"], ecolor=series_style(2)["color"],
-                    capsize=2, label=r"linear $1\!\to\!16$", zorder=5, **ANNEAL_MARKER)
+                    capsize=2, label=r"linear $1\!\to\!16$", zorder=5, **marker)
 
     ax.set_xscale("log", base=2)
     ax.set_yscale("log")
@@ -108,10 +154,13 @@ def panel(ax, name: str, spec: dict) -> dict:
     ax.set_title(name)
 
     verdict = p4_softnash_bound_and_trend(
-        {b: spec["nashconv_by_beta"][str(int(b)) if b.is_integer() else str(b)] for b in betas},
+        {b: spec["nashconv_by_beta"][_key(b)] for b in betas},
         bounds)
     return {"task": name, "betas": betas, "nashconv": points, "ci_low": los, "ci_high": his,
-            "bounds": [bounds[b] for b in betas], "p4": verdict}
+            "bounds": [bounds[b] for b in betas], "p4": verdict,
+            # So a caller that never opens the PDF can still see which points are floors.
+            "resolution": floors, "at_resolution_floor": at_floor,
+            "annealed_at_resolution_floor": anneal_at_floor}
 
 
 def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
