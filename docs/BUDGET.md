@@ -362,12 +362,16 @@ Running total on the GPU allocation at 2026-12-16 23:43: **200 / 100,000 GPU-h (
 demonstrations was being treated as a cluster item. Measured with `scripts/gen_pusht_pixel_data.py`
 on a laptop (mujoco 4.1.0, torch 2.15.0, no GPU):
 
-| | measured |
-|---|---|
-| per episode | **4 ms** CPU |
-| one σ, 1,500 episodes (500 training + 1,000 validation) | **6.0 s**, 584 kB on disk |
-| five σ, one data seed | ~30 s, ~2.9 MB on disk |
-| **five σ × ten seeds — the whole of `tab:robust`'s data** | **~5 min CPU, ~29 MB on disk** |
+Every figure below is the median over the **50 committed records** in
+`results/_smoke/pusht-pixel-data/`, one per `(σ, data_seed)`, generated from a clean tree
+(`git_dirty=false`, sha `3299516`) — not an estimate:
+
+| | measured (median of 50) | spread |
+|---|---|---|
+| per episode | **3.85 ms** CPU | 3.59–4.01 ms |
+| one σ, 1,500 episodes (500 training + 1,000 validation) | **6.0 s**, 591 kB on disk | — |
+| five σ, one data seed | 30 s, 3.0 MB on disk | — |
+| **five σ × ten seeds — the whole of `tab:robust`'s data** | **5.0 min wall, 30 MB on disk** | 299 s total |
 
 Report 036's budget line of 14 ms an episode **stays**. It is machine-dependent and conservative,
 which is the right direction for a budget, and this machine being 3.5× faster is not a reason to
@@ -385,6 +389,15 @@ rather than reporting a column selected on a short held-out set.
 
 GPU cost of item 8 so far: **zero**. Phase 1 on pixel Push-T has been exercised only as local smoke
 runs under scratch, which are not results and are not aggregated.
+
+**The data is generated and staged.** All 50 shard sets are on the cluster's scratch, verified by an
+aggregate SHA-256 over all 50 shards that matches the local side exactly, and regenerating the whole
+set reproduces it **byte for byte** — so the staged copy stays correct across a regeneration and the
+world-model cache keys built from its shard hashes are stable. Two notes for whoever reads the
+storage line: the cluster's `du` reports **302 K** for these 29 MB because Lustre counts allocated
+blocks, so use `du --apparent-size` or `stat` there; and the files are small for their content
+because `np.savez_compressed` meets a render with only **5 distinct pixel values**, while in memory
+one σ is **37.6 MB** of `uint8` frames, which is the figure a training node sees.
 
 ## The allocation counter is shared, and most of it is not ours (report 045)
 
