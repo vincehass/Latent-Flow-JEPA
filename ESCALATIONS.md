@@ -2,6 +2,80 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-019 — pixel Push-T draws a **new goal every episode**, and every planner binds one `x*` at construction, so Main-4's phase 2 has no specified form  [OPEN]
+- Raised by: BUILD, 2026-12-18, report `reports/build/2026-12-18_045_instruction-020-items-8-9.md`
+- Trigger: **E-5** — every available resolution changes a pre-registered element, the budget by two
+  orders of magnitude, or what `tab:robust` measures. None of the three is BUILD's to pick.
+- What is blocked: **Main-4's phase 2 and the 100-episode evaluation (M4.1), and E7.** The 48 `\TBD`
+  cells of `tab:robust` wait on it. Phase 1 is **not** blocked and is done: data, conv encoder,
+  world-model cache and every validity-floor diagnostic run end to end as of `b7a2765`.
+- What BUILD is doing so that this does not idle: `scripts/run.py --task pusht_pixel` refuses a run
+  that would reach phase 2, by name, and phase 1 runs. Nothing waits on the answer except the
+  planner call itself; the data costs ~5 min of CPU to regenerate under any answer, so no
+  measurement has to be redone.
+
+### The two facts, read off the code
+
+**(1) The goal is per episode, and is not in the observation.**
+`make_pusht_pixel_episodes` draws `(state, goal)` per episode from `env.sample_episode`, so 100 test
+episodes carry 100 different goals. D-27 fixes that draw as uniform in an annulus of radius
+[0.13, 0.17] about the block. And `PixelPushT.render` paints **walls, block and pusher and not the
+goal** — four colours, which is why a frame holds only 5 distinct pixel values — so the encoder
+cannot see where the block must go. `o_0` does not determine the task.
+
+**(2) Every planner binds one `x*` at construction.**
+
+| planner | how `x*` enters |
+|---|---|
+| LF-GFN / LF-GFN-product / LF-Joint | `fit_amortised_gfn(model, pool_z, x_star, ...)` — trained once against that `x*`, "for reuse (`app:cost`)" |
+| LF-CEM | `cem_plan_fn(model, x_star, ...)` |
+| LF-Shoot | `shoot_plan_fn(model, x_star, ...)` |
+| baselines | `baseline_plan_fn(method, model, x_star, ...)` |
+
+On GRN-500 this is exactly right and costs nothing: `make_grn_target` draws **one** target per run
+and the 100 episodes differ only in their start cells, so one amortised policy serves all of them.
+Pixel Push-T is the first task where it does not hold, and `tab:robust` is the table it breaks.
+
+### Why this is not a bug BUILD can fix
+The three resolutions are not implementation choices:
+
+- **(a) Re-fit phase 2 per episode.** Honest and needs no new architecture, and it multiplies phase 2
+  by the episode count: 2,000 TB steps × 100 episodes × 10 seeds × 12 cells × 9 methods. That is a
+  budget line two orders of magnitude above anything in `docs/BUDGET.md`, and `app:cost`'s whole
+  claim for the amortised planner is that phase 2 is paid **once**, so this also changes what E11
+  and the cost table report.
+- **(b) Condition the policy on `x*`.** One amortised policy for all goals, which is what the method
+  would want — and the policy head taking `x*` as an input is an architecture change `app:model`
+  does not state, on the paper's headline method.
+- **(c) One goal per run, shared by the 100 episodes,** matching GRN-500. Cheapest and changes no
+  code, and it makes `tab:robust` a table about one goal per seed rather than about the annulus
+  D-27 calibrated, which is a different claim from the one the caption makes.
+
+### A second question the answer has to settle
+`R̂ = exp(-‖D ẑ_T − x*‖²)` needs `x*` in the **measurement space**, which D-58 fixes as PushT-2's
+state: 9 floats (block x, y, cos, sin, vx, vy, omega, then the pusher's position). The true reward
+is `-‖block_pose[:2] − goal‖²` — **2 of those 9 floats**. So:
+
+- `x*` is **underdetermined** by a goal. The goal fixes the block's x and y; the other seven slots
+  have no stated value, and writing zeros there is a choice, not a reading.
+- Those seven slots are **in the norm**. `D ẑ_T` predicts all nine, so `R̂` would penalise a plan for
+  ending with non-zero velocity or the pusher in the wrong place — neither of which the task scores.
+  The model reward would then differ from the true reward by construction rather than by
+  approximation error, and E9's `prop:cem` gap would be measuring partly that.
+
+On GRN-500 the question cannot arise: `x_T` **is** `o_T`, and the reward's argument is the same
+500-gene vector the decoder predicts. A masked norm over the two position slots is the obvious
+repair, and it is a change to the reward of a pre-registered task, so it is not BUILD's either.
+
+### What BUILD recommends, for whatever it is worth
+**(b) for the planner and a masked norm for the reward**, if the budget for (a) is not there — (b) is
+the only one of the three that keeps both `app:cost`'s amortisation claim and D-27's goal
+distribution, and the mask is what makes `R̂` an approximation of the reward rather than of a
+different quantity. But (b) touches `app:model` on the headline method and the mask touches a
+pre-registered reward, which is why this is here and not in a commit.
+
+- Answer (Vincent, date):
+
 ## ESC-018 — D-38 option (a) does not carry over to Perturb-seq: "as many predicted cells as there are controls" is 11,855 against a true population of 301  [CLOSED]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_038_instruction-020-9.md`
 - Trigger: **E-5** — either answer changes how a pre-registered metric behaves on a pre-registered

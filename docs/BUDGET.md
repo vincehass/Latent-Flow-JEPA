@@ -355,3 +355,54 @@ the seed as the **array index** (`lumi_cpu_array.sbatch` ends in `exec $CMD "$TA
 
 Running total on the GPU allocation at 2026-12-16 23:43: **200 / 100,000 GPU-h (0.2 %)**, CPU
 2 / 200,000 core-h, storage 7 / 300,000 TB-h. These jobs post after that snapshot.
+
+## Pixel Push-T demonstration data (report 045)
+
+**Correcting a planning assumption: this is not cluster work.** Generating pixel Push-T's
+demonstrations was being treated as a cluster item. Measured with `scripts/gen_pusht_pixel_data.py`
+on a laptop (mujoco 4.1.0, torch 2.15.0, no GPU):
+
+| | measured |
+|---|---|
+| per episode | **4 ms** CPU |
+| one σ, 1,500 episodes (500 training + 1,000 validation) | **6.0 s**, 584 kB on disk |
+| five σ, one data seed | ~30 s, ~2.9 MB on disk |
+| **five σ × ten seeds — the whole of `tab:robust`'s data** | **~5 min CPU, ~29 MB on disk** |
+
+Report 036's budget line of 14 ms an episode **stays**. It is machine-dependent and conservative,
+which is the right direction for a budget, and this machine being 3.5× faster is not a reason to
+lower it — the same note VERIFY 042 made about the 5.9 ms measurement.
+
+The disk figure is small for two compounding reasons, both worth stating so nobody reads it as a
+mistake: `np.savez_compressed`, and renders that contain only **5 unique pixel values**. In memory
+one σ is **37.6 MB** of `uint8` frames (2 × 1,500 × 64 × 64 × 3), and that is the figure a training
+node sees. Storage is not a constraint here at any seed count.
+
+`DEFAULT_EPISODES = 1500` is exactly right rather than approximately: `is_train` is
+`absolute_index < 500`, so 1,500 episodes give 500 training and the 1,000 validation D-61 fixes, and
+any smaller generation yields **no validation split at all** — which `load_pixel_splits` now refuses
+rather than reporting a column selected on a short held-out set.
+
+GPU cost of item 8 so far: **zero**. Phase 1 on pixel Push-T has been exercised only as local smoke
+runs under scratch, which are not results and are not aggregated.
+
+## The allocation counter is shared, and most of it is not ours (report 045)
+
+At **2026-12-18 02:15** the shared GPU allocation read **1,443 / 100,000 GPU-h (1.4 %)**, CPU
+4 / 200,000 core-h, storage 105 / 300,000 TB-h — up from **200 / 100,000 GPU-h** at 2026-12-16 23:43.
+That jump of ~1,243 GPU-h in a day is **not this project's**. Summing `ElapsedRaw x allocated GPUs`
+over every job this account has submitted since 1 December gives **11.03 GCD-h** across 201 jobs
+(10.630 completed, 0.401 failed).
+
+So about **11 GCD-h of the 1,443 GPU-h charged** is Latent Flow, and the rest belongs to other users
+of the shared project. What follows for the G1 projection:
+
+* **Do not read the allocation counter as our spend.** It will overstate it. Our spend is the sum of
+  our own jobs' elapsed time, which is what every per-run figure in this file is already built from
+  — those stay sound.
+* **The headroom it implies is real but shared.** Co-tenants can consume it without us spending
+  anything, and the 1,358 jobs queued ahead of ours in `small-g` on 18 December are that same fact
+  seen from the queue.
+
+The honest form of the G1 line is therefore two numbers, not one: our measured consumption, and the
+allocation's remaining headroom as a thing we do not control.
