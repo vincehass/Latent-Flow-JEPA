@@ -160,13 +160,38 @@ def goal_conditioned_log_reward(model: WorldModel, slots, x_dim: int,
                 f"the goal is {goal.shape[-1]} wide and this task scores {slots_t.numel()} "
                 f"slot(s). The goal carries the SCORED slots only (D-73), so the two are the "
                 f"same number by construction; they have come apart.")
-        x_star = torch.zeros(goal.shape[0], int(x_dim), dtype=torch.float32, device=goal.device)
-        x_star[:, slots_t] = goal.to(x_star.dtype)
         with torch.no_grad():
             z_T = model.rollout(z0, plans)
             sigma = model.predicted_variance(z0, z_T=z_T) if use_variance else None
-            return model.log_reward(z_T, x_star, sigma_diag=sigma, mask=mask_t) / scale
+            return model.log_reward(z_T, _scatter(goal), sigma_diag=sigma, mask=mask_t) / scale
 
+    def _scatter(goal: torch.Tensor) -> torch.Tensor:
+        """The scored slots written into a full-width `x*`; the rest the mask cancels."""
+        x_star = torch.zeros(goal.shape[0], int(x_dim), dtype=torch.float32, device=goal.device)
+        x_star[:, slots_t] = goal.to(x_star.dtype)
+        return x_star
+
+    def of_latent(z: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
+        """The same reward as a function of a **latent**, for HWM's high level.
+
+        `latentflow.baselines.latent_log_reward` is this for a fixed `x*`; HWM proposes
+        macro-actions and rolls them out itself, so it scores a latent rather than a plan. It is
+        attached to `log_r` rather than built separately so that the two forms cannot be given
+        different slots: `tab:robust`'s HWM column and its LF columns have to be the same reward,
+        and two factories reading one `slots` argument is two chances for that to drift.
+        """
+        z = z.reshape(1, -1) if z.dim() == 1 else z
+        g = goal.reshape(1, -1) if goal.dim() == 1 else goal
+        if g.shape[0] != z.shape[0]:
+            g = g.expand(z.shape[0], -1)
+        if g.shape[-1] != slots_t.numel():
+            raise ValueError(
+                f"the goal is {g.shape[-1]} wide and this task scores {slots_t.numel()} slot(s)")
+        with torch.no_grad():
+            return model.log_reward(z, _scatter(g), mask=mask_t) / scale
+
+    log_r.of_latent = of_latent
+    log_r.scored_slots = tuple(int(i) for i in slots)
     return log_r
 
 
@@ -250,6 +275,28 @@ def replace_logz_head(cfg: PlannerConfig) -> PlannerConfig:
     return dataclasses.replace(cfg, logz_head=True)
 
 
+def episode_goal_vector(episode, model: WorldModel, who: str = "a goal-conditioned reward"):
+    """This episode's goal as a `(1, goal_dim)` tensor, with no planner needed to ask for it.
+
+    `episode_goal` is the planner's route and checks the width against `PlannerConfig.goal_dim`.
+    CEM, random shooting and the external baselines have no planner config to check against -- the
+    width they need is the one `goal_conditioned_log_reward` was built with, and that function
+    refuses a mismatch itself -- so they read the goal here and let the reward do the checking.
+    One reader either way, so the two routes cannot disagree about where an episode keeps its goal.
+    """
+    raw = getattr(episode, "goal", None)
+    if raw is None:
+        raw = getattr(episode, "goals", None)
+    if raw is None:
+        raise ValueError(
+            f"{who} needs this episode's goal and {type(episode).__name__} carries neither "
+            f"`goal` nor `goals`. The per-episode goal is what makes the conditioning mean "
+            f"anything (ESC-019); without it every episode would be planned against one goal, "
+            f"which is the thing D-72 replaced.")
+    device = next(model.parameters()).device
+    return torch.as_tensor(np.asarray(raw), dtype=torch.float32, device=device).reshape(1, -1)
+
+
 def episode_goal(planner: GFlowNetPlanner, episode, model: WorldModel):
     """This episode's `x*`, as a (1, goal_dim) tensor, or `None` for a goal-blind planner.
 
@@ -264,17 +311,7 @@ def episode_goal(planner: GFlowNetPlanner, episode, model: WorldModel):
     """
     if planner.cfg.goal_dim == 0:
         return None
-    raw = getattr(episode, "goal", None)
-    if raw is None:
-        raw = getattr(episode, "goals", None)
-    if raw is None:
-        raise ValueError(
-            f"this planner is goal-conditioned (goal_dim={planner.cfg.goal_dim}) and the episode "
-            f"{type(episode).__name__} carries neither `goal` nor `goals`. The per-episode goal "
-            f"is what makes the conditioning mean anything (ESC-019); without it the planner "
-            f"would be given one goal for every episode, which is the thing D-72 replaced.")
-    device = next(model.parameters()).device
-    g = torch.as_tensor(np.asarray(raw), dtype=torch.float32, device=device).reshape(1, -1)
+    g = episode_goal_vector(episode, model, who=f"this planner (goal_dim={planner.cfg.goal_dim})")
     if g.shape[-1] != planner.cfg.goal_dim:
         raise ValueError(
             f"the episode's goal is {g.shape[-1]} wide and the planner was built for "
@@ -282,6 +319,26 @@ def episode_goal(planner: GFlowNetPlanner, episode, model: WorldModel):
             f"on pixel Push-T it is the block's 2, so a mismatch means the planner and the "
             f"episodes are for different agent counts or different tasks.")
     return g
+
+
+def _episode_scorer(log_r, goal_log_r, model, episode, z0):
+    """The `(plans) -> (K,)` scorer for one episode, goal-conditioned or not.
+
+    CEM and random shooting are **not** amortised: each one re-plans per episode, so a per-episode
+    goal needs no policy input to reach them -- it only has to reach their reward. D-72 answers the
+    policy's half of ESC-019 and this answers the reward's, and both tasks under it draw a new goal
+    every episode, so without this a CEM run would score all 100 episodes against whichever `x*`
+    was bound at construction. `prompts/BUILD.md` §4's equal treatment is the binding reason it is
+    here and not only in `gfn_plan_fn`: E9's `prop:cem` gap is LF-GFN against LF-CEM on one reward,
+    and a gap measured with one of them scoring the wrong target is not that comparison.
+
+    `goal_log_r` is `goal_conditioned_log_reward`'s three-argument callable, so the goal and the
+    mask come from one definition of the scored slots rather than from two call sites agreeing.
+    """
+    if goal_log_r is None:
+        return lambda plans: log_r(z0, plans)
+    goal = episode_goal_vector(episode, model)
+    return lambda plans: goal_log_r(z0, plans, goal)
 
 
 def _tilt(scorer, episode, prior_fn, beta: float, beta0: float, record=None):
@@ -346,7 +403,7 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
 def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: bool = False,
                 generator: torch.Generator | None = None, per_gene: bool = False,
                 prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None,
-                tilt_record=None):
+                tilt_record=None, goal_log_r=None):
     """CEM over plans, scored by the same frozen world model (`prop:cem`, E9).
 
     CEM keeps an elite *set* by rank, so `per_gene` (D-39) cannot change a single elite or a
@@ -375,8 +432,8 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
 
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
-        out = planner.plan(_tilt(lambda plans: log_r(z0, plans), episode,
-                                 prior_fn, beta, beta0, tilt_record),
+        scorer = _episode_scorer(log_r, goal_log_r, model, episode, z0)
+        out = planner.plan(_tilt(scorer, episode, prior_fn, beta, beta0, tilt_record),
                            device=z0.device, generator=generator)
         return out["plan"].cpu().numpy()
 
@@ -387,7 +444,7 @@ def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
                   use_variance: bool = False, generator: torch.Generator | None = None,
                   per_gene: bool = False,
                   prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None,
-                  tilt_record=None):
+                  tilt_record=None, goal_log_r=None):
     """Random shooting: `n_shoots` plans, execute the best the model scores.
 
     An argmax over `n_shoots` plans, so `per_gene` (D-39) changes nothing it returns; see
@@ -415,8 +472,8 @@ def shoot_plan_fn(model: WorldModel, x_star, shoot_cfg: ShootingConfig,
 
     def plan_fn(episode) -> np.ndarray:
         z0 = encode_profile(model, episode.o_0)
-        out = planner.plan(_tilt(lambda plans: log_r(z0, plans), episode,
-                                 prior_fn, beta, beta0, tilt_record),
+        scorer = _episode_scorer(log_r, goal_log_r, model, episode, z0)
+        out = planner.plan(_tilt(scorer, episode, prior_fn, beta, beta0, tilt_record),
                            device=z0.device, generator=generator)
         return out["plan"].cpu().numpy()
 
