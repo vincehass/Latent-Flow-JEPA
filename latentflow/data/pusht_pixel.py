@@ -28,6 +28,7 @@ world model on an action the simulator never took.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -55,7 +56,8 @@ class PixelPushTEndPointDataset:
     def __init__(self, start_image: np.ndarray, end_image: np.ndarray, end_state: np.ndarray,
                  plan_continuous: np.ndarray, plan_index: np.ndarray, goal: np.ndarray,
                  success: np.ndarray, log_reward: np.ndarray, episode_index: np.ndarray,
-                 split: str = "train", action_sigma: float = 0.0):
+                 split: str = "train", action_sigma: float = 0.0,
+                 provenance: dict | None = None):
         lengths = {len(start_image), len(end_image), len(end_state), len(plan_continuous),
                    len(plan_index), len(goal), len(success), len(log_reward),
                    len(episode_index)}
@@ -83,6 +85,13 @@ class PixelPushTEndPointDataset:
         self.episode_index = torch.as_tensor(np.asarray(episode_index)[order], dtype=torch.long)
         self.split = split
         self.action_sigma = float(action_sigma)
+        # Read by `world_model_spec` into the world-model cache key, which is why it carries the
+        # SHARD HASHES and the sigma rather than only a count. Two cells of `tab:robust`'s left
+        # half differ in nothing a world model can see except their data -- same architecture, same
+        # steps, same seed, same device -- so without the data's identity in the key all five sigma
+        # cells would hit one cached model and the noise sweep would be flat by construction, with
+        # no error anywhere. `GRNEndPointDataset` carries the same field for the same reason.
+        self.provenance = dict(provenance or {})
 
         if self.plan_index.ndim == 2:                       # (n, T) -> (n, T, 1)
             self.plan_index = self.plan_index[:, :, None]
@@ -220,6 +229,19 @@ def check_plan_discretisation(plan_continuous: np.ndarray, plan_index: np.ndarra
             f"{int(expected[first])}, stored {int(idx[first])})")
 
 
+def _sha256(path: Path) -> str:
+    """The shard's content hash, for the provenance the cache key is built from.
+
+    Read in blocks rather than whole: a full shard set is ~180 MB of frames, and the cache key is
+    computed at the start of every run.
+    """
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def load_pusht_pixel_dataset(data_root: str | Path, action_sigma: float, seed: int,
                              split: str = "train",
                              max_examples: int | None = None) -> PixelPushTEndPointDataset:
@@ -261,4 +283,16 @@ def load_pusht_pixel_dataset(data_root: str | Path, action_sigma: float, seed: i
         order = np.argsort(sel["episode_index"], kind="stable")[:int(max_examples)]
         sel = {k: v[order] for k, v in sel.items()}
     check_plan_discretisation(sel["plan_continuous"], sel["plan_index"])
-    return PixelPushTEndPointDataset(**sel, split=split, action_sigma=float(action_sigma))
+    provenance = {
+        "n_shards": len(shards),
+        "action_sigma": float(action_sigma),
+        "data_seed": int(seed),
+        # Named and hashed, not merely counted: a half-regenerated sigma is then visible in the
+        # record instead of being a count that happens to match.
+        "shard_names": [path.name for path in shards],
+        "shard_sha256": [_sha256(path) for path in shards],
+        "n_examples": len(sel["episode_index"]),
+        "max_examples": None if max_examples is None else int(max_examples),
+    }
+    return PixelPushTEndPointDataset(**sel, split=split, action_sigma=float(action_sigma),
+                                     provenance=provenance)
