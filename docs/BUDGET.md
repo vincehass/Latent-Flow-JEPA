@@ -187,7 +187,7 @@ stand-in for a task with a different simulator.
 | E3 | not stated | blocked on D-3 | `\TBD` | 0 | blocked on D-3 |
 | E4 | shares Main-3 | 0 extra | 0 extra | 0 | |
 | E5 | not stated | | `\TBD` — needs Maze2D-2 / GRN-500-2A probes | 0 | |
-| E6 | 540 | — | `\TBD` — needs Maze2D-N probes. A Maze2D episode is 0.42–1.97 **ms** of CPU, so GRN-500's 9.3 s would overstate this row by ~4 orders | 0 | the clearest case for not reusing a rate |
+| E6 | 540 | — | `\TBD` — needs Maze2D-N probes. A Maze2D episode is 0.42–1.97 **ms** of CPU, so GRN-500's 9.3 s would overstate this row by ~4 orders | 0 | the clearest case for not reusing a rate. **The sweep's shape is now fixed** (`scripts/run_e6_scaling.py`, build report 057): **240 runs** = 4 arms × 6 agent counts × 10 seeds, so the appendix's 540 is 2.25 GPU-h a run. The cell stays `\TBD`: a probe measures the run, and this only says how many runs there are. |
 | E7, E8, E9 | not stated | | `\TBD` — pixel Push-T / Maze2D-2 / PushT-2 | 0 | |
 | E10 | not stated | ≈ world-model share of Main-1 + Main-3 | its GRN-500 half reuses the rates above | 0 | |
 | Ablations | 500 | — | GRN-500 rates apply; `\TBD` pending the run count | 0 | rates ready, count needed |

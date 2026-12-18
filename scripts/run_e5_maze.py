@@ -74,17 +74,32 @@ def overrides(beta: float | str) -> list[str]:
     return [f"planner.beta.start={beta}", f"planner.beta.end={beta}"]
 
 
-def command(beta: float | str, seed: int, experiment: str, *, smoke: bool = False) -> list[str]:
+def command(beta: float | str, seed: int, experiment: str, *, smoke: bool = False,
+            data_root: str | None = None, results_root: str | None = None) -> list[str]:
+    """One point of the sweep, as a `scripts/run.py` command line.
+
+    `data_root` and `results_root` are passed through rather than left to the environment: on a
+    cluster both are explicit paths, and a smoke has to be able to write somewhere that is not
+    `results/`, since a smoke record under a real experiment path is one `scripts/aggregate.py`
+    would pick up.
+    """
     cmd = [sys.executable, "scripts/run.py",
            "--experiment", f"{experiment}/{beta_label(beta)}",
            "--task", "maze2d", "--method", METHOD, "--seed", str(seed), "--nashconv"]
     if smoke:
         cmd.append("--smoke")
+    if data_root:
+        cmd += ["--data-root", str(data_root)]
+    if results_root:
+        cmd += ["--results-root", str(results_root)]
     return [*cmd, *overrides(beta)]
 
 
-def plan(experiment: str, seeds: range, *, smoke: bool = False) -> list[list[str]]:
-    return [command(b, s, experiment, smoke=smoke) for b in (*BETAS, ANNEALED) for s in seeds]
+def plan(experiment: str, seeds: range, *, smoke: bool = False, data_root: str | None = None,
+         results_root: str | None = None) -> list[list[str]]:
+    return [command(b, s, experiment, smoke=smoke, data_root=data_root,
+                    results_root=results_root)
+            for b in (*BETAS, ANNEALED) for s in seeds]
 
 
 def aggregate(results_root: Path, experiment: str) -> dict:
@@ -169,6 +184,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--results-root", default="results")
+    ap.add_argument("--data-root", default=None,
+                    help="passed to each run; default lets scripts/run.py resolve it")
     ap.add_argument("--experiment", default="e5/maze2d")
     ap.add_argument("--seeds", type=int, default=10, help="seeds 0..n-1 (the protocol's ten)")
     ap.add_argument("--aggregate", metavar="OUT.json",
@@ -198,7 +215,8 @@ def main() -> int:
                   f"estimator {spec.get('estimator', {}).get('kind', 'exact')}")
         return 0
 
-    cmds = plan(args.experiment, seeds, smoke=args.smoke)
+    cmds = plan(args.experiment, seeds, smoke=args.smoke, data_root=args.data_root,
+                results_root=args.results_root)
     if args.print_plan or not args.run:
         for c in cmds:
             print(" ".join(c))
