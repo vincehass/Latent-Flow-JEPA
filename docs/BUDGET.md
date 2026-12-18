@@ -197,6 +197,7 @@ stand-in for a task with a different simulator.
 
 | Item | Measured basis | Planned | Used | Status |
 |---|---|---|---|---|
+| **GRN-500-2A data generation (NEW — not in this table, and not previously priced)** | **Derived from the measured single-agent basis, not estimated.** `rollout_plan` flattens a plan, so a two-agent plan of horizon 5 makes **10** `integrate()` calls, not 5 — verified by counting them. The row above measures **3.6054 CPU-s per plan** over 200 array tasks at 5 calls, i.e. **0.72108 CPU-s per integration**; the cost is dominated by integration (the per-task graph and start-state pool cost **39.33 CPU-s once per array task**, not once per plan, and the per-task figure below includes that one 39.33 — ORCHESTRATOR 2026-12-18, instruction 032 §2. The clause first read "are counted separately, at 39.33 CPU-s, and do **not** double", which reads as excluded: 1,750 x 7.2108 CPU-s alone is 3.5052 CPU-h, and only 1,750 x 7.2108 + 39.33 gives the 3.5162 CPU-h stated here. The number was right; the clause described it wrongly). So a 2A plan is **7.2108 CPU-s**, 1,750 plans per task is **3.5162 CPU-h**, and 20 tasks per seed is **70.32 CPU-h per seed**. GRN-500-2A needs its own shards: `docs/DATA.md` re-uses the same **graphs**, but the shipped shards' plans are `(horizon, 1)` single-agent and a 2A world model needs `(horizon, 2)` | **703.2 CPU-h** (10 seeds) **+ 70.3** (tuning seed 100, D-37) = **773.6 CPU-h**, no compositional top-up assumed | 0 | **not submitted; needs a go/no-go before anything is generated.** Not an E-4: ruling 002 §3's go-ahead is 2,000 CPU-h and GRN-500 uniform has spent 413.3, so the projected total of **1,186.9** stays inside it. But this one line is **48.8 % of what remains**, and `scripts/make_tables.py:236` says GRN-500-2A is "reported in the text, not here" — so roughly half the remaining CPU go-ahead would buy a task that is not a column of `tab:twoagent`. That trade is ORCHESTRATOR's, not BUILD's, which is why the row is written before any call site rather than after. **The dynamics do not need a ruling**: BUILD measured the flattened (sequential) rollout against a simultaneous one on 500 genes at the real 1,000 micro-steps and the difference is **0.97× the CLE noise floor** (3 plans, max 1.00×), i.e. not separable from noise — exactly what D-47's ESC-010 finding predicts, so the existing `rollout_plan` is correct for 2A and no new environment code is needed |
 | GRN-500 data generation, uniform plans | **measured on the finished run: 3.6054 CPU-s per plan** (mean over all **200** array tasks, median 3.4681, min 3.2369, max 4.6204), plus 38.01 CPU-s for the start-state pool (D-17) and 1.32 CPU-s for the graph, per task. 1,750 plans per task x 20 tasks per seed = **35.3 CPU-h per seed**, so **352.7 CPU-h** for 10 seeds by in-process `process_time`, and **355.7 core-hours** by `sacct` elapsed time x 1 allocated CPU: 112 % of the 316.7 planned, inside the 125 % E-4 trigger. The pilot's 3.258 CPU-s basis was measured before D-17's pool, which VERIFY report 006 note 5 predicted would be missing. Jobs 10162070, 10162075-10162083, 200/200 COMPLETED, 350,000 plans, 1.2 GB | **352.7 CPU-h** (10 seeds) | **355.7** (`sacct`) | **used**, from the per-task records printed in `slurm/logs/lf-grn-gen-1016*.out` on Fir. Those records' committed copies collide in `results/_smoke/pilot-grn-cost/GRN-500/uniform/shard_<s>.json`, which carries no graph seed, so 20 of the 200 survive; the path is fixed on `build/M1.1-grn-env` before the top-up runs (build report 013 §8) |
 | ~~GRN-500 data generation (pilot estimate)~~ | 3.258 CPU-s per plan and 1.346 CPU-s per graph, measured on **Fir** compute nodes by the M1.1 pilot (500 genes, 32 cells, 5 × 1,000 micro-steps, 700 plans in 10 array tasks) → 35,000 plans per seed = 31.67 CPU-h per seed | **316.7 CPU-h** (10 seeds) | 1.35 (the pilot itself) | **measured**, `results/_smoke/pilot-grn-cost/GRN-500/uniform/seed_*.json`. Under the 2,000 CPU-h go-ahead in ruling 002 §3, so BUILD proceeds without an E-4. Peak RSS 132 MB, so 1 GB per task is enough |
 | GRN-500 data, compositional top-up (D-22) | at the measured 3.6054 CPU-s per plan: **70.5 CPU-h** for 4 extra shards x 10 seeds. Counted exactly, not estimated (`scripts/count_admissible.py`, `results/_smoke/grn500-admissible/GRN-500/`): of each seed's 35,000 generated plans **30,610 to 30,748 are admissible** (12.15-12.54 % knock out a held-out pair; seed 0: 4,378 of 35,000), so every seed is **4,252 to 4,390 short** of the 35,000 `app:tasks` asks for. With 4 extra shards (24 x 1,750 = 42,000 raw) the thinnest seed has **36,732** admissible plans, so 4 is enough and 3 would not be | **60.6 CPU-h** (10 seeds), measured | **60.6** | **DONE and verified, 2026-12-12.** Jobs 10187534, 10187549, 10187551-58, **40/40 COMPLETED**, 1:28-1:29 elapsed each. 61,297 plans rolled out at a mean **3.5358 CPU-s per plan** (median 3.5152, min 3.3832, max 3.6715), so **60.62 CPU-h** against the 70.5 estimated -- the estimate used the 3.6054 CPU-s of the first generation run, and the top-up skips an inadmissible plan before paying for it, so fewer plans were rolled out per task than the 1,750 budgeted. Every seed now has **24 shards**, and the acceptance criterion VERIFY report 009 note 1 set (>= 35,000 admissible plans per seed) is met with the **thinnest seed at 36,732, margin +1,732**: counted from the stored plans by `scripts/count_admissible.py --from-disk`, recorded in `results/_smoke/grn500-admissible/GRN-500/compositional_split_on_disk/seed_0.json`. The 36,732 is exactly the figure this row projected before the run. GRN-500 uniform data generation total: **413.3 CPU-h** (352.7 + 60.6), inside ruling 002 3's 2,000 |
@@ -386,3 +387,104 @@ work on LUMI when Fir can take them.
 Under one GPU-hour, against a 100,000 GPU-h allocation, for the measurement that decides whether the
 headline world model is eligible at all. Instruction 026 §4's reading — "the whole ESC-016
 investigation cost under one [GPU-hour]" — holds at 0.826.
+## Pixel Push-T demonstration data (report 045)
+
+**Correcting a planning assumption: this is not cluster work.** Generating pixel Push-T's
+demonstrations was being treated as a cluster item. Measured with `scripts/gen_pusht_pixel_data.py`
+on a laptop (mujoco 4.1.0, torch 2.15.0, no GPU):
+
+Every figure below is the median over the **50 committed records** in
+`results/_smoke/pusht-pixel-data/`, one per `(σ, data_seed)`, generated from a clean tree
+(`git_dirty=false`, sha `3299516`) — not an estimate:
+
+| | measured (median of 50) | spread |
+|---|---|---|
+| per episode | **3.85 ms** CPU | 3.59–4.01 ms |
+| one σ, 1,500 episodes (500 training + 1,000 validation) | **6.0 s**, 591 kB on disk | — |
+| five σ, one data seed | 30 s, 3.0 MB on disk | — |
+| **five σ × ten seeds — the whole of `tab:robust`'s data** | **5.0 min wall, 30 MB on disk** | 299 s total |
+
+Report 036's budget line of 14 ms an episode **stays**. It is machine-dependent and conservative,
+which is the right direction for a budget, and this machine being 3.5× faster is not a reason to
+lower it — the same note VERIFY 042 made about the 5.9 ms measurement.
+
+The disk figure is small for two compounding reasons, both worth stating so nobody reads it as a
+mistake: `np.savez_compressed`, and renders that contain only **5 unique pixel values**. In memory
+one σ is **37.6 MB** of `uint8` frames (2 × 1,500 × 64 × 64 × 3), and that is the figure a training
+node sees. Storage is not a constraint here at any seed count.
+
+`DEFAULT_EPISODES = 1500` is exactly right rather than approximately: `is_train` is
+`absolute_index < 500`, so 1,500 episodes give 500 training and the 1,000 validation D-61 fixes, and
+any smaller generation yields **no validation split at all** — which `load_pixel_splits` now refuses
+rather than reporting a column selected on a short held-out set.
+
+GPU cost of item 8 so far: **zero**. Phase 1 on pixel Push-T has been exercised only as local smoke
+runs under scratch, which are not results and are not aggregated.
+
+**The data is generated and staged.** All 50 shard sets are on the cluster's scratch, verified by an
+aggregate SHA-256 over all 50 shards that matches the local side exactly, and regenerating the whole
+set reproduces it **byte for byte** — so the staged copy stays correct across a regeneration and the
+world-model cache keys built from its shard hashes are stable. Two notes for whoever reads the
+storage line: the cluster's `du` reports **302 K** for these 29 MB because Lustre counts allocated
+blocks, so use `du --apparent-size` or `stat` there; and the files are small for their content
+because `np.savez_compressed` meets a render with only **5 distinct pixel values**, while in memory
+one σ is **37.6 MB** of `uint8` frames, which is the figure a training node sees.
+
+## The allocation counter is shared, and most of it is not ours (report 045)
+
+At **2026-12-18 02:15** the shared GPU allocation read **1,443 / 100,000 GPU-h (1.4 %)**, CPU
+4 / 200,000 core-h, storage 105 / 300,000 TB-h — up from **200 / 100,000 GPU-h** at 2026-12-16 23:43.
+That jump of ~1,243 GPU-h in a day is **not this project's**. Summing `ElapsedRaw x allocated GPUs`
+over every job this account has submitted since 1 December gives **11.03 GCD-h** across 201 jobs
+(10.630 completed, 0.401 failed).
+
+So about **11 GCD-h of the 1,443 GPU-h charged** is Latent Flow, and the rest belongs to other users
+of the shared project. What follows for the G1 projection:
+
+* **Do not read the allocation counter as our spend.** It will overstate it. Our spend is the sum of
+  our own jobs' elapsed time, which is what every per-run figure in this file is already built from
+  — those stay sound.
+* **The headroom it implies is real but shared.** Co-tenants can consume it without us spending
+  anything, and the 1,358 jobs queued ahead of ours in `small-g` on 18 December are that same fact
+  seen from the queue.
+
+The honest form of the G1 line is therefore two numbers, not one: our measured consumption, and the
+allocation's remaining headroom as a thing we do not control.
+
+## CJAS: the row PAPER_TODO 49 says it needs before it runs (report 045)
+
+Instruction 020 asks that PAPER_TODO 49's unwritten metrics be wired as their runner is next
+touched, **CJAS first**, and PAPER_TODO 49 adds that CJAS "needs a `docs/BUDGET.md` row before it
+runs, not just a call site". This is that row. It is a **projection from a measured input**, not a
+measurement: the input is **3.4505 CPU-s per GRN-500 rollout**, measured on Fir by the k = 10
+expert canary (job 10485767, record in `results/_smoke/grn500-oracle-cost/`).
+
+`eval.finite_difference_jacobian` is generic in its `rollout` callable, so the model Jacobian and
+the simulator's come from the **same** function — no second implementation. The model side is
+forward passes and costs nothing worth a line. The simulator side is the cost:
+
+| | |
+|---|---|
+| slots in a GRN-500 plan | 5 (horizon 5 × 1 agent) |
+| rollouts per start state | **6** = 5 perturbations + 1 base, under common random numbers (D-16) |
+| start states | **1,000**, as `app:metrics` states for CJAS — note this is *not* the 100 test episodes |
+| rollouts per (seed, plan set) | 6,000 |
+| **one (seed, plan set)** | 20,703 CPU-s = **5.751 CPU-h** |
+
+**And then it depends on a detail the appendix does not state, worth 21×.** `app:metrics` gives
+"cosine similarity between the flattened model Jacobian and the simulator's" and does not say *at
+which plan* the two are evaluated:
+
+| reading | cost | what the column then means |
+|---|---|---|
+| **(a) one shared plan per start state** (e.g. a uniform draw), the same for every row | **57.5 CPU-h** | every method's model Jacobian is compared against the *same* simulator Jacobian at the *same* point, so the column is about world-model fidelity alone. The simulator Jacobian does not depend on the model at all, so it is computed once and reused across `tab:grn`'s 10 rows and `tab:ablation`'s 11 |
+| **(b) each row's own planned plan** | **1,208 CPU-h** — **60 % of ruling 002 §3's entire 2,000 CPU-h go-ahead** | the simulator Jacobian must be recomputed at each row's plans (21 plan sets), and each method is then measured at a different point, so the column is partly about *where its planner goes* rather than about its model |
+
+Reading (a) is both the cheaper one and, on the face of it, the one that makes CJAS a world-model
+metric — and under M2.2 the five LF methods share one world model, so (a) makes their CJAS values
+identical by construction, which is a free consistency check (b) does not give. BUILD has **not**
+chosen: the call site's shape follows from the reading, so wiring it first would be picking the
+answer. Flagged for ORCHESTRATOR with this row.
+
+**Also blocked on Fir** either way (ESC-FIR-SSH): GRN-500 rollouts are CPU work and the 1,000-state
+Jacobian set is not something to run on the GPU allocation.

@@ -2,6 +2,155 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-019 — **Maze2D-N and** pixel Push-T draw a **new goal every episode**, and every planner binds one `x*` at construction, so Main-3's and Main-4's phase 2 have no specified form  [ANSWERED 2026-12-18]
+- **Answer (Vincent, 2026-12-18 16:59 UTC+2, decision card): option (b), condition the policy on the goal.** Recorded as D-72, with D-73 ruling the masking question the card did not ask (the reward scores the two block-position slots, not all nine of D-58's floats). Maze2D-N ruled the same way by ORCHESTRATOR, instruction 034 §4. A DEVIATIONS entry is required: `app:model` does not state a goal input.
+- Raised by: BUILD, 2026-12-18, report `reports/build/2026-12-18_045_instruction-020-items-8-9.md`
+- Trigger: **E-5** — every available resolution changes a pre-registered element, the budget by two
+  orders of magnitude, or what `tab:robust` measures. None of the three is BUILD's to pick.
+- What is blocked: **Main-4's phase 2 and the 100-episode evaluation (M4.1), and E7.** The 48 `\TBD`
+  cells of `tab:robust` wait on it. Phase 1 is **not** blocked and is done: data, conv encoder,
+  world-model cache and every validity-floor diagnostic run end to end as of `b7a2765`.
+- What BUILD is doing so that this does not idle: `scripts/run.py --task pusht_pixel` refuses a run
+  that would reach phase 2, by name, and phase 1 runs. Nothing waits on the answer except the
+  planner call itself; the data costs ~5 min of CPU to regenerate under any answer, so no
+  measurement has to be redone.
+
+### The two facts, read off the code
+
+**(1) The goal is per episode, and is not in the observation.**
+`make_pusht_pixel_episodes` draws `(state, goal)` per episode from `env.sample_episode`, so 100 test
+episodes carry 100 different goals. D-27 fixes that draw as uniform in an annulus of radius
+[0.13, 0.17] about the block. And `PixelPushT.render` paints **walls, block and pusher and not the
+goal** — four colours, which is why a frame holds only 5 distinct pixel values — so the encoder
+cannot see where the block must go. `o_0` does not determine the task.
+
+**(2) Every planner binds one `x*` at construction.**
+
+| planner | how `x*` enters |
+|---|---|
+| LF-GFN / LF-GFN-product / LF-Joint | `fit_amortised_gfn(model, pool_z, x_star, ...)` — trained once against that `x*`, "for reuse (`app:cost`)" |
+| LF-CEM | `cem_plan_fn(model, x_star, ...)` |
+| LF-Shoot | `shoot_plan_fn(model, x_star, ...)` |
+| baselines | `baseline_plan_fn(method, model, x_star, ...)` |
+
+On GRN-500 this is exactly right and costs nothing: `make_grn_target` draws **one** target per run
+and the 100 episodes differ only in their start cells, so one amortised policy serves all of them.
+Pixel Push-T is the first task where it does not hold, and `tab:robust` is the table it breaks.
+
+### Why this is not a bug BUILD can fix
+The three resolutions are not implementation choices:
+
+- **(a) Re-fit phase 2 per episode.** Honest and needs no new architecture, and it multiplies phase 2
+  by the episode count: 2,000 TB steps × 100 episodes × 10 seeds × 12 cells × 9 methods. That is a
+  budget line two orders of magnitude above anything in `docs/BUDGET.md`, and `app:cost`'s whole
+  claim for the amortised planner is that phase 2 is paid **once**, so this also changes what E11
+  and the cost table report.
+- **(b) Condition the policy on `x*`.** One amortised policy for all goals, which is what the method
+  would want — and the policy head taking `x*` as an input is an architecture change `app:model`
+  does not state, on the paper's headline method.
+- **(c) One goal per run, shared by the 100 episodes,** matching GRN-500. Cheapest and changes no
+  code, and it makes `tab:robust` a table about one goal per seed rather than about the annulus
+  D-27 calibrated, which is a different claim from the one the caption makes.
+
+### A second question the answer has to settle
+`R̂ = exp(-‖D ẑ_T − x*‖²)` needs `x*` in the **measurement space**, which D-58 fixes as PushT-2's
+state: 9 floats (block x, y, cos, sin, vx, vy, omega, then the pusher's position). The true reward
+is `-‖block_pose[:2] − goal‖²` — **2 of those 9 floats**. So:
+
+- `x*` is **underdetermined** by a goal. The goal fixes the block's x and y; the other seven slots
+  have no stated value, and writing zeros there is a choice, not a reading.
+- Those seven slots are **in the norm**. `D ẑ_T` predicts all nine, so `R̂` would penalise a plan for
+  ending with non-zero velocity or the pusher in the wrong place — neither of which the task scores.
+  The model reward would then differ from the true reward by construction rather than by
+  approximation error, and E9's `prop:cem` gap would be measuring partly that.
+
+On GRN-500 the question cannot arise: `x_T` **is** `o_T`, and the reward's argument is the same
+500-gene vector the decoder predicts. A masked norm over the two position slots is the obvious
+repair, and it is a change to the reward of a pre-registered task, so it is not BUILD's either.
+
+### What BUILD recommends, for whatever it is worth
+**(b) for the planner and a masked norm for the reward**, if the budget for (a) is not there — (b) is
+the only one of the three that keeps both `app:cost`'s amortisation claim and D-27's goal
+distribution, and the mask is what makes `R̂` an approximation of the reward rather than of a
+different quantity. But (b) touches `app:model` on the headline method and the mask touches a
+pre-registered reward, which is why this is here and not in a commit.
+
+### Extended 2026-12-18 by BUILD: this is **not** pixel Push-T's alone — Maze2D-N has it too
+Found while wiring instruction 020 item 5's phase 2, which runs into the identical wall. Both facts
+hold on Maze2D-N, read off the code and measured on the shipped shards:
+
+**Fact (1), per-episode goals.** `latentflow/envs/maze2d.py::sample_episode` draws `(state, goals)`
+per episode under D-24 ("goals in a room different from all starts"), so the 100 test episodes carry
+**100 distinct goal vectors**, spread over the whole maze: per-coordinate range [1.15, 6.80], mean
+pairwise goal distance **4.67** against a `GOAL_TOLERANCE` of **1.0**. One bound `x*` is not an
+approximation of the other 99 goals; it is a different task. And the goal is not in the observation
+either — `o_0` is `[positions, velocities]`, `4N` floats, with no goal channel — so `o_0` does not
+determine the task here any more than a Push-T frame does.
+
+**Fact (2), one `x*` per planner.** Unchanged and task-independent: `fit_amortised_gfn`,
+`cem_plan_fn`, `shoot_plan_fn` and `baseline_plan_fn` all bind `x*` at construction.
+
+**The second question lands here too, and this time it is measured.** `R̂ = exp(-‖D ẑ_T − x*‖²)`
+needs `x*` at the decoder's width, `4N`. A goal is `2N`. `latentflow/data/maze.py` already explains
+why `goals` is kept separate — "the reward only reads the position half" — but that settles the
+*dataset*, not what goes in `x*`'s other `2N` slots. Writing zeros there (i.e. "at rest on the
+goal") is a choice, and the velocity half **is** inside the norm, so it is a requirement the task
+does not score: `success()` and `log_reward()` read positions only, and an agent that arrives on its
+goal still moving is a success the reward would mark down. On the 5,000 shipped Maze2D-2 training
+end-points, with `x* = [goals, 0]`:
+
+| | mean | median |
+|---|---|---|
+| position half of ‖·‖² | 26.6228 | 24.7390 |
+| velocity half of ‖·‖² | 0.0649 | 0.0437 |
+| velocity share of the norm | **0.39 %** | |
+| …restricted to end-points with every agent inside tolerance (34 of 5,000) | **7.23 %** | |
+
+So the distortion is negligible on average and **7.2 % of the reward exactly where planners
+discriminate** — among the near-successful plans. That is the regime the whole table is about. (Per-
+agent terminal speed: mean 0.151, p99 0.438.) A masked norm removes it; zeros do not.
+
+**What this changes about the answer.** Not the three resolutions — they are the same (a) re-fit per
+episode, (b) condition the policy on `x*`, (c) one goal per run — but their weight:
+- **The blast radius is not one table.** It is `tab:robust` (48 cells) **plus** `tab:twoagent`
+  (Main-3, E4) **plus** E5, E6, E7 and E9. Maze2D-N is the x-axis of E6's scaling claim and the
+  task E5's β sweep is read on, so (c) — one goal per run — would make the N-scaling slope `c1` and
+  the NashConv-vs-β curve statements about one goal per seed, not about the task family.
+- **(b) now amortises across two tasks and five experiments, not one table.** If the architecture
+  change was arguable for `tab:robust` alone, it is a different trade at this scope.
+- **(c) is cheaper here than it looks and still wrong for the same reason.** It needs no new code on
+  either task.
+- Maze2D is the *better* task to settle it on: its measurement space is 4N with a clean 2N mask,
+  where Push-T's is D-58's 9 floats with 7 unstated slots.
+
+BUILD's recommendation is unchanged and now applies to both tasks: **(b) plus a masked norm.**
+
+### Extended again 2026-12-18: E9's mirror-symmetric PushT-2 is inside it too
+Checked while looking for unblocked work in item 6, and it closes the list rather than extending it
+by one. `PushT2.sample_symmetric_episode` draws `y0` per episode and puts the goal at
+`[0, y0 ± U(goal_min, goal_max)]`, so 100 test episodes carry **100 distinct goals**, mean pairwise
+distance **0.19** against the 0.05 success tolerance — about four tolerances apart. The variant is
+"its own mirror image in `x = 0`", which fixes the goal's *x* at 0 and says nothing about its *y*;
+it is a symmetry property, not a fixed goal, and I had hoped otherwise.
+
+So the escalation now covers **every goal-reaching task in the paper**: Maze2D-N, pixel Push-T and
+state PushT-2. What is left outside it is GRN-500 and GRN-500-2A, and only because
+`make_grn_target` draws one target per run — the property the other three lack. Concretely blocked:
+`tab:twoagent` (Main-3, E4), `tab:robust` (48 cells, Main-4), **E5's Maze2D-2 and GRN-500-2A
+panels, E6, E7 and E9**. E5's coordination panel is done and unaffected (report 048): `ex:qre` sets
+`u = log R̂` equal to the payoff, so no `x*` is bound at all.
+
+### What BUILD is doing so that item 5 does not idle
+Identical to item 8's position, and for the same reason. Maze2D-2 phase 1 runs end to end through
+`scripts/run.py --task maze2d --phase1-only` (N=2 and N=8, correct widths, distinct cache keys);
+`latentflow/eval/maze2d.py::evaluate_maze` and its metrics are written and tested; the guard refuses
+by name any maze run that would reach phase 2. The one piece of phase 2 that is needed under *every*
+resolution — the planners' action space — is done and is not waiting on this: `make_plan_fn` and
+`baseline_plan_fn` now take `action_sizes` from `task_dims`, and all five LF methods and the
+baselines produce `(50, 2)` two-agent plans. Nothing has to be remeasured under any answer.
+
+- Answer (Vincent, date):
+
 ## ESC-018 — D-38 option (a) does not carry over to Perturb-seq: "as many predicted cells as there are controls" is 11,855 against a true population of 301  [CLOSED]
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_038_instruction-020-9.md`
 - Trigger: **E-5** — either answer changes how a pre-registered metric behaves on a pre-registered
@@ -180,7 +329,9 @@ well-formed number in the wrong units, which is the failure this entry exists to
   reading, not a gap), PAPER_TODO rows 51-54, and the D-59 consistency test in
   `tests/test_pusht_pixel_run.py`. Instruction 020 item 8 proceeds.
 
-## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [OPEN]
+## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [LEVER CHOSEN 2026-12-18, still open]
+- **Vincent chose the lever (2026-12-18 16:59 UTC+2, decision card): probe `vc_gamma` and the EMA first** — D-70, specified in instruction 034 §1, ~0.47 GCD-h, reading pre-committed. The escalation itself stays OPEN until a configuration clears the floor: a chosen lever is not an eligible world model.
+- **If the probe misses**, instruction 034 §2 applies: D-71 adds a gated decoder term on the **rollout**, because nothing in eq. (wmloss) trains `D rollout(f(o_0), a)` against `x_T` while the reward consumes exactly that. Decoder R² 0.280 (0.4374 with D-64) against rollout R² 0.0584-0.1456 is that gap measured.
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_032_instruction-018-4.md`
 - Trigger: **E-5** — resolving this changes a pre-registered decision rule (where the validity floor
   is applied) or a pre-registered element (the world-model objective), and either is Vincent's.

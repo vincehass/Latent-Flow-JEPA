@@ -23,6 +23,8 @@ from dataclasses import dataclass
 
 import torch
 
+from ..utils.task_dims import check_agent_count
+
 POPULATION = 128
 ITERATIONS = 5
 ELITE_FRACTION = 0.1
@@ -61,7 +63,10 @@ class CEMConfig:
             kwargs["action_sizes"] = tuple(int(a) for a in kwargs["action_sizes"])
         return cls(**kwargs)
 
-
+    def __post_init__(self) -> None:
+        # task_dims owns the (n_agents, action_sizes) contract; this only enforces it. See
+        # `check_agent_count` for why the field exists at all and what stays legal.
+        check_agent_count(self.n_agents, self.action_sizes, "CEMConfig")
 class CEMPlanner:
     """CEM over plans, scored by a caller-supplied `log_reward_fn(plans) -> (population,)`.
 

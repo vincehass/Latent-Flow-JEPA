@@ -80,7 +80,7 @@ def test_every_baseline_trains_and_plans(name):
                n_samples=32, iterations=2, population=32)
     g = torch.Generator().manual_seed(3)
     plan = baseline_plan_fn(name, model, np.zeros(N_GENES, dtype="float32"), cfg, HORIZON,
-                            N_GENES, generator=g)(_episode())
+                            (N_GENES + 1,), generator=g)(_episode())
     assert plan.shape == (HORIZON, 1)
     assert plan.min() >= 0 and plan.max() <= N_GENES
 
@@ -96,7 +96,7 @@ def test_a_baseline_plans_the_same_way_twice_from_the_same_seed(name):
     for _ in range(2):
         g = torch.Generator().manual_seed(11)
         torch.manual_seed(11)                 # LatDiff's reverse process draws noise too
-        plans.append(baseline_plan_fn(name, model, x_star, cfg, HORIZON, N_GENES,
+        plans.append(baseline_plan_fn(name, model, x_star, cfg, HORIZON, (N_GENES + 1,),
                                       generator=g)(_episode()))
     assert np.array_equal(plans[0], plans[1])
 
@@ -450,7 +450,7 @@ def test_every_baseline_is_offered_the_same_per_gene_reward_as_ours(name):
     g = torch.Generator().manual_seed(3)
     torch.manual_seed(3)
     plan = baseline_plan_fn(name, model, np.zeros(N_GENES, dtype="float32"), cfg, HORIZON,
-                            N_GENES, generator=g, per_gene=True)(_episode())
+                            (N_GENES + 1,), generator=g, per_gene=True)(_episode())
     assert plan.shape == (HORIZON, 1)
     assert plan.min() >= 0 and plan.max() <= N_GENES
 
@@ -499,8 +499,8 @@ def test_the_per_gene_reward_leaves_rank_based_planners_alone_and_moves_pldms():
     def plan_under(name, per_gene, model):
         gen = torch.Generator().manual_seed(21)
         torch.manual_seed(21)
-        return baseline_plan_fn(name, model, x_star, cfg, HORIZON, N_GENES, generator=gen,
-                                per_gene=per_gene)(_episode())
+        return baseline_plan_fn(name, model, x_star, cfg, HORIZON, (N_GENES + 1,),
+                                generator=gen, per_gene=per_gene)(_episode())
 
     for name in ("sigreg_wm", "hwm"):
         model = build_baseline(name, _cfg())

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import torch
 
+from ..utils.task_dims import check_agent_count
+
 N_SHOOTS = 32
 
 
@@ -32,7 +34,10 @@ class ShootingConfig:
             kwargs["action_sizes"] = tuple(int(a) for a in kwargs["action_sizes"])
         return cls(**kwargs)
 
-
+    def __post_init__(self) -> None:
+        # task_dims owns the (n_agents, action_sizes) contract; this only enforces it. See
+        # `check_agent_count` for why the field exists at all and what stays legal.
+        check_agent_count(self.n_agents, self.action_sizes, "ShootingConfig")
 class ShootingPlanner:
     def __init__(self, cfg: ShootingConfig | dict | None = None):
         if cfg is None:

@@ -32,7 +32,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from latentflow.baselines import BASELINES, baseline_plan_fn, build_baseline
+from latentflow.baselines import (
+    BASELINES,
+    baseline_plan_fn,
+    build_baseline,
+    trains_its_own_phase1,
+)
 from latentflow.data import load_grn_dataset
 from latentflow.envs.grn_cache import cache_key as graph_cache_key
 from latentflow.envs.grn_cache import cache_path as graph_cache_path
@@ -82,6 +87,7 @@ from latentflow.utils.selected_wm import (
     refuse_hand_typed_world_model_overrides,
     scope_selection_to_inherits,
 )
+from latentflow.utils.task_dims import task_dims
 from latentflow.utils.tuning import (
     PLANNER_SELECTION,
     WORLD_MODEL_SELECTION,
@@ -106,14 +112,23 @@ ROOT = Path(__file__).resolve().parents[1]
 # `scripts/greedy_oracle.py`'s default --experiment: the calibration is a property of the
 # task, not of main1/main2, so every experiment reads the same one.
 ORACLE_EXPERIMENT = "grn500-oracle"
+# The tasks this script can run, which is NOT the same as the tasks `latentflow.utils.task_dims`
+# knows widths for: a task needs data, a loader and an evaluation here as well. Kept as data so the
+# guard below and its error message cannot disagree about the list.
+TASKS_WITH_A_RUN_PATH = ("grn500", "pusht_pixel", "maze2d")
 LF_METHODS = ("lf_gfn", "lf_gfn_product", "lf_joint", "lf_cem", "lf_shoot")
 METHODS = LF_METHODS + BASELINES
 SMOKE = {"wm_steps": 200, "tb_steps": 100, "episodes": 4, "timed_calls": 20,
          "n_train": 1500, "n_val": 300, "pool": 256, "timed_calls_warmup": 5}
 
 
-def resolve_data_root(cfg: dict, override: str | None) -> Path:
-    """`--data-root`, else `$LF_DATA_ROOT`, else `$SCRATCH_DIR/data/grn500`, else `data/grn500`."""
+def resolve_data_root(cfg: dict, override: str | None, task: str = "grn500") -> Path:
+    """`--data-root`, else `$LF_DATA_ROOT`, else `$SCRATCH_DIR/data/<task>`, else `data/<task>`.
+
+    `task` defaults to `grn500` so every existing caller resolves exactly where it used to; the
+    two generated-data tasks keep their sets apart by name, as `scripts/gen_pusht_pixel_data.py`
+    already writes them.
+    """
     if override:
         return Path(override)
     if cfg.get("data_root"):
@@ -121,27 +136,160 @@ def resolve_data_root(cfg: dict, override: str | None) -> Path:
     if os.environ.get("LF_DATA_ROOT"):
         return Path(os.environ["LF_DATA_ROOT"])
     scratch = os.environ.get("SCRATCH_DIR")
-    return Path(scratch, "data/grn500") if scratch else ROOT / "data/grn500"
+    return Path(scratch, f"data/{task}") if scratch else ROOT / f"data/{task}"
+
+
+def load_pixel_splits(args, cfg: dict, data_root: Path, stage) -> tuple:
+    """Pixel Push-T's train and validation splits for ONE cell of `tab:robust`.
+
+    A cell is a `(sigma, n_demos)` pair (D-59), and the two are not symmetric:
+
+    * **sigma selects the dataset on disk.** The demonstrations for a cell are rolled out at that
+      cell's own noise (D-60), so two sigmas are two datasets and not two views of one. It is in
+      the path, which is also what keeps them apart in the world-model cache key.
+    * **`n_demos` truncates the training split to a PREFIX.** `load_pusht_pixel_dataset` orders by
+      episode index before truncating, so the 1-demonstration run trains on the same demonstration
+      the 500-demonstration run starts with and the right half of the table nests (D-61).
+
+    The validation split is `N_VAL_DEMONSTRATIONS` and is **not** truncated: D-61 fixes the same
+    held-out set in all twelve columns and keeps it out of the demonstration count. That is what
+    makes the demo axis mean training data alone -- a validation set that grew with the column
+    would move the selection metric and the training set together -- and what keeps the
+    1-demonstration column really one demonstration.
+
+    Returns `(train_data, val_data, split_file)`. `split_file` is always None: D-22's compositional
+    holdout is GRN-500's, and this task's held-out axis is the demonstration count.
+    """
+    from latentflow.data.pusht_pixel import N_VAL_DEMONSTRATIONS, load_pusht_pixel_dataset
+    from latentflow.envs.pusht_pixel import ACTION_NOISE_LEVELS, DEMO_COUNTS
+
+    if args.action_sigma is None or args.demos is None:
+        raise SystemExit(
+            "pixel Push-T needs --action-sigma and --demos: a run of this task is one cell of "
+            "tab:robust, and neither axis has a default. Defaulting either is how a cell gets "
+            "reported in the wrong column -- the run would succeed and only the caption would be "
+            f"wrong. app:tasks gives sigma in {sorted(ACTION_NOISE_LEVELS)} and the demonstration "
+            f"count in {sorted(DEMO_COUNTS)}.")
+    # Compared as the table's own values, not merely as "a number": a cell outside the
+    # pre-registered grid is not a cell of `tab:robust`, and adding one would be scope (E-5).
+    if not any(abs(args.action_sigma - float(x)) < 1e-12 for x in ACTION_NOISE_LEVELS):
+        raise SystemExit(
+            f"--action-sigma {args.action_sigma:g} is not one of app:tasks's "
+            f"{sorted(ACTION_NOISE_LEVELS)}. The grid is pre-registered; extending it is E-5.")
+    if int(args.demos) not in {int(x) for x in DEMO_COUNTS}:
+        raise SystemExit(
+            f"--demos {args.demos} is not one of app:tasks's {sorted(DEMO_COUNTS)}. The grid is "
+            f"pre-registered; extending it is E-5.")
+
+    sigma, n_demos = float(args.action_sigma), int(args.demos)
+    train_data = load_pusht_pixel_dataset(data_root, sigma, args.seed, "train",
+                                          max_examples=n_demos)
+    val_data = load_pusht_pixel_dataset(data_root, sigma, args.seed, "validation")
+    if len(train_data) != n_demos:
+        raise SystemExit(
+            f"asked for {n_demos} demonstrations at sigma {sigma:g} and the split holds "
+            f"{len(train_data)}. The shards for this sigma are short; regenerate them with "
+            f"`scripts/gen_pusht_pixel_data.py --action-sigma {sigma:g} --data-seed {args.seed}` "
+            f"rather than running a column that is not the column it says it is.")
+    if len(val_data) != N_VAL_DEMONSTRATIONS:
+        raise SystemExit(
+            f"the validation split at sigma {sigma:g} holds {len(val_data)} demonstrations, not "
+            f"the {N_VAL_DEMONSTRATIONS} D-61 fixes. It must be the SAME set in all twelve "
+            f"columns, so a short one here would make this column's selection metric "
+            f"incomparable with the others'.")
+    stage(f"cell sigma={sigma:g} demos={n_demos}: {len(train_data)} train "
+          f"/ {len(val_data)} validation demonstrations (validation is outside the count, D-61)")
+    return train_data, val_data, None
+
+
+def load_maze_splits(args, cfg: dict, data_root: Path, stage) -> tuple:
+    """Maze2D-N's train and validation splits for ONE value of N.
+
+    N is the task's own axis -- `tab:twoagent`'s column is N = 2 and E6 sweeps
+    `latentflow.envs.maze2d.N_AGENTS` -- so it comes from the config rather than from a flag, and a
+    value outside the pre-registered set is refused rather than run: E6's curve is against those
+    six points, and adding a seventh is scope (E-5).
+
+    Returns `(train_data, val_data, split_file)`. `split_file` is always None: Maze2D has no
+    compositional holdout, so there is nothing for one to name.
+    """
+    from latentflow.data.maze import N_TRAIN_EPISODES, N_VAL_EPISODES, load_maze_dataset
+    from latentflow.envs.maze2d import N_AGENTS
+
+    n_agents = int(cfg["task"]["n_agents"])
+    if n_agents not in {int(x) for x in N_AGENTS}:
+        raise SystemExit(
+            f"task.n_agents {n_agents} is not one of app:tasks's {sorted(N_AGENTS)}. E6's curve is "
+            f"read against those six points; adding a seventh is E-5, not a config change.")
+    n_train = SMOKE["n_train"] if args.smoke else int(
+        cfg["task"].get("n_train_episodes", N_TRAIN_EPISODES))
+    train_data = load_maze_dataset(data_root, n_agents, "train", max_examples=n_train)
+    val_data = load_maze_dataset(data_root, n_agents, "validation",
+                                 max_examples=SMOKE["n_val"] if args.smoke else None)
+    if not args.smoke:
+        # The same argument D-61 makes for the pixel task's validation set: the selection metric is
+        # only comparable across N if every N selects on the full set the protocol fixes.
+        if len(train_data) != n_train:
+            raise SystemExit(
+                f"asked for {n_train} training episodes at N={n_agents} and the split holds "
+                f"{len(train_data)}. Regenerate with `python scripts/gen_maze_data.py --n-agents "
+                f"{n_agents}` rather than running a point of E6's curve that is short.")
+        if len(val_data) != int(cfg["task"].get("n_val_episodes", N_VAL_EPISODES)):
+            raise SystemExit(
+                f"the validation split at N={n_agents} holds {len(val_data)} episodes, not the "
+                f"{cfg['task'].get('n_val_episodes', N_VAL_EPISODES)} the config fixes. It must be "
+                f"the same size at every N or the selection metric is not comparable across the "
+                f"curve.")
+    if train_data.obs_dim != 4 * n_agents:
+        raise SystemExit(
+            f"the shards at N={n_agents} carry o_0 of width {train_data.obs_dim}, not 4 x "
+            f"{n_agents}. The data was generated for a different agent count than the config asks "
+            f"for; the world model would be built at this run's width and fed the other one.")
+    stage(f"N={n_agents}: {len(train_data)} train / {len(val_data)} validation episodes, "
+          f"obs_dim {train_data.obs_dim}, horizon {train_data.horizon}")
+    return train_data, val_data, None
 
 
 def build_world_model(cfg: dict, n_genes: int, horizon: int,
                       method: str = "lf_gfn") -> WorldModel:
-    """Ours, or an external baseline's -- both at the same encoder size (`app:impl`, M2.1)."""
-    kw = world_model_kwargs(cfg, n_genes, horizon)
+    """Ours, or an external baseline's -- both at the same encoder size (`app:impl`, M2.1).
+
+    `n_genes` and `horizon` are ignored in favour of `task_dims(cfg)`, which is the ONE place a
+    task's widths are resolved (`latentflow/utils/task_dims.py`); they stay in the signature
+    because callers and tests pass them positionally and on GRN-500 they are the same numbers.
+    `tests/test_task_dims.py` pins that GRN-500's kwargs dict is unchanged, so no cache key moves.
+    """
+    dims = task_dims(cfg)
+    kw = world_model_kwargs(cfg, dims.obs_dim, dims.horizon, **dims.kwargs())
     if method in BASELINES:
         return build_baseline(method, {**cfg, "world_model": kw})
     return WorldModel(WorldModelConfig(**kw))
 
 
 def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
-                 n_genes: int, tb_steps: int, rule: str, generator, chaining=None):
+                 action_sizes: tuple[int, ...], tb_steps: int, rule: str, generator,
+                 chaining=None):
     """The method's planning call, plus whatever phase-2 history it produced.
 
     Returns `(plan_fn, diag, planner, curves)`. `diag` holds only numbers, because every metric is
     bootstrapped by `latentflow/stats/aggregate.py`; `curves` holds the per-step phase-2 series
     that VERIFY report 011 note 2 asks for and goes into the record's `extra`.
+
+    `action_sizes` comes from `latentflow/utils/task_dims.py`, one size per agent, and is the only
+    place the number of agents is decided. This used to take a gene count and derive
+    `(n_genes + 1,)` from it, with `n_agents=1` written into the CEM and shooting configs beside
+    it -- so every planner here was single-agent by construction, however many agents the task
+    had. The planners were always ready for more than one (each derives `n_agents` from
+    `len(action_sizes)`); only this function and `baseline_plan_fn` were not.
     """
-    action_sizes = (n_genes + 1,)
+    # An int is the old `n_genes` argument arriving at the new signature: say so here rather than
+    # let `len()` fail further down about something else.
+    if isinstance(action_sizes, int):
+        raise TypeError(
+            f"action_sizes must be one size per agent, not the int {action_sizes}. GRN-500's is "
+            f"({action_sizes} + 1,); take it from task_dims(cfg).action_sizes.")
+    action_sizes = tuple(int(a) for a in action_sizes)
+    n_agents = len(action_sizes)
     # D-39 (ESC-006 answered, instruction 011): every method on GRN-500 is scored by the same
     # model reward. It is a no-op for every rank-based planner and not for PLDM's MPPI, so it is
     # read once here and passed to all of them rather than only where it changes a number.
@@ -199,7 +347,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                 diag, planner, curves)
     m = cfg.get("method", {})
     if method == "lf_cem":
-        ccfg = CEMConfig(horizon=horizon, n_agents=1, space="categorical",
+        ccfg = CEMConfig(horizon=horizon, n_agents=n_agents, space="categorical",
                          action_sizes=action_sizes,
                          population=int(m.get("population", 128)),
                          iterations=int(m.get("iterations", 5)),
@@ -210,7 +358,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         return (cem_plan_fn(model, x_star, ccfg, generator=generator, per_gene=per_gene),
                 {"log_reward_per_gene": float(per_gene)}, None, {})
     if method == "lf_shoot":
-        scfg = ShootingConfig(horizon=horizon, n_agents=1, space="categorical",
+        scfg = ShootingConfig(horizon=horizon, n_agents=n_agents, space="categorical",
                               action_sizes=action_sizes,
                               n_shoots=int(m.get("n_shoots", 32)))
         return (shoot_plan_fn(model, x_star, scfg, generator=generator, per_gene=per_gene),
@@ -219,7 +367,7 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
         # The external baselines have no phase 2: each paper's planner reads the frozen world
         # model directly, so there is no amortised policy to train and no history to record.
         # `app:cost`'s per-step time is still measured the same way, by the timing harness.
-        plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, n_genes,
+        plan_fn = baseline_plan_fn(method, model, x_star, cfg, horizon, action_sizes,
                                    generator=generator, per_gene=per_gene)
         return plan_fn, {"phase2_steps": 0.0,
                          "log_reward_per_gene": float(per_gene)}, None, {}
@@ -369,6 +517,16 @@ def main() -> None:
     ap.add_argument("--rule", default="S", choices=["S", "B"],
                     help="execution rule for the GFlowNet planners (tab:hparams)")
     ap.add_argument("--data-root", default=None)
+    # `tab:robust`'s two axes (D-59). Pixel Push-T only: a cell of that table is one (sigma,
+    # n_demos) pair, and the demonstrations are drawn at the cell's own sigma (D-60), so the sigma
+    # selects the dataset on disk rather than being applied to one shared set.
+    ap.add_argument("--action-sigma", type=float, default=None,
+                    help="pixel Push-T: the cell's action noise, one of app:tasks's "
+                         "{0, 0.1, 0.2, 0.3, 0.5}. Its own dataset on disk.")
+    ap.add_argument("--demos", type=int, default=None,
+                    help="pixel Push-T: the cell's demonstration count, one of app:tasks's "
+                         "{1, 5, 10, 20, 50, 100, 500}. A PREFIX of the sigma's training split, "
+                         "so the right half of tab:robust nests.")
     ap.add_argument("--results-root", default=None)
     ap.add_argument("--extra-config", action="append", default=[])
     ap.add_argument("--wm-steps", type=int, default=None,
@@ -636,8 +794,31 @@ def main() -> None:
           + (" SMOKE" if args.smoke else ""))
     if args.dry_run:
         return
-    if args.task != "grn500":
-        raise NotImplementedError(f"task {args.task!r} lands with item M2.4")
+    # Items 8 (pixel Push-T) and 5 (Maze2D-N) each open the first half of their task's path: data,
+    # phase 1, the world-model cache and the validity-floor diagnostics. Phase 2 and the episodes
+    # are NOT wired for either, so this refuses a run that would reach them rather than failing
+    # somewhere inside `make_plan_fn` with a GRN shape mismatch. Every other task still stops at
+    # the generic guard.
+    if args.task not in TASKS_WITH_A_RUN_PATH:
+        raise NotImplementedError(
+            f"task {args.task!r} has no run path here; this knows "
+            f"{sorted(TASKS_WITH_A_RUN_PATH)}.")
+    is_grn = args.task == "grn500"
+    if not is_grn and not args.phase1_only:
+        evaluator = {"pusht_pixel": "latentflow/eval/pusht_pixel.py::evaluate_pusht_pixel",
+                     "maze2d": "latentflow/eval/maze2d.py::evaluate_maze"}[args.task]
+        item = {"pusht_pixel": "8", "maze2d": "5"}[args.task]
+        raise SystemExit(
+            f"task {args.task!r} has phase 1 but not phase 2 yet: pass --phase1-only. The planner "
+            f"and the {int(cfg['protocol']['episodes_per_seed'])}-episode evaluation are the rest "
+            f"of instruction 020 item {item}; `{evaluator}` is ready and is not yet called from "
+            f"here. Refusing rather than half-running: a planner built on GRN-500's shapes would "
+            f"raise somewhere less obvious.\n"
+            f"This is not merely unfinished: both tasks draw a NEW GOAL EVERY EPISODE while every "
+            f"planner binds one x* at construction, which is ESC-019 and is open. Phase 2 has no "
+            f"specified form until it is answered, so there is nothing here to finish yet. The "
+            f"action space, which every resolution needs, is done: make_plan_fn and "
+            f"baseline_plan_fn take action_sizes from latentflow/utils/task_dims.py.")
 
     t0 = time.time()
 
@@ -645,8 +826,16 @@ def main() -> None:
         print(f"[run +{time.time() - t0:7.1f}s] {msg}", flush=True)
 
     task = cfg["task"]
-    n_genes, horizon = int(task["n_genes"]), int(task["horizon"])
-    micro_steps, n_cells = int(task["micro_steps"]), int(task.get("n_cells", 32))
+    # The task's world-model widths, from the one resolver `scripts/wm_cache_plan.py` also uses,
+    # so this run's cache key and that plan's cannot come apart.
+    _dims = task_dims(cfg)
+    horizon = _dims.horizon
+    # GRN-500's own scalars. Read through `task.get` because pixel Push-T's config declares none of
+    # them -- it has no genes, no micro-steps and no cells -- and reading them unconditionally is
+    # how a "generalised" run path still only runs one task.
+    n_genes = int(task["n_genes"]) if is_grn else _dims.obs_dim
+    micro_steps = int(task["micro_steps"]) if is_grn else 0
+    n_cells = int(task.get("n_cells", 32))
     protocol = cfg["protocol"]
     n_episodes = args.episodes or (SMOKE["episodes"] if args.smoke
                                    else int(protocol["episodes_per_seed"]))
@@ -667,54 +856,69 @@ def main() -> None:
     gen_plan = torch.Generator(device=device).manual_seed(derive_seed(args.seed, "planner"))
 
     # ------------------------------------------------------------------ data and graph
-    data_root = resolve_data_root(cfg, args.data_root)
+    data_root = resolve_data_root(cfg, args.data_root, args.task)
     stage(f"loading data from {data_root}")
-    split_file = ROOT / task["split_file"] if task.get("split_file") else None
-    n_train = SMOKE["n_train"] if args.smoke else int(task["n_train_plans"])
-    n_val = SMOKE["n_val"] if args.smoke else int(task["n_val_plans"])
-    load_kw = ({"split_file": split_file, "n_train": n_train, "n_val": n_val}
-               if split_file is not None else {})
-    # `data_seed` is the run seed for a final run, and the ONE tuning graph for every tuning
-    # configuration (D-37). Tuning on graph 100+j would evaluate configuration j on its own graph,
-    # so the selection would reward graph luck rather than the configuration -- and it would need
-    # 20 more generated graph seeds per task, which no budget line covers.
-    train_data = load_grn_dataset(data_root, data_seed, "train",
-                                  max_examples=None if split_file is not None else n_train,
-                                  **load_kw)
-    val_data = load_grn_dataset(data_root, data_seed, "validation",
-                                max_examples=None if split_file is not None else n_val,
-                                **load_kw)
-    stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
-    # Per-process workdir: the graph itself is a function of the seed alone, but several runs of
-    # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
-    # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
-    tag = os.environ.get("SLURM_JOB_ID") or f"pid{os.getpid()}"
-    # Instruction 016 3: read the graph and the pool from disk if a CPU job has already built
-    # them. Together they are the 75 s of `fixed_overhead_s` the GPU probe measured -- 12.5 % of
-    # a ten-minute link, paid again at every link of a chain, with the GPU idle throughout. A
-    # miss builds them here exactly as this script always has; `latentflow/envs/grn_cache.py`
-    # says what the key covers and why a hit is safe to use.
-    gspec = graph_spec(data_seed, n_genes=n_genes,
-                       mean_in_degree=int(task["mean_in_degree"]), micro_steps=micro_steps)
-    # Checked before `load_or_build`, not after: afterwards the graph has already been built, and
-    # on LUMI building it is the thing being prevented, not a cost being avoided.
-    if args.require_graph_cache and not graph_cache_path(args.graph_cache, gspec).is_file():
-        raise SystemExit(
-            f"--require-graph-cache: no prepared graph for seed {data_seed} at "
-            f"{anonymise_path(str(graph_cache_path(args.graph_cache, gspec)))}. Build it on Fir "
-            f"with `scripts/prepare_graph.py --task {args.task} --seed {data_seed}` and copy the "
-            f"cache over; do NOT drop this flag to make the run start. The key covers the commit, "
-            f"so if the graphs were prepared at another commit this is a re-prepare and not a "
-            f"missing file.")
-    graph, pool, graph_hit = load_or_build(
-        args.graph_cache, gspec, use_cache=not args.no_graph_cache,
-        workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
-        / f"scratch/grn_graph_run_{data_seed}_{tag}")
-    stage(f"graph has {graph.n_edges} edges and a pool of {len(pool)} cells"
-          + (f" (prepared, key {graph_cache_key(gspec)[:12]})" if graph_hit
-             else " (built here: no prepared graph)"))
+    if args.task == "pusht_pixel":
+        train_data, val_data, split_file = load_pixel_splits(args, cfg, data_root, stage)
+        graph = pool = gspec = None
+        graph_hit = False
+    elif args.task == "maze2d":
+        train_data, val_data, split_file = load_maze_splits(args, cfg, data_root, stage)
+        graph = pool = gspec = None
+        graph_hit = False
+    else:
+        split_file = ROOT / task["split_file"] if task.get("split_file") else None
+        n_train = SMOKE["n_train"] if args.smoke else int(task["n_train_plans"])
+        n_val = SMOKE["n_val"] if args.smoke else int(task["n_val_plans"])
+        load_kw = ({"split_file": split_file, "n_train": n_train, "n_val": n_val}
+                   if split_file is not None else {})
+        # `data_seed` is the run seed for a final run, and the ONE tuning graph for every tuning
+        # configuration (D-37). Tuning on graph 100+j would evaluate configuration j on its own graph,
+        # so the selection would reward graph luck rather than the configuration -- and it would need
+        # 20 more generated graph seeds per task, which no budget line covers.
+        train_data = load_grn_dataset(data_root, data_seed, "train",
+                                      max_examples=None if split_file is not None else n_train,
+                                      **load_kw)
+        val_data = load_grn_dataset(data_root, data_seed, "validation",
+                                    max_examples=None if split_file is not None else n_val,
+                                    **load_kw)
+        stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
+        # Per-process workdir: the graph itself is a function of the seed alone, but several runs of
+        # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
+        # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
+        tag = os.environ.get("SLURM_JOB_ID") or f"pid{os.getpid()}"
+        # Instruction 016 3: read the graph and the pool from disk if a CPU job has already built
+        # them. Together they are the 75 s of `fixed_overhead_s` the GPU probe measured -- 12.5 % of
+        # a ten-minute link, paid again at every link of a chain, with the GPU idle throughout. A
+        # miss builds them here exactly as this script always has; `latentflow/envs/grn_cache.py`
+        # says what the key covers and why a hit is safe to use.
+        gspec = graph_spec(data_seed, n_genes=n_genes,
+                           mean_in_degree=int(task["mean_in_degree"]), micro_steps=micro_steps)
+        # Checked before `load_or_build`, not after: afterwards the graph has already been built, and
+        # on LUMI building it is the thing being prevented, not a cost being avoided.
+        if args.require_graph_cache and not graph_cache_path(args.graph_cache, gspec).is_file():
+            raise SystemExit(
+                f"--require-graph-cache: no prepared graph for seed {data_seed} at "
+                f"{anonymise_path(str(graph_cache_path(args.graph_cache, gspec)))}. Build it on Fir "
+                f"with `scripts/prepare_graph.py --task {args.task} --seed {data_seed}` and copy the "
+                f"cache over; do NOT drop this flag to make the run start. The key covers the commit, "
+                f"so if the graphs were prepared at another commit this is a re-prepare and not a "
+                f"missing file.")
+        graph, pool, graph_hit = load_or_build(
+            args.graph_cache, gspec, use_cache=not args.no_graph_cache,
+            workdir=Path(os.environ.get("SCRATCH_DIR", ROOT))
+            / f"scratch/grn_graph_run_{data_seed}_{tag}")
+        stage(f"graph has {graph.n_edges} edges and a pool of {len(pool)} cells"
+              + (f" (prepared, key {graph_cache_key(gspec)[:12]})" if graph_hit
+                 else " (built here: no prepared graph)"))
 
     # --------------------------------------------------------- phase 1: the world model
+    # D-58: pixel Push-T's `x_T` is PushT-2's STATE, not the 64x64x3 image. Named once, here, and
+    # carried into every batch the training loop and both diagnostics draw. `None` wherever `x_T`
+    # has only one candidate -- GRN-500 ("the observation *is* the expression profile") and
+    # Maze2D-N (`MazeEndPointDataset.batch` sets `xT=oT`) -- so those tasks' calls do not change
+    # at all, and their datasets are never handed a `measurement` keyword they do not accept.
+    measurement = "state" if args.task == "pusht_pixel" else None
     model = build_world_model(cfg, n_genes, horizon, args.method).to(device)
     wm_cfg = WMTrainConfig.from_dict(cfg)
     wm_cfg = type(wm_cfg)(**{**wm_cfg.__dict__, "steps": wm_steps,
@@ -732,7 +936,7 @@ def main() -> None:
     # key covers and why a hit is re-measured rather than trusted.
     spec = world_model_spec(
         model_class(args.method, BASELINES),
-        world_model_kwargs(cfg, n_genes, horizon),
+        world_model_kwargs(cfg, _dims.obs_dim, _dims.horizon, **_dims.kwargs()),
         cfg.get("baseline", {}) if args.method in BASELINES else {},
         {k: getattr(wm_cfg, k) for k in TRAIN_KEY_FIELDS},
         {"root": anonymise_path(data_root), "seed": int(data_seed),
@@ -749,7 +953,7 @@ def main() -> None:
     # no --phase1-only sweep of ours has ever cached, or could cache, the entry it asks for. A
     # baseline trains its own phase 1 by design, which is the opposite of the state D-45's guard
     # infers from a miss. VERIFY report 048 note 1.
-    baseline_trains_its_own = args.method in BASELINES
+    baseline_trains_its_own = trains_its_own_phase1(args.method)
     if (wm_selection is not None and cached is None and not baseline_trains_its_own
             and not args.allow_wm_train_on_planner_sweep):
         # Instruction 015 4 budgets a planner sweep at "0 new world-model trainings and 20 cache
@@ -769,10 +973,11 @@ def main() -> None:
             "configuration, and record it in DEVIATIONS.md.")
 
     def measure():
-        v = (end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+        v = (end_point_metrics(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device,
+                               measurement=measurement)
              if has_val else None)
         return v, end_point_metrics(model, train_data, wm_cfg.batch_size,
-                                    wm_cfg.eval_batches, device)
+                                    wm_cfg.eval_batches, device, measurement=measurement)
 
     def measure_latent():
         """The collapse diagnostics the validity floor screens on (instruction 018 section 4).
@@ -783,7 +988,8 @@ def main() -> None:
         """
         if not has_val:
             return None
-        return latent_health(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device)
+        return latent_health(model, val_data, wm_cfg.batch_size, wm_cfg.eval_batches, device,
+                             measurement=measurement)
 
     if cached is not None:
         stage(f"phase 1: loaded from the world-model cache, key {wm_key[:12]} "
@@ -815,7 +1021,8 @@ def main() -> None:
         t_wm = time.time()
         wm_out = train_world_model(model, train_data, wm_cfg,
                                    val_data=val_data if has_val else None, device=device,
-                                   generator=gen, **chaining.kwargs("phase1"))
+                                   generator=gen, measurement=measurement,
+                                   **chaining.kwargs("phase1"))
         if "stopped_at_step" in wm_out:
             # The job is out of time and the state is saved. Write no record: this run has not
             # produced a result, and the next job in the chain continues from here. Exiting 0 so
@@ -843,6 +1050,10 @@ def main() -> None:
     # phase 2 and the 100 episodes are skipped for every one of the sweep's configurations.
     if args.phase1_only:
         rank_fidelity = None
+        if args.rank_fidelity and not is_grn:
+            raise SystemExit(
+                "--rank-fidelity scores GRN-500 reference plans against the graph, and this task "
+                "has no graph. It is a GRN-500 diagnostic, not a general one.")
         if args.rank_fidelity:
             rank_fidelity = score_reference_plans(args.rank_fidelity, model, graph, pool, cfg,
                                                   task, device, stage)
@@ -876,8 +1087,20 @@ def main() -> None:
                  # dimension rather than only through its summary.
                  **({"val_per_dim_std": health["per_dim_std"]} if health else {}),
                  "wm_history_tail": wm_out["history"][-5:],
-                 "graph_cache": {"key": graph_cache_key(gspec), "hit": graph_hit,
-                                 "spec": gspec},
+                 # GRN-500 only: the prepared-graph cache. Omitted rather than written as nulls
+                 # on a task that has no graph, so a record never carries a cache entry for a
+                 # cache it never consulted.
+                 **({"graph_cache": {"key": graph_cache_key(gspec), "hit": graph_hit,
+                                     "spec": gspec}} if gspec is not None else {}),
+                 # Which cell of its own table this run is. Each task's axes are its own, so this
+                 # is built per task rather than as one shape with nulls in it: a pixel record that
+                 # carried `n_agents: null` would invite a reader to average over an axis the task
+                 # does not have. GRN-500 has no cell -- its table has one row per method.
+                 **({} if is_grn else {"cell": (
+                     {"action_sigma": float(args.action_sigma), "n_demos": int(args.demos),
+                      "measurement": measurement}
+                     if args.task == "pusht_pixel" else
+                     {"n_agents": int(task["n_agents"]), "measurement": measurement})}),
                  "world_model_cache": {
                      "key": wm_key, "enabled": use_cache, "hit": cached is not None,
                      "root": anonymise_path(cache_root(args.wm_cache)) if use_cache else None,
@@ -958,9 +1181,8 @@ def main() -> None:
     stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents")
     t_p2 = time.time()
     plan_fn, phase2, planner, phase2_curves = make_plan_fn(
-        args.method, model, cfg, target.x_star, pool_z,
-                                            horizon, n_genes, tb_steps, args.rule, gen_plan,
-                                            chaining=chaining if chaining.enabled else None)
+        args.method, model, cfg, target.x_star, pool_z, horizon, _dims.action_sizes, tb_steps,
+        args.rule, gen_plan, chaining=chaining if chaining.enabled else None)
     if chaining.enabled and bool(chaining.stop):
         stage("phase 2 stopped on signal; the next job in the chain resumes it")
         return 0
@@ -1000,10 +1222,9 @@ def main() -> None:
         model_cpu = copy.deepcopy(model).to(cpu)
         pool_cpu = pool_z.to(cpu)
         gen_cpu = torch.Generator().manual_seed(derive_seed(args.seed, "flops"))
-        plan_cpu, _, planner_cpu, _ = make_plan_fn(args.method, model_cpu, cfg,
-                                                   target.x_star,
-                                                pool_cpu, horizon, n_genes, 0, args.rule,
-                                                gen_cpu)
+        plan_cpu, _, planner_cpu, _ = make_plan_fn(args.method, model_cpu, cfg, target.x_star,
+                                                   pool_cpu, horizon, _dims.action_sizes, 0,
+                                                   args.rule, gen_cpu)
         per_call = count_flops(lambda: plan_cpu(episodes[0]), {"world_model": model_cpu})
         flops = {"per_call": per_call["flops"], "per_call_n_ops": per_call["n_ops_with_flops"],
                  "per_call_top_ops": per_call["top_ops"]}

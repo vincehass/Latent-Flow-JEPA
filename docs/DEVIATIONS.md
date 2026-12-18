@@ -151,7 +151,7 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 
 ## DEV-004 — GRN-500's model log-reward is measured per gene
 - Item / experiment: every GRN-500 run of every method — Main-1 (`tab:grn`), Main-2 (`tab:cipe`),
-  Main-3's GRN-500-2A column (`tab:twoagent`), E3, E5, E9, E11. Not Maze2D-N, not PushT-2.
+  Main-3's GRN-500-2A **task** (its setup, `appendix.tex` l. 320 — *not* a column of `tab:twoagent`, whose printed table carries Maze2D-2 and PushT-2 only; corrected by ORCHESTRATOR 2026-12-18, instruction 032 §1, where the cell read "column (`tab:twoagent`)"), E3, E5, E9, E11. Not Maze2D-N, not PushT-2.
 - Appendix says: `app:notation` defines the model reward as `R_hat = exp(-||D ẑ_T - x*||^2)`, with
   no normalisation, and `app:impl` anneals `beta` from 1 to 16.
 - We do instead, and why: `log R_hat = -||D ẑ_T - x*||^2 / G`, with `G = 500` the number of genes

@@ -373,3 +373,81 @@ def test_the_measurement_still_has_no_default_now_that_d58_has_ruled():
     sig = inspect.signature(PixelPushTEndPointDataset.measurement)
     assert sig.parameters["which"].default is inspect.Parameter.empty
     assert sig.parameters["idx"].default is None
+
+
+# ------------------------------------------------- provenance, and what it keeps out of the cache
+#
+# `world_model_spec` reads `train_data.provenance` into the world-model cache key. Until item 8 this
+# dataset had no such attribute, and the cost of that is not an AttributeError -- it is a silent
+# cache collision. Two cells of `tab:robust`'s left half differ in nothing a world model can see
+# except their data: same architecture, same steps, same seed, same device, and the same 500
+# training examples. Without the data's identity in the key, all five sigma cells hit ONE cached
+# model and the noise sweep comes out flat, with no error anywhere to say so.
+
+
+def _pixel_wm_key(dataset, data_root="data/pusht_pixel", provenance=None):
+    """The world-model cache key a pixel run would compute for this dataset."""
+    import torch
+
+    from latentflow.models.world_model import WorldModel, world_model_kwargs
+    from latentflow.utils.config import load_config
+    from latentflow.utils.task_dims import task_dims
+    from latentflow.utils.wm_cache import TRAIN_KEY_FIELDS, cache_key, world_model_spec
+
+    cfg = load_config("configs/base.yaml", "configs/methods/world_model.yaml",
+                      "configs/tasks/pusht_pixel.yaml")
+    dims = task_dims(cfg)
+    spec = world_model_spec(
+        WorldModel, world_model_kwargs(cfg, dims.obs_dim, dims.horizon, **dims.kwargs()), {},
+        {k: 0 for k in TRAIN_KEY_FIELDS},
+        {"root": data_root, "seed": 0, "split_file": "",
+         "n_train": len(dataset), "n_val": 0,
+         "provenance": dataset.provenance if provenance is None else provenance},
+        0, torch.device("cpu"))
+    return cache_key(spec)
+
+
+def test_two_sigmas_do_not_share_a_world_model_cache_key(tmp_path):
+    """The one that matters: the five left-half cells must not collapse onto one trained model."""
+    _write_shard(tmp_path, 0.0, 0, 0, 6, 6)
+    _write_shard(tmp_path, 0.1, 0, 0, 6, 6)
+    a = load_pusht_pixel_dataset(tmp_path, 0.0, 0, "train")
+    b = load_pusht_pixel_dataset(tmp_path, 0.1, 0, "train")
+    assert len(a) == len(b), "the fixture must differ in sigma alone, not in size"
+    assert _pixel_wm_key(a) != _pixel_wm_key(b)
+
+
+def test_without_provenance_those_two_keys_would_be_identical(tmp_path):
+    """Pins the failure, so the field cannot be dropped as unused.
+
+    A test that only checks the keys differ passes just as well if they differ for some unrelated
+    reason. This one asserts the collision is real when the provenance is taken away, which is what
+    makes the field load-bearing rather than decorative.
+    """
+    _write_shard(tmp_path, 0.0, 0, 0, 6, 6)
+    _write_shard(tmp_path, 0.1, 0, 0, 6, 6)
+    a = load_pusht_pixel_dataset(tmp_path, 0.0, 0, "train")
+    b = load_pusht_pixel_dataset(tmp_path, 0.1, 0, "train")
+    assert _pixel_wm_key(a, provenance={}) == _pixel_wm_key(b, provenance={})
+
+
+def test_the_provenance_hashes_the_shards_rather_than_counting_them(tmp_path):
+    """A regenerated shard of the same length must change the key."""
+    _write_shard(tmp_path, 0.0, 0, 0, 6, 6)
+    before = load_pusht_pixel_dataset(tmp_path, 0.0, 0, "train")
+    key_before, sha_before = _pixel_wm_key(before), before.provenance["shard_sha256"]
+    _write_shard(tmp_path, 0.0, 0, 0, 6, 6, episode_offset=100)   # same count, new content
+    after = load_pusht_pixel_dataset(tmp_path, 0.0, 0, "train")
+    assert len(after) == len(before)
+    assert after.provenance["shard_sha256"] != sha_before
+    assert _pixel_wm_key(after) != key_before
+
+
+def test_the_provenance_names_the_shards_so_a_half_regenerated_sigma_is_visible(tmp_path):
+    _write_shard(tmp_path, 0.2, 1, 0, 4, 4)
+    _write_shard(tmp_path, 0.2, 1, 1, 4, 4, episode_offset=4)
+    d = load_pusht_pixel_dataset(tmp_path, 0.2, 1, "train")
+    assert d.provenance["shard_names"] == ["shard_0.npz", "shard_1.npz"]
+    assert d.provenance["n_shards"] == 2
+    assert len(d.provenance["shard_sha256"]) == 2
+    assert d.provenance["action_sigma"] == 0.2 and d.provenance["data_seed"] == 1

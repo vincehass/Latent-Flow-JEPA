@@ -51,6 +51,8 @@ import torch
 
 from latentflow.models.world_model import WorldModel, WorldModelConfig, _mlp
 
+from ..utils.task_dims import check_agent_count
+
 MACRO_DIM = 8          # App. A.4 (Maze); Sec. 3.1 uses 4-D on Franka
 MACRO_LENGTH = 2       # see the module docstring: {1, 2, 3} is the feasible range at horizon 5
 GAMMA_TF = 1.0         # Tables 6-8
@@ -99,7 +101,10 @@ class HWMPlanConfig:
             kwargs["action_sizes"] = tuple(int(a) for a in kwargs["action_sizes"])
         return cls(**kwargs)
 
-
+    def __post_init__(self) -> None:
+        # task_dims owns the (n_agents, action_sizes) contract; this only enforces it. See
+        # `check_agent_count` for why the field exists at all and what stays legal.
+        check_agent_count(self.n_agents, self.action_sizes, "HWMPlanConfig")
 class HWMWorldModel(WorldModel):
     """Low-level predictor (inherited) plus a macro-action encoder and a high-level predictor.
 

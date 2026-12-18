@@ -1,11 +1,17 @@
-# Maze2D-N, the task-level settings that are already decided. **Not the task definition**: item
-# M2.4 landed the environment (`latentflow/envs/maze2d.py`, D-40's damping 0.8 and sd 0.05) and
-# the dataset, and `scripts/run.py` still refuses `--task maze2d`. What this file exists for
-# today is the one line below, which ORCHESTRATOR instruction 012 2 asks for before the task's
-# first run; whoever completes the task adds n_agents, horizon, the episode counts and the rest
-# here, and must not drop the planner block while doing it.
+# Maze2D-N, the task-level settings. Item M2.4 landed the environment
+# (`latentflow/envs/maze2d.py`, D-40's damping 0.8 and sd 0.05) and the dataset; M3.1
+# (instruction 020 item 5) adds the run path, and this file now carries the counts that path
+# needs. Every number below **mirrors a module** and names which one: the module is the source of
+# truth and `tests/test_maze2d_run.py` fails if the two drift apart, because a config that
+# disagrees with the environment builds a world model at the wrong width.
 task:
   name: maze2d
+  n_agents: 2                   # Maze2D-2 is `tab:twoagent`'s column; E6 sweeps
+                                # `latentflow.envs.maze2d.N_AGENTS` = (1, 2, 3, 4, 6, 8)
+  horizon: 50                   # latentflow.envs.maze2d.HORIZON
+  goal_tolerance: 1.0           # latentflow.envs.maze2d.GOAL_TOLERANCE, "within one cell width"
+  n_train_episodes: 5000        # latentflow.data.maze.N_TRAIN_EPISODES (app:tasks)
+  n_val_episodes: 1000          # latentflow.data.maze.N_VAL_EPISODES
 
 planner:
   # D-39/DEV-004's division is by the observation width, i.e. a gene count, and it is measured on

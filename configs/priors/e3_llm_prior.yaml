@@ -1,7 +1,7 @@
 # E3 external proposal prior (decision D-3). Fixed BEFORE any E3 run; do not edit after.
 prior:
   model: Qwen/Qwen3-8B            # Hugging Face id; open weights, Apache-2.0, ungated
-  revision: <PIN_COMMIT_SHA>      # BUILD pins the exact HF commit on first download (B0.3/M4.2) and never changes it
+  revision: b968826d9c46dd6066d109eabc6255188de91218      # BUILD pins the exact HF commit on first download (B0.3/M4.2) and never changes it
   dtype: bfloat16
   thinking: false                 # chat template with enable_thinking=False
   decoding: none                  # no generation: the prior is read from log-probabilities (see scoring)

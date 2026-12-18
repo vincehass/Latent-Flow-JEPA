@@ -4,6 +4,13 @@
 `latentflow.envs.pusht`, which is an optional dependency, and `from latentflow.eval import ...` has
 to keep working for every GRN-500 run on a machine without it. Import that module by name
 (`from latentflow.eval.pusht_pixel import ...`), as `scripts/run.py` does for the pixel task.
+
+`maze2d` is not re-exported either, for a different and smaller reason: it imports nothing optional
+(`latentflow.envs.maze2d` is numpy alone), but it defines its own `N_EPISODES`, and this module
+already re-exports `episodes.N_EPISODES`. Two task modules whose per-task constant has the same
+name cannot both be flattened into one namespace without one shadowing the other, and the protocol's
+100 is per task rather than global. So it is imported by name as well, which keeps the two tasks
+symmetrical at the call site.
 """
 from .episodes import (
     N_EPISODES,
