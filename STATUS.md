@@ -18,4 +18,4 @@ Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-18_034_instruction.md (ESC-016 lever = vc_gamma + EMA probe; ESC-019 = goal-conditioned policy; comparative collapse table; approvals recorded)
+Latest instruction: reports/orchestrator/2026-12-18_035_instruction.md (D-74 LLM usage statement + the E3 exception it needs; docs/FINDINGS.md is where a finding goes)
