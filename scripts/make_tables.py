@@ -66,8 +66,9 @@ PASSING_VERDICTS = ("PASS", "PASS-WITH-NOTES")
 # it up; until then the column is structurally blank and no amount of VERIFY passes will fill it.
 METRIC_SOURCES = {
     "success_rate": "runner",
-    # D-41: `latentflow/envs/maze2d.py:per_agent_success` computes it, but no runner records it.
-    "success_rate_agent": "M3.1 (envs.maze2d.per_agent_success exists; run.py does not record it)",
+    # D-41. Recorded since instruction 020 item 5 wired Maze2D-N's phase 2: `maze_metrics` writes
+    # it and `scripts/run.py`'s maze block carries it into the record.
+    "success_rate_agent": "runner",
     "optimality_gap_log": "runner",
     # `tab:collapse`'s three (instruction 034 §3). `latent_health` wrote them only on the
     # `--phase1-only` path until this item; a full run records them too, which is what lets the
@@ -83,7 +84,12 @@ METRIC_SOURCES = {
     "cipe": "M2.3 (eval.cipe exists; run.py does not record it)",
     "trajectory_diversity": "M3.4 (eval.trajectory_diversity exists; run.py does not record it)",
     "de_gene_f1": "M2.3 (eval.de_gene_f1 exists; run.py does not record it)",
-    "nashconv": "M3.1 (eval.nashconv exists; run.py does not record it)",
+    # Half written. Maze2D-N's is recorded by `scripts/run.py --nashconv` through
+    # `latentflow/eval/maze2d.py::maze_nashconv`, which supplies that task's samplers and its true
+    # reward. `tab:twoagent`'s PushT-2 column needs its own: the samplers and the reward are
+    # task-specific and `maze_nashconv` refuses any other task rather than pretending otherwise.
+    # Declared pending because METRIC_SOURCES is keyed by metric alone and the column is not whole.
+    "nashconv": "M3.1 (Maze2D-N records it since item 5; PushT-2's own samplers are not built)",
     # Columns of experiments that have not been built at all.
     "unseen_success_rate": "M2.3 (Main-2's held-out split)",
     "seen_unseen_gap": "M2.3 (Main-2's held-out split)",

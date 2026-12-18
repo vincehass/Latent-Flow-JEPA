@@ -32,16 +32,19 @@ import numpy as np
 from ..envs.maze2d import (
     GOAL_TOLERANCE,
     HORIZON,
+    N_ACTIONS,
     Maze,
     MazeConfig,
     MazeState,
     log_reward,
     per_agent_success,
+    reward,
     rollout,
     sample_episode,
     success,
 )
 from ..utils.seed import make_rng
+from .metrics import N_CANDIDATES_FROM_Q, N_CANDIDATES_UNIFORM, N_OPPONENTS, nashconv
 
 N_EPISODES = 100                 # app:common: "100 test episodes per seed"
 EPISODE_TAG = "maze2d-episode"
@@ -199,5 +202,92 @@ def maze_metrics(outcome: dict, suffix: str = "") -> dict:
         "success_rate_agent_noop": m("per_agent_noop"),
         "mean_log_reward_noop": m("log_reward_noop"),
         "n_episodes": len(outcome["success"]),
+    }
+    return {f"{k}{suffix}": v for k, v in out.items()}
+
+
+# ------------------------------------------------------------------------------------ NashConv
+def maze_nashconv(episode: MazeEpisode, plan_fn: Callable[[MazeEpisode], np.ndarray],
+                  maze: Maze, cfg: MazeConfig, rng: np.random.Generator,
+                  n_opponents: int = N_OPPONENTS,
+                  n_from_q: int = N_CANDIDATES_FROM_Q,
+                  n_uniform: int = N_CANDIDATES_UNIFORM) -> dict:
+    """`tab:twoagent`'s NashConv column for ONE episode of Maze2D-N.
+
+    `latentflow/eval/metrics.py::nashconv_from_samplers` holds the appendix's protocol -- 64
+    opponents, 100 from `q^i` and 100 uniform -- and this supplies the four task-specific pieces it
+    asks for. Four choices in that, each of which could have gone another way:
+
+    **`q` is whatever the method's own `plan_fn` induces, sampled by calling it.** Not a separate
+    "policy" object: LF-GFN's rule S samples, rule B returns the best of K samples, CEM and random
+    shooting re-search with their own generator, and each of those IS the distribution the row is
+    about. A method whose `plan_fn` is deterministic has a point-mass `q`, and NashConv on a point
+    mass is still the question the metric asks -- can agent $i$ improve unilaterally -- but the
+    opponent sample is then degenerate, which the record says rather than hides
+    (`opponent_plan_spread`).
+
+    **`q^i` is the `i`-th column of fresh joint draws, not of the opponent draws.** Reusing one set
+    for both would correlate agent `i`'s candidates with the opponents they are scored against,
+    which inflates the best response for a centralised `q` exactly where the metric is meant to
+    detect coordination failure. It costs `n_from_q` more planning calls per agent and is the whole
+    point of the measurement.
+
+    **The true reward is the TRUE environment under this episode's own noise**, drawn from the same
+    `exec_rng("exec")` for every candidate. Paired: every plan here meets the identical velocity
+    noise and the identical collision geometry, so a gain is a difference between plans and never
+    between noise draws -- the same argument `evaluate_maze` makes, and the same tag, so the
+    baseline reward is on one scale with the reward the method actually scored.
+
+    **`reward`, not `log_reward`.** The appendix says "mean reward", and `envs.maze2d.reward` is the
+    task's: `exp(-||x_T-x*||^2)`, or $-1$ for a collision (D-25). In log units a collision has no
+    value at all and the mean would not exist.
+    """
+    n_agents = int(cfg.n_agents)
+
+    def _draw_joint(n: int) -> np.ndarray:
+        """`n` joint plans from `q`, by calling the method `n` times."""
+        return np.stack([np.asarray(plan_fn(episode), dtype=int) for _ in range(int(n))])
+
+    def sample_joint(n, _rng):
+        return _draw_joint(n)
+
+    def sample_own(i, n, _rng):
+        return _draw_joint(n)[:, :, i]
+
+    def sample_uniform_own(i, n, rng_):
+        return rng_.integers(0, N_ACTIONS, size=(int(n), int(cfg.horizon)))
+
+    def true_reward(joint_plans) -> np.ndarray:
+        out = []
+        for plan in np.asarray(joint_plans, dtype=int):
+            end, _ = rollout(maze, episode.state, plan, episode.exec_rng("exec"), cfg)
+            out.append(reward(end, episode.goals))
+        return np.asarray(out, dtype=float)
+
+    opponents = _draw_joint(n_opponents)
+    baseline = float(true_reward(opponents).mean())
+    candidates = [np.concatenate([_draw_joint(n_from_q)[:, :, i],
+                                  sample_uniform_own(i, n_uniform, rng)], axis=0)
+                  for i in range(n_agents)]
+    out = nashconv(n_agents, candidates, opponents, true_reward, baseline)
+    out["baseline_reward"] = baseline
+    out["n_opponents"], out["n_candidates"] = int(n_opponents), int(n_from_q + n_uniform)
+    # How much spread `q` actually had. A point-mass planner gives 0.0 here, which is what makes a
+    # NashConv of 0 readable: "no unilateral improvement found" against "there was one plan".
+    out["opponent_plan_spread"] = float(
+        np.mean([len(np.unique(opponents[:, :, i], axis=0)) for i in range(n_agents)]))
+    return out
+
+
+def nashconv_metrics(per_episode: list[dict], suffix: str = "") -> dict:
+    """The mean NashConv over episodes, under the name `scripts/make_tables.py` reads."""
+    if not per_episode:
+        return {}
+    out = {
+        "nashconv": float(np.mean([r["nashconv"] for r in per_episode])),
+        "nashconv_baseline_reward": float(np.mean([r["baseline_reward"] for r in per_episode])),
+        "nashconv_opponent_plan_spread": float(
+            np.mean([r["opponent_plan_spread"] for r in per_episode])),
+        "nashconv_n_episodes": len(per_episode),
     }
     return {f"{k}{suffix}": v for k, v in out.items()}

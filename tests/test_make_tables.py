@@ -468,7 +468,13 @@ def test_the_committed_tables_are_all_tbd_today():
 METRIC_WRITERS = ("scripts/run.py", "latentflow/eval/episodes.py",
                   # Main-5's runner is a third writer: `scripts/run_perturbseq_prediction.py` puts
                   # the keys `latentflow/eval/perturbseq.RECORD_KEYS` names into its record.
-                  "latentflow/eval/perturbseq.py")
+                  "latentflow/eval/perturbseq.py",
+                  # Maze2D-N's metric names are defined in `maze_metrics` and `nashconv_metrics`,
+                  # which `scripts/run.py`'s maze block splats into the record -- the same relation
+                  # `episodes.py` has to the GRN block, so the file belongs on this list for the
+                  # same reason. Without it, a name this module really does write reads as
+                  # unwritten and the test demands a key that would be a second spelling of it.
+                  "latentflow/eval/maze2d.py")
 
 
 def test_every_column_declares_where_its_number_comes_from():
@@ -537,8 +543,18 @@ def test_the_two_agent_table_reports_per_agent_success_beside_the_joint_rate():
 
 
 def test_the_per_agent_column_declares_where_its_number_comes_from():
-    assert "success_rate_agent" in METRIC_SOURCES
-    assert METRIC_SOURCES["success_rate_agent"].startswith("M3.1")
+    """It read `M3.1 (... run.py does not record it)` until instruction 020 item 5 wired Maze2D-N's
+    phase 2. It is now a runner metric, and `test_a_metric_claimed_to_come_from_the_runner_is_one
+    _the_runner_writes` checks that claim against `scripts/run.py` itself."""
+    assert METRIC_SOURCES["success_rate_agent"] == "runner"
+
+
+def test_the_nashconv_column_says_which_half_of_it_is_built():
+    """Maze2D-N's is recorded; PushT-2's is not, and METRIC_SOURCES is keyed by metric alone, so
+    the one string has to cover both halves rather than claim the column is whole."""
+    owner = METRIC_SOURCES["nashconv"]
+    assert owner.startswith("M3.1"), owner
+    assert "PushT-2" in owner, "the string does not say which half is missing"
 
 
 def test_the_maze_group_span_counts_the_per_agent_column():

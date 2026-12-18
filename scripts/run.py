@@ -632,6 +632,14 @@ def main() -> None:
                          "report the Spearman correlation against the TRUE log reward and the "
                          "top-1 regret. Costs no simulator rollouts -- the truth is already in "
                          "the record, since log R is exactly -distance**2. Phase-1-only runs.")
+    ap.add_argument("--nashconv", action="store_true",
+                    help="Maze2D-N only: also measure `tab:twoagent`'s NashConv column, the "
+                         "appendix's 64 opponents and 100+100 candidates per episode, scored in "
+                         "the TRUE environment. Opt-in because it is expensive and no other "
+                         "column needs it: 25,664 true-environment rollouts an episode, measured "
+                         "at 29.3 s an episode and 0.81 CPU-h a seed on BUILD's machine "
+                         "(docs/BUDGET.md). Main-3's own runs pass it; a smoke or a tuning run "
+                         "should not.")
     ap.add_argument("--oracle-shoot", type=int, default=0,
                     help="diagnostic: also score K random plans per episode in the TRUE "
                          "environment and report the best. Not a method and never a table row; "
@@ -926,6 +934,12 @@ def main() -> None:
     def stage(msg: str) -> None:
         print(f"[run +{time.time() - t0:7.1f}s] {msg}", flush=True)
 
+    if args.nashconv and args.task != "maze2d":
+        raise SystemExit(
+            f"--nashconv is Maze2D-N's: the samplers and the true reward in "
+            f"`latentflow/eval/maze2d.py::maze_nashconv` are this task's, and `tab:twoagent`'s "
+            f"PushT-2 and GRN-500-2A NashConv columns need their own. Asked for on "
+            f"{args.task!r}.")
     task = cfg["task"]
     # The task's world-model widths, from the one resolver `scripts/wm_cache_plan.py` also uses,
     # so this run's cache key and that plan's cannot come apart.
@@ -1417,6 +1431,13 @@ def main() -> None:
             make_maze_episodes,
             maze_config_from,
             maze_metrics,
+            maze_nashconv,
+            nashconv_metrics,
+        )
+        from latentflow.eval.metrics import (
+            N_CANDIDATES_FROM_Q,
+            N_CANDIDATES_UNIFORM,
+            N_OPPONENTS,
         )
         from latentflow.planners.interface import goal_conditioned_log_reward
         from latentflow.utils.reward_mask import reward_slots
@@ -1485,6 +1506,21 @@ def main() -> None:
         outcome = evaluate_maze(episodes, plan_fn, maze, mcfg)
         eval_seconds = time.time() - t_eval
 
+        # `tab:twoagent`'s NashConv column, opt-in (--nashconv). Its own RNG stream, derived from
+        # the run seed, so the 264 extra planning calls an episode cannot move the evaluated plans
+        # above -- those are already drawn, and `gen_plan` is not touched here.
+        nash_per_episode: list[dict] = []
+        if args.nashconv:
+            stage(f"NashConv: {len(episodes)} episodes x "
+                  f"({N_OPPONENTS} opponents + {N_CANDIDATES_FROM_Q}+{N_CANDIDATES_UNIFORM} "
+                  f"candidates) in the TRUE environment")
+            t_nash = time.time()
+            nash_rng = np.random.default_rng(derive_seed(args.seed, "nashconv"))
+            for ep in episodes:
+                nash_per_episode.append(maze_nashconv(ep, plan_fn, maze, mcfg, nash_rng))
+            stage(f"NashConv done in {time.time() - t_nash:.1f}s "
+                  f"({(time.time() - t_nash) / max(1, len(episodes)):.1f}s an episode)")
+
         stage(f"evaluation done in {eval_seconds:.1f}s; timing the planning call")
         tcfg = TimingConfig(n_warmup=int(cfg["timing"]["warmup_calls"]),
                             n_calls=SMOKE["timed_calls"] if args.smoke
@@ -1497,6 +1533,7 @@ def main() -> None:
         # One cell of `tab:twoagent` (N = 2) or one point of E6's curve, named by its own axis.
         metrics = {
             **maze_metrics(outcome),
+            **nashconv_metrics(nash_per_episode),
             **{k: float(v) for k, v in phase2.items()},
             "phase2_seconds": phase2_seconds,
             "eval_seconds": eval_seconds,
@@ -1525,6 +1562,11 @@ def main() -> None:
                          "set": "validation" if tune_record is not None else "test"},
             # D-41 / DEV-007: the joint rate is `p^N` and reads 0.000 by N = 4, so `SR_agent` is
             # recorded beside it and the collision-gated variant beside both.
+            **({"nashconv_per_episode": [
+                {"nashconv": r["nashconv"], "per_agent_gain": list(r["per_agent_gain"]),
+                 "baseline_reward": r["baseline_reward"],
+                 "opponent_plan_spread": r["opponent_plan_spread"]}
+                for r in nash_per_episode]} if nash_per_episode else {}),
             "cell": {"n_agents": int(task["n_agents"]),
                      "goal_tolerance": float(mcfg.goal_tolerance),
                      "horizon": int(mcfg.horizon)},
