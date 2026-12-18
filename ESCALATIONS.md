@@ -2,7 +2,8 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
-## ESC-019 — **Maze2D-N and** pixel Push-T draw a **new goal every episode**, and every planner binds one `x*` at construction, so Main-3's and Main-4's phase 2 have no specified form  [OPEN]
+## ESC-019 — **Maze2D-N and** pixel Push-T draw a **new goal every episode**, and every planner binds one `x*` at construction, so Main-3's and Main-4's phase 2 have no specified form  [ANSWERED 2026-12-18]
+- **Answer (Vincent, 2026-12-18 16:59 UTC+2, decision card): option (b), condition the policy on the goal.** Recorded as D-72, with D-73 ruling the masking question the card did not ask (the reward scores the two block-position slots, not all nine of D-58's floats). Maze2D-N ruled the same way by ORCHESTRATOR, instruction 034 §4. A DEVIATIONS entry is required: `app:model` does not state a goal input.
 - Raised by: BUILD, 2026-12-18, report `reports/build/2026-12-18_045_instruction-020-items-8-9.md`
 - Trigger: **E-5** — every available resolution changes a pre-registered element, the budget by two
   orders of magnitude, or what `tab:robust` measures. None of the three is BUILD's to pick.
@@ -328,7 +329,9 @@ well-formed number in the wrong units, which is the failure this entry exists to
   reading, not a gap), PAPER_TODO rows 51-54, and the D-59 consistency test in
   `tests/test_pusht_pixel_run.py`. Instruction 020 item 8 proceeds.
 
-## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [OPEN]
+## ESC-016 — No world-model configuration is eligible: all 20 fail D-53's validity floor, every one of them on the decoder R² floor  [LEVER CHOSEN 2026-12-18, still open]
+- **Vincent chose the lever (2026-12-18 16:59 UTC+2, decision card): probe `vc_gamma` and the EMA first** — D-70, specified in instruction 034 §1, ~0.47 GCD-h, reading pre-committed. The escalation itself stays OPEN until a configuration clears the floor: a chosen lever is not an eligible world model.
+- **If the probe misses**, instruction 034 §2 applies: D-71 adds a gated decoder term on the **rollout**, because nothing in eq. (wmloss) trains `D rollout(f(o_0), a)` against `x_T` while the reward consumes exactly that. Decoder R² 0.280 (0.4374 with D-64) against rollout R² 0.0584-0.1456 is that gap measured.
 - Raised by: BUILD, 2026-12-16, report `reports/build/2026-12-16_032_instruction-018-4.md`
 - Trigger: **E-5** — resolving this changes a pre-registered decision rule (where the validity floor
   is applied) or a pre-registered element (the world-model objective), and either is Vincent's.
