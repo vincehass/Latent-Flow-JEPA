@@ -166,6 +166,26 @@ def nashconv_from_samplers(n_agents: int, sample_joint, sample_own, sample_unifo
     return out
 
 
+def nashconv_metrics(per_episode: list[dict], suffix: str = "") -> dict:
+    """The mean NashConv over episodes, under the name `scripts/make_tables.py` reads.
+
+    Here rather than in one task's module because `tab:twoagent` has a NashConv column for
+    Maze2D-2 **and** one for PushT-2, and two definitions of "the mean NashConv" would be two
+    columns under one header. Each task supplies its own samplers and its own true reward; what it
+    means to average them is this function, once.
+    """
+    if not per_episode:
+        return {}
+    out = {
+        "nashconv": float(np.mean([r["nashconv"] for r in per_episode])),
+        "nashconv_baseline_reward": float(np.mean([r["baseline_reward"] for r in per_episode])),
+        "nashconv_opponent_plan_spread": float(
+            np.mean([r["opponent_plan_spread"] for r in per_episode])),
+        "nashconv_n_episodes": len(per_episode),
+    }
+    return {f"{k}{suffix}": v for k, v in out.items()}
+
+
 # ------------------------------------------------------------------------------------- CJAS
 def cjas(jacobian_model: np.ndarray, jacobian_sim: np.ndarray) -> np.ndarray:
     """appendix CJAS: "Cosine similarity between the flattened model Jacobian and the simulator's".

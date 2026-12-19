@@ -1,6 +1,14 @@
 method:
   name: lf_cem
   population: 128
+  # Which plan CEM executes: the best elite, or its fitted distribution's mean. `prop:cem` is that
+  # on a mirror-symmetric objective the mean stays at the symmetry point and is worse than either
+  # optimum, and E9 is where that is measured -- it overrides this to `mean` for one of its two
+  # arms. `best_elite` is the default everywhere else and is what `scripts/run.py` already used
+  # before this key existed, so declaring it moves no measured number; it is here because
+  # `latentflow/utils/config.py` refuses an override for a key no config declares, which is the
+  # right refusal and means an experiment's axis has to be a real setting.
+  execute: best_elite
   execute: best_elite       # mean | best_elite. D-23: the main tables use the
                             # stronger one; E9 is where the two are compared, on
                             # mirror-symmetric PushT-2, which is the only place

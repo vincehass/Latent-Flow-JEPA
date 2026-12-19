@@ -1,11 +1,35 @@
-# PushT-2, the task-level settings that are already decided. **Not the task definition**: item
-# M2.4 landed the environment (`latentflow/envs/pusht.py`, D-40's sd 0.01) and
-# `scripts/run.py` still refuses `--task pusht2`. What this file exists for today is the one line
-# below, which ORCHESTRATOR instruction 012 2 asks for before the task's first run; whoever
-# completes the task adds the horizon, the episode counts and the rest here, and must not drop
-# the planner block while doing it.
+# PushT-2, `tab:twoagent`'s second task group. Item M2.4 landed the environment
+# (`latentflow/envs/pusht.py`, D-27's calibrated friction and D-40's sd 0.01); M3.1 (instruction
+# 020 item 5) adds the dims, the data and the run path, and this file now carries the numbers that
+# path needs.
+#
+# Every number below **mirrors a module** and names which one, as `configs/tasks/maze2d.yaml`
+# does: the module is the source of truth and `tests/test_pusht2_data.py` fails if the two drift
+# apart, because a config that disagrees with the environment builds a world model at the wrong
+# width.
+#
+# **Two of them are D-76's and not `app:tasks`'s**, and they say so. `app:tasks` fixes Maze2D-N's
+# episode counts and GRN-500's plan mixture and, as far as this repository records, states neither
+# for PushT-2. D-76 mirrors both and the generator writes `counts_decided_by` into every shard, so
+# a reader of a record never takes them for pre-registered. `docs/PAPER_TODO.md` row 66 keeps the
+# paper from doing the same.
 task:
   name: pusht2
+  n_pushers: 2                  # latentflow.envs.pusht.N_PUSHERS; D-27 calibrated the friction so
+                                # that ONE pusher cannot succeed in the step budget, which is what
+                                # makes this a two-agent task rather than a one-agent task twice
+  horizon: 16                   # latentflow.envs.pusht.HORIZON, D-27's calibrated step budget
+  n_train_episodes: 5000        # latentflow.data.pusht2.N_TRAIN_EPISODES  (D-76, NOT app:tasks)
+  n_val_episodes: 1000          # latentflow.data.pusht2.N_VAL_EPISODES    (D-76, NOT app:tasks)
+  goal_directed_fraction: 0.5   # latentflow.data.pusht2.GOAL_DIRECTED_FRACTION (D-76, NOT
+                                # app:tasks; mirrors GRN-500's stated half-and-half)
+  symmetric: false              # E9's mirror-symmetric variant, `app:tasks`: "start states
+                                # reflected so that the two mirror-image pushing solutions have
+                                # equal value". False is `tab:twoagent`'s column and every other
+                                # PushT-2 run; E9 overrides it to true, and the record then says
+                                # `episode_set: mirror-symmetric (E9)` so no reader has to
+                                # remember the command line. The two episode sets use different
+                                # `make_rng` tags, so they are disjoint even at one eval_seed.
 
 planner:
   # As in configs/tasks/maze2d.yaml: a PushT-2 observation is a pose, not 500 genes, so D-39's
