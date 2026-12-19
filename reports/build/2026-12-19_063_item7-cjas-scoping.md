@@ -6,7 +6,7 @@ item: "Instruction 020 item 7 (M2.2) — CJAS is not blocked: D-16 already settl
 status: partial
 branch: build/034-1-esc016-probe
 pr: ""
-commit: TBD
+commit: 567c56b
 instruction: reports/orchestrator/2026-12-16_020_instruction.md
 tests: "2060 passed, 4 deselected (full suite, 714.57s) — unchanged; this report adds no code"
 fir_job_ids: []
