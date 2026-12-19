@@ -6,7 +6,7 @@ item: "Instruction 020 item 7 (M3.4) — `tab:ablation`'s Diversity column, and 
 status: done
 branch: build/034-1-esc016-probe
 pr: ""
-commit: TBD
+commit: c09c912
 instruction: reports/orchestrator/2026-12-16_020_instruction.md
 tests: "2035 passed, 4 deselected (full suite, 761.28s)"
 fir_job_ids: []
