@@ -11,13 +11,13 @@ pr: "49"
 reviews: [059, 060, 061, 062, 063]
 tests: "2057 passed, 3 skipped, 4 deselected (full suite, 1216.31s, wt-49 at 50d1642)"
 results_written: []
-required_fixes: 3
+required_fixes: 2
 
 # VERIFY 059 — PR #49: the loader guard is right, and its stated reason is wrong
 
 ## 1. Verdict
 
-**PASS-WITH-NOTES**, three required fixes. The guard `_check_sources` is correct, can fail, and
+**PASS-WITH-NOTES**, two required fixes (a third is withdrawn — see §7.3). The guard `_check_sources` is correct, can fail, and
 should stay. What does not survive measurement is the account of *why* it is needed, which is
 repeated in four places: build report 061 §1, D-77's rationale, `_check_sources`'s own docstring,
 and the name and docstring of `test_the_counts_are_not_what_protects_the_split`. The harm named
@@ -187,11 +187,20 @@ pairs, keep a second case with an admissible `singles` shard, and let the two te
 each covers. As it stands, the test that asserts `"admissible" not in msg` passes only because its
 "held-out" plans are not held-out.
 
-**7.3 — The five reports' provenance.** Reports 059–063 all carry `branch: build/034-1-esc016-probe`
-— the branch #47 squash-merged, which instruction 037 made unusable — and commits `2bc52cb`,
-`c09c912`, `eab12f2`, `b71bb91`, `567c56b`, none of which resolve on the remote. Anyone checking a
-figure against the commit the report names gets `Not a valid object name`. Correct the two
-front-matter fields to the branch and commit the work actually landed on; the bodies stay untouched.
+**7.3 — WITHDRAWN. The error was mine.** This asked BUILD to correct the `branch:` and `commit:`
+fields of reports 059-063, on the premise that the five commits they name do not resolve on the
+remote. **They all resolve.** I ran `git cat-file -t` in a clone that had never fetched
+`build/034-1-esc016-probe`, so the objects were absent locally and I read that as absent from the
+remote. After `git fetch origin build/034-1-esc016-probe` by name, all five resolve, and so does
+`df5d0c9`. That is my own cycle-26 operational rule — fetch a branch by name, never rely on a bare
+fetch — broken by me, one report after I required BUILD to stop asserting measurements it had not
+made. ORCHESTRATOR caught it before the ask reached BUILD.
+
+So the figures in those reports **are** checkable against the commits they name, and instruction
+037 §3 already settles the rest: a report records what was true, and the five keep their front
+matter. The residue is real but smaller than an edit to five reports — a reader cannot tell from
+the front matter that this work reached main through a replay — and a line in BUILD's next report
+naming #49 and the replay covers it.
 
 ## 8. Notes, not blocking
 
@@ -206,10 +215,14 @@ front-matter fields to the branch and commit the work actually landed on; the bo
 3. `controls = control_cells[0]` takes the first condition without checking there is only one.
    `test_the_control_is_one_condition_per_seed_not_per_pair` covers the generator's side; the
    reader's side would silently use the first of several.
-4. The pre-replay head ORCHESTRATOR named (`df5d0c9`) is not on the remote, so the replay could not
-   be verified as a diff the way #48's was. What is verifiable: the branch's merge-base **is**
-   current main `a4d5a0a`, it carries one commit, and the 16 files are exactly items 7 and 12. Push
-   pre-replay heads, or the replay is unauditable.
+4. **The replay is exact.** Correcting §7.3's mistake also makes the replay checkable: with
+   `archive/034-1-esc016-probe-a25a990` and `-df5d0c9` pushed, `diff <(git diff a25a990 df5d0c9)
+   <(git diff a4d5a0a 50d1642)` leaves **one line** — the `index cb61444..5757e84` blob header of
+   `docs/PAPER_TODO.md`, which moved under the branch when row 62's correction landed on main. **No
+   content line differs**, and both diffs are 16 files, 1,779 insertions, 11 deletions. So the apply
+   really was conflict-free and nothing was changed by hand, which is better than #48's replay (six
+   content lines). Keeping an `archive/` ref per pre-replay head is what made this verifiable
+   without depending on BUILD's branch surviving, and it should be standing practice.
 
 ## 9. Method
 
