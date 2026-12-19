@@ -1943,6 +1943,36 @@ def main() -> None:
             flops["phase2_total"] = step * tb_steps
             flops["amortised"] = amortised_cost(flops["phase2_total"], flops["per_call"])
 
+    # `tab:ablation`'s Diversity column (M3.4). `app:metrics`: "entropy of the empirical
+    # distribution of the first three sub-actions over 1,000 samples from the planner". Every row
+    # of that table is an LF-GFN variant, so the 1,000 samples are ONE batched draw from the
+    # trained policy (~0.04 s), not 1,000 searches -- a CEM row would need 1,000 full searches and
+    # there is none. Per episode and then averaged, so the number is the planner's own stochasticity
+    # at a start state rather than that plus the variation between start states, which pooling
+    # across episodes would silently add.
+    #
+    # The censoring flag travels with it: a plug-in entropy of 1,000 samples cannot exceed
+    # ln(1000) = 6.9078, and GRN-500's uniform policy is at 3 ln 501 = 18.65, so the column
+    # saturates for any healthy planner. See `trajectory_diversity_report` and build report 060.
+    diversity: dict = {}
+    if planner is not None and hasattr(planner, "sample"):
+        from latentflow.eval.metrics import N_DIVERSITY_SAMPLES, trajectory_diversity_report
+
+        t_div = time.time()
+        per_ep = []
+        div_gen = torch.Generator(device=device).manual_seed(derive_seed(args.seed, "diversity"))
+        for ep in episodes:
+            z0 = start_latents(model, np.asarray(ep.o_0)[None, :], device=device)
+            drawn = planner.sample(z0, n_samples=N_DIVERSITY_SAMPLES, generator=div_gen)
+            per_ep.append(trajectory_diversity_report(drawn.detach().cpu().numpy()))
+        diversity = {k: float(np.mean([r[k] for r in per_ep])) for k in per_ep[0]}
+        stage(f"trajectory diversity: {diversity['trajectory_diversity']:.4f} nats against a "
+              f"ceiling of {diversity['trajectory_diversity_ceiling']:.4f} "
+              f"({diversity['trajectory_diversity_distinct']:.0f}/{N_DIVERSITY_SAMPLES} prefixes "
+              f"distinct; at the ceiling in "
+              f"{diversity['trajectory_diversity_at_ceiling'] * 100:.0f}% of episodes) "
+              f"in {time.time() - t_div:.1f}s")
+
     stage("writing the result")
     # ESC-009 / instruction 015: `tau` and `R*` are the greedy oracle's, read back from the one
     # calibration record `scripts/greedy_oracle.py --pool` writes for this task. Absent it,
@@ -1955,6 +1985,7 @@ def main() -> None:
         stage(f"calibration: tau={calibration.tau!r} R*={calibration.r_star!r} "
               f"from {calibration.n_episodes} episodes of seeds {list(calibration.seeds)}")
     metrics = {
+        **diversity,
         **grn_metrics(outcome,
                       tau=None if calibration is None else calibration.tau,
                       reference_log_reward=(None if calibration is None

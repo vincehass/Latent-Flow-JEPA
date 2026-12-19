@@ -549,6 +549,46 @@ def trajectory_diversity(plans: np.ndarray, n_subactions: int = N_DIVERSITY_SUBA
     return float(-(p * np.log(p)).sum())
 
 
+def trajectory_diversity_report(plans: np.ndarray,
+                                n_subactions: int = N_DIVERSITY_SUBACTIONS) -> dict:
+    """`trajectory_diversity` plus what a reader needs to know whether it is a measurement.
+
+    **The plug-in entropy of `n` samples cannot exceed `ln(n)`**, and the appendix fixes `n` at
+    1,000, so this estimator is capped at `ln(1000) = 6.9078` nats however diverse the planner is.
+    On GRN-500 that cap bites hard: the first three sub-actions range over `501^3` values, so a
+    *uniform* policy's true entropy is `3 ln 501 = 18.65` nats and it measures 6.9078. Measured
+    over 1,000 samples at a few supports (build report 060 section 3):
+
+        true  2.08 -> 2.07   true  6.91 -> 6.31   true 13.82 -> 6.91
+        true  3.30 -> 3.28   true  8.99 -> 6.81   true 18.65 -> 6.9078
+
+    So the column tracks the truth up to about 5 nats and saturates above about 9. That is not a
+    bug and not a reason to change the metric, which is pre-registered: the column exists to catch
+    a **collapsed** planner, and a collapsed planner reads low, which is exactly the regime where
+    the estimator is accurate. What it cannot do is rank two healthy planners, and nothing in the
+    number itself says which regime it is in.
+
+    So the flag travels with the value, as E5's float32-resolution flag does for the same reason
+    (VERIFY 054 note 1): `distinct` is how many of the `n` sampled prefixes were unique, and at
+    `distinct == n` every sample was unique, the value IS `ln(n)` exactly, and it is a **lower
+    bound** rather than a measurement.
+    """
+    plans = np.asarray(plans)
+    value = trajectory_diversity(plans, n_subactions=n_subactions)
+    flat = plans.reshape(plans.shape[0], -1)[:, :n_subactions]
+    distinct = len(np.unique(flat, axis=0))
+    n = int(plans.shape[0])
+    ceiling = float(np.log(n)) if n > 0 else float("nan")
+    return {
+        "trajectory_diversity": value,
+        "trajectory_diversity_distinct": float(distinct),
+        "trajectory_diversity_ceiling": ceiling,
+        "trajectory_diversity_n_samples": float(n),
+        # Every sampled prefix unique: the estimator is censored and the value is a lower bound.
+        "trajectory_diversity_at_ceiling": float(distinct == n),
+    }
+
+
 def effective_rank(embeddings: np.ndarray) -> float:
     """appendix: "exp of the entropy of the normalised singular values of a 4096 x d batch".
 

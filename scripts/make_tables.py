@@ -82,7 +82,7 @@ METRIC_SOURCES = {
     # puts into a result record yet.
     "cjas": "M2.2 (eval.cjas exists; run.py does not record it)",
     "cipe": "M2.3 (eval.cipe exists; run.py does not record it)",
-    "trajectory_diversity": "M3.4 (eval.trajectory_diversity exists; run.py does not record it)",
+    "trajectory_diversity": "runner",
     "de_gene_f1": "M2.3 (eval.de_gene_f1 exists; run.py does not record it)",
     # Both of `tab:twoagent`'s built groups record it, each through its own samplers and its own
     # true reward -- `latentflow/eval/maze2d.py::maze_nashconv` and

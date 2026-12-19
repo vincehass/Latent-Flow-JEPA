@@ -478,7 +478,11 @@ METRIC_WRITERS = ("scripts/run.py", "latentflow/eval/episodes.py",
                   # And PushT-2's, for exactly the same reason, since item 5 built its eval module:
                   # `pusht2_metrics` and `pusht2_nashconv` name the keys and `scripts/run.py`'s
                   # PushT-2 block splats them.
-                  "latentflow/eval/pusht2.py")
+                  "latentflow/eval/pusht2.py",
+                  # And `trajectory_diversity_report`, whose returned dict names `tab:ablation`'s
+                  # Diversity key and the three flags that say whether the value is censored;
+                  # `scripts/run.py`'s GRN block splats it. Same relation again.
+                  "latentflow/eval/metrics.py")
 
 
 def test_every_column_declares_where_its_number_comes_from():
