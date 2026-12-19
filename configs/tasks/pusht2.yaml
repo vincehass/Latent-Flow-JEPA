@@ -23,6 +23,13 @@ task:
   n_val_episodes: 1000          # latentflow.data.pusht2.N_VAL_EPISODES    (D-76, NOT app:tasks)
   goal_directed_fraction: 0.5   # latentflow.data.pusht2.GOAL_DIRECTED_FRACTION (D-76, NOT
                                 # app:tasks; mirrors GRN-500's stated half-and-half)
+  symmetric: false              # E9's mirror-symmetric variant, `app:tasks`: "start states
+                                # reflected so that the two mirror-image pushing solutions have
+                                # equal value". False is `tab:twoagent`'s column and every other
+                                # PushT-2 run; E9 overrides it to true, and the record then says
+                                # `episode_set: mirror-symmetric (E9)` so no reader has to
+                                # remember the command line. The two episode sets use different
+                                # `make_rng` tags, so they are disjoint even at one eval_seed.
 
 planner:
   # As in configs/tasks/maze2d.yaml: a PushT-2 observation is a pose, not 500 genes, so D-39's

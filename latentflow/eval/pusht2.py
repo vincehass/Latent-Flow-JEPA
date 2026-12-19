@@ -134,6 +134,151 @@ def make_pusht2_episodes(env: PushT2, eval_seed: int,
     return out
 
 
+# ------------------------------------------------------------------- E9's mirror-symmetric variant
+SYMMETRIC_EPISODE_TAG = "pusht2-symmetric-episode"
+
+
+def make_pusht2_symmetric_episodes(env: PushT2, eval_seed: int,
+                                   n_episodes: int = N_EPISODES) -> list[PushT2Episode]:
+    """E9's episode set: start states reflected so the two mirror-image solutions are equally good.
+
+    `app:tasks` describes the variant as "start states reflected so that the two mirror-image
+    pushing solutions have equal value", and `PushT2.sample_symmetric_episode` builds one: the
+    block on the axis at `theta = 0`, the goal on the axis, the pushers placed symmetrically. The
+    whole configuration is then its own image under `mirror_state`, which
+    `tests/test_e9_mirror.py` checks rather than assumes.
+
+    **Its own tag**, so the symmetric set and the ordinary one are disjoint even at the same
+    `eval_seed`: `tab:twoagent`'s PushT-2 column and E9's are different experiments on the same
+    task, and an episode in both would be one the paper reports twice.
+    """
+    out = []
+    for i in range(int(n_episodes)):
+        state, goal = env.sample_symmetric_episode(make_rng(eval_seed, SYMMETRIC_EPISODE_TAG, i))
+        out.append(PushT2Episode(index=i, state=state,
+                                 goal=np.asarray(goal, dtype=float), eval_seed=eval_seed,
+                                 sigma=float(env.cfg.sigma)))
+    return out
+
+
+def mirror_grid_plan(plan) -> np.ndarray:
+    """The mirror image of a `(T, n_pushers)` GRID plan, in grid indices.
+
+    `latentflow.envs.pusht.mirror_plan` mirrors a *continuous* plan, and the pre-registered action
+    space here is the 5x5 grid, so the mirror has to be taken in index space. It is exact rather
+    than approximate because the grid's levels are symmetric about 0, so `x -> -x` maps a cell to
+    a cell: `tests/test_e9_mirror.py::test_the_grid_is_closed_under_the_mirror` checks all 25.
+    Doing it by round-tripping through `grid_index` would be a nearest-cell search that happens to
+    be exact, which is a different guarantee and one that would quietly weaken if GRID changed.
+    """
+    from ..envs.pusht import grid_action, grid_index
+
+    p = np.asarray(plan, dtype=int)
+    flat = p.reshape(-1)
+    table = np.array([grid_index(np.array([-grid_action(i)[0], grid_action(i)[1]]))
+                      for i in range(N_ACTIONS)], dtype=int)
+    out = table[flat].reshape(p.shape)
+    if out.shape[-1] == 2:
+        # The two pushers swap sides as well, exactly as `mirror_plan` does: reflecting the scene
+        # exchanges which pusher is on the left.
+        out = out[..., ::-1]
+    return out
+
+
+def symmetry_distance(plan) -> float:
+    """`app:design`'s "distance of the CEM mean from the symmetry point", for a grid plan.
+
+    **Derived, not chosen.** `prop:cem` states symmetry about a point `c` with `J(c+v) = J(c-v)`,
+    and the symmetry points of this task are the plans that are their own mirror image. Mirroring
+    is an involution and an isometry on the continuous action space, so for a plan `p` the nearest
+    self-mirror plan is the midpoint `(p + M p) / 2`, and therefore
+
+        dist(p, {q : M q = q}) = || p - (p + M p) / 2 || = || p - M p || / 2.
+
+    So the appendix's quantity is half the distance between a plan and its own mirror -- no free
+    parameter and no threshold. Measured in the CONTINUOUS action space the grid discretises,
+    via `grid_action`, because that is the space `prop:cem` argues in and in which "halfway between
+    two mirror-image elites" means anything; a difference in index space would count a one-cell
+    step and a four-cell step as equally far apart.
+
+    Returns the root-mean-square over timesteps and pushers, so plans of different horizons are
+    comparable. **0.0 means the plan IS its own mirror image** -- the pathology `prop:cem`
+    predicts for the CEM mean, not an error.
+    """
+    from ..envs.pusht import grid_action
+
+    p = np.asarray(plan, dtype=int)
+    m = mirror_grid_plan(p)
+    pa = np.stack([grid_action(int(i)) for i in p.reshape(-1)]).reshape(*p.shape, 2)
+    ma = np.stack([grid_action(int(i)) for i in m.reshape(-1)]).reshape(*p.shape, 2)
+    return float(np.sqrt(np.mean(np.sum(((pa - ma) / 2.0) ** 2, axis=-1))))
+
+
+def model_symmetry_gap(episodes, scorer, rng: np.random.Generator,
+                       n_plans: int = 32, horizon: int | None = None,
+                       n_pushers: int = 2) -> dict:
+    """How mirror-symmetric the WORLD MODEL's reward is on E9's symmetric episodes.
+
+    **This is what makes a null result for P7 interpretable, and without it the experiment cannot
+    tell its two failure modes apart.** `prop:cem` assumes the objective is mirror-symmetric about
+    a point. CEM does not optimise the simulator's reward -- it optimises `log R_hat`, the frozen
+    world model's. The *true* reward on these episodes is symmetric to about 5e-7 (build report
+    058 §3, measured against MuJoCo), but whether the *learned* reward is symmetric is an
+    empirical property of training, not something the task guarantees.
+
+    So if E9 comes back with no SR difference between the two executions, there are two readings:
+    CEM's mean execution is not actually harmed here, or the model's reward was not symmetric and
+    the mean had no symmetry point to be stuck at. The first is a result about `prop:cem`; the
+    second is a result about the world model. This function separates them, and it is cheap --
+    `n_plans` scorer calls an episode, no simulator rollouts at all.
+
+    Returns the mean and max of `|log R_hat(p) - log R_hat(M p)|` over sampled plans, beside the
+    spread of `log R_hat` itself, because a gap is only small relative to the scale of what is
+    being compared.
+    """
+    gaps, scales = [], []
+    for ep in episodes:
+        plans = rng.integers(0, N_ACTIONS,
+                             size=(int(n_plans), int(horizon or 0) or len(np.atleast_1d(ep.goal)),
+                                   int(n_pushers)))
+        mirrored = np.stack([mirror_grid_plan(p) for p in plans])
+        a = np.asarray(scorer(ep, plans), dtype=float).reshape(-1)
+        b = np.asarray(scorer(ep, mirrored), dtype=float).reshape(-1)
+        gaps.append(np.abs(a - b))
+        scales.append(np.std(a))
+    g = np.concatenate(gaps) if gaps else np.zeros(0)
+    return {
+        "model_symmetry_gap_mean": float(np.mean(g)) if g.size else float("nan"),
+        "model_symmetry_gap_max": float(np.max(g)) if g.size else float("nan"),
+        "model_log_reward_sd": float(np.mean(scales)) if scales else float("nan"),
+        # The gap as a fraction of the scale of what CEM is ranking. A gap much smaller than the
+        # spread means the model's reward IS effectively symmetric and `prop:cem`'s premise holds.
+        "model_symmetry_gap_rel": (float(np.mean(g) / np.mean(scales))
+                                   if scales and np.mean(scales) > 0 else float("nan")),
+    }
+
+
+def e9_metrics(cem_record: list[dict], suffix: str = "") -> dict:
+    """E9's own metrics from the per-episode CEM record: the symmetry distance of the mean.
+
+    Reported for the best-elite arm too, and that is the point of the comparison rather than an
+    oversight: `prop:cem` is about where the CEM *mean* sits, which is the same place whichever
+    plan is executed. The two arms differ in what they EXECUTE, so a difference in SR beside an
+    identical mean-symmetry distance is exactly the shape P7 predicts.
+    """
+    if not cem_record:
+        return {}
+    mean_d = [symmetry_distance(r["mean_plan"]) for r in cem_record]
+    elite_d = [symmetry_distance(r["best_elite"]) for r in cem_record]
+    out = {
+        "cem_mean_symmetry_distance": float(np.mean(mean_d)),
+        "cem_best_elite_symmetry_distance": float(np.mean(elite_d)),
+        "cem_mean_is_self_mirror_fraction": float(np.mean(np.asarray(mean_d) == 0.0)),
+        "cem_execution_n_episodes": len(cem_record),
+    }
+    return {f"{k}{suffix}": v for k, v in out.items()}
+
+
 def evaluate_pusht2(episodes: list[PushT2Episode],
                     plan_fn: Callable[[PushT2Episode], np.ndarray],
                     env: PushT2) -> dict:
@@ -252,11 +397,17 @@ __all__ = [
     "EPISODE_TAG",
     "N_EPISODES",
     "OBS_TAG",
+    "SYMMETRIC_EPISODE_TAG",
     "PushT2Episode",
+    "e9_metrics",
     "evaluate_pusht2",
     "make_pusht2_episodes",
+    "make_pusht2_symmetric_episodes",
+    "mirror_grid_plan",
+    "model_symmetry_gap",
     "nashconv_metrics",
     "pusht2_config_from",
     "pusht2_metrics",
     "pusht2_nashconv",
+    "symmetry_distance",
 ]

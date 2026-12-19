@@ -386,7 +386,7 @@ class _PixelPlannerEpisode:
 
 def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, horizon: int,
                  action_sizes: tuple[int, ...], tb_steps: int, rule: str, generator,
-                 chaining=None, goals=None, goal_log_r=None):
+                 chaining=None, goals=None, goal_log_r=None, cem_record=None):
     """The method's planning call, plus whatever phase-2 history it produced.
 
     Returns `(plan_fn, diag, planner, curves)`. `diag` holds only numbers, because every metric is
@@ -486,8 +486,11 @@ def make_plan_fn(method: str, model: WorldModel, cfg: dict, x_star, pool_z, hori
                          smoothing=float(m.get("smoothing", 0.1)),
                          variance_floor=float(m.get("variance_floor", 1e-3)),
                          execution="mean" if m.get("execute") == "mean" else "best_elite")
+        # `cem_record` is E9's and is None everywhere else: `cem_plan_fn` appends this episode's
+        # mean plan and best elite, which `prop:cem` is about and which were being computed and
+        # dropped. Nothing changes when it is None.
         return (cem_plan_fn(model, x_star, ccfg, generator=generator, per_gene=per_gene,
-                            goal_log_r=goal_log_r),
+                            goal_log_r=goal_log_r, cem_record=cem_record),
                 {"log_reward_per_gene": float(per_gene)}, None, {})
     if method == "lf_shoot":
         scfg = ShootingConfig(horizon=horizon, n_agents=n_agents, space="categorical",
@@ -1487,8 +1490,11 @@ def main() -> None:
             N_OPPONENTS,
         )
         from latentflow.eval.pusht2 import (
+            e9_metrics,
             evaluate_pusht2,
             make_pusht2_episodes,
+            make_pusht2_symmetric_episodes,
+            model_symmetry_gap,
             nashconv_metrics,
             pusht2_config_from,
             pusht2_metrics,
@@ -1512,7 +1518,14 @@ def main() -> None:
         else:
             episode_seed = int(cfg["eval_seed"])
             n_eval_episodes = n_episodes
-        episodes = make_pusht2_episodes(env, episode_seed, n_episodes=n_eval_episodes)
+        # E9's mirror-symmetric variant, selected by the task config rather than a flag so that a
+        # record says which episode set it was scored on without anyone having to remember the
+        # command line. The two sets have different `make_rng` tags, so they are disjoint even at
+        # the same `eval_seed`: `tab:twoagent`'s PushT-2 column and E9's are different experiments
+        # on the same task, and an episode in both would be one the paper reports twice.
+        symmetric = bool(task.get("symmetric", False))
+        episodes = ((make_pusht2_symmetric_episodes if symmetric else make_pusht2_episodes)
+                    (env, episode_seed, n_episodes=n_eval_episodes))
 
         # D-72's pool, from the TRAINING split, row for row with the start observations the goals
         # were generated beside. `PushT2EndPointDataset` sorts both by `episode_index`, so
@@ -1542,12 +1555,18 @@ def main() -> None:
         x_star_unused = np.zeros(int(model.cfg.x_dim), dtype=np.float32)
         stage(f"phase 2: {tb_steps} TB steps over {n_pool} start latents, "
               f"conditioned on {tuple(goals.shape)} goals (D-72), "
-              f"{len(_dims.action_sizes)} pusher(s)")
+              f"{len(_dims.action_sizes)} pusher(s)"
+              + (", MIRROR-SYMMETRIC episodes (E9)" if symmetric else ""))
         t_p2 = time.time()
+        # Only on the symmetric variant, and only for CEM: `app:design` measures "distance of the
+        # CEM mean from the symmetry point", which is a quantity about CEM's fitted distribution
+        # and has no counterpart for a GFlowNet policy or a shooting planner. Collecting it on
+        # every run would put a list of plans in every record for one experiment's sake.
+        cem_record: list[dict] | None = ([] if symmetric and args.method == "lf_cem" else None)
         plan_fn, phase2, planner, phase2_curves = make_plan_fn(
             args.method, model, cfg, x_star_unused, pool_z, horizon, _dims.action_sizes, tb_steps,
             args.rule, gen_plan, chaining=chaining if chaining.enabled else None,
-            goals=goals, goal_log_r=goal_log_r)
+            goals=goals, goal_log_r=goal_log_r, cem_record=cem_record)
         if chaining.enabled and bool(chaining.stop):
             stage("phase 2 stopped on signal; the next job in the chain resumes it")
             return 0
@@ -1574,6 +1593,29 @@ def main() -> None:
             stage(f"NashConv done in {time.time() - t_nash:.1f}s "
                   f"({(time.time() - t_nash) / max(1, len(episodes)):.1f}s an episode)")
 
+        # E9 only. `prop:cem` assumes the OBJECTIVE is mirror-symmetric, and CEM optimises the
+        # frozen world model's reward, not the simulator's. The true reward on these episodes is
+        # symmetric to ~5e-7; whether the learned one is, is a property of training. Without this,
+        # a null for P7 cannot be told apart from a world model that broke the symmetry, and those
+        # are different results. Cheap: scorer calls only, no simulator rollouts.
+        sym_gap: dict = {}
+        if symmetric:
+            def _scorer(ep, plans):
+                z0 = start_latents(model, np.asarray(ep.o_0)[None, :], device=device)
+                g = torch.as_tensor(np.asarray(ep.goal, dtype=np.float32),
+                                    device=device).reshape(1, -1)
+                return goal_log_r(z0, torch.as_tensor(np.asarray(plans), device=device), g
+                                  ).detach().cpu().numpy()
+
+            sym_gap = model_symmetry_gap(episodes, _scorer,
+                                         np.random.default_rng(derive_seed(args.seed, "e9sym")),
+                                         horizon=int(pcfg.horizon),
+                                         n_pushers=int(pcfg.n_pushers))
+            stage(f"model reward symmetry on E9's episodes: gap "
+                  f"{sym_gap['model_symmetry_gap_mean']:.4g} against a log-reward sd of "
+                  f"{sym_gap['model_log_reward_sd']:.4g} "
+                  f"(relative {sym_gap['model_symmetry_gap_rel']:.3g})")
+
         stage(f"evaluation done in {eval_seconds:.1f}s; timing the planning call")
         tcfg = TimingConfig(n_warmup=int(cfg["timing"]["warmup_calls"]),
                             n_calls=SMOKE["timed_calls"] if args.smoke
@@ -1587,6 +1629,8 @@ def main() -> None:
         metrics = {
             **pusht2_metrics(outcome),
             **nashconv_metrics(nash_per_episode),
+            **e9_metrics(cem_record or []),
+            **sym_gap,
             **{k: float(v) for k, v in phase2.items()},
             "phase2_seconds": phase2_seconds,
             "eval_seconds": eval_seconds,
@@ -1627,6 +1671,9 @@ def main() -> None:
                      "horizon": int(pcfg.horizon),
                      "success_radius": float(pcfg.success_radius),
                      "goal_band": [float(pcfg.goal_min), float(pcfg.goal_max)],
+                     "episode_set": "mirror-symmetric (E9)" if symmetric else "standard",
+                     "cem_execution": (str(cfg.get("method", {}).get("execute", "best_elite"))
+                                       if args.method == "lf_cem" else None),
                      "counts_decided_by": "D-76 (BUILD), not app:tasks"},
             "wm_history_tail": wm_out["history"][-5:],
         }

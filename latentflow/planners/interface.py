@@ -403,7 +403,7 @@ def gfn_plan_fn(planner: GFlowNetPlanner, model: WorldModel, x_star, rule: str =
 def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: bool = False,
                 generator: torch.Generator | None = None, per_gene: bool = False,
                 prior_fn=None, beta0: float = 0.0, beta: float = BETA_END, mask=None,
-                tilt_record=None, goal_log_r=None):
+                tilt_record=None, goal_log_r=None, cem_record=None):
     """CEM over plans, scored by the same frozen world model (`prop:cem`, E9).
 
     CEM keeps an elite *set* by rank, so `per_gene` (D-39) cannot change a single elite or a
@@ -425,6 +425,14 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
     equal treatment and the spec's own "every planner ... the same tilted objective" both read as
     `beta_end`. **This is a reading of a pre-registered sentence, not a free choice** -- see report
     045 §5; if ORCHESTRATOR rules the other way it is this default and nothing else.
+
+    **`cem_record` is E9's.** `app:design` measures "distance of the CEM mean from the symmetry
+    point" beside SR, and `CEMPlanner.plan` returns `mean_plan` and `best_elite` alongside the plan
+    it was told to execute -- but this builder returned only the plan, so the quantity E9 is about
+    was computed and thrown away. Given a list, each call appends this episode's two plans.
+    Left None -- every run but E9's -- nothing is appended and nothing else changes, which is the
+    same property `tilt_record` has and for the same reason: `tab:grn` and `tab:cipe` are already
+    measured.
     """
     freeze(model)
     log_r = model_log_reward(model, x_star, use_variance, per_gene=per_gene, mask=mask)
@@ -435,6 +443,13 @@ def cem_plan_fn(model: WorldModel, x_star, cem_cfg: CEMConfig, use_variance: boo
         scorer = _episode_scorer(log_r, goal_log_r, model, episode, z0)
         out = planner.plan(_tilt(scorer, episode, prior_fn, beta, beta0, tilt_record),
                            device=z0.device, generator=generator)
+        if cem_record is not None:
+            cem_record.append({
+                "episode": int(getattr(episode, "index", len(cem_record))),
+                "mean_plan": out["mean_plan"].detach().cpu().numpy().tolist(),
+                "best_elite": out["best_elite"].detach().cpu().numpy().tolist(),
+                "executed": str(cem_cfg.execution),
+            })
         return out["plan"].cpu().numpy()
 
     return plan_fn
