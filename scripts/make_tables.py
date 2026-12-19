@@ -80,10 +80,10 @@ METRIC_SOURCES = {
     "plan_seconds_median": "runner",
     # Pre-registered columns whose eval function exists in `latentflow/eval/` but which no runner
     # puts into a result record yet.
-    "cjas": "M2.2 (eval.cjas exists; run.py does not record it)",
-    "cipe": "M2.3 (eval.cipe exists; run.py does not record it)",
-    "trajectory_diversity": "M3.4 (eval.trajectory_diversity exists; run.py does not record it)",
-    "de_gene_f1": "M2.3 (eval.de_gene_f1 exists; run.py does not record it)",
+    "cjas": "M2.2 (eval.cjas and finite_difference_jacobian exist; D-16 settles the construction and BUDGET.md now prices it at 58.9 CPU-h for 10 seeds; the per-seed simulator Jacobian has not been generated -- report 063)",
+    "cipe": "runner",
+    "trajectory_diversity": "runner",
+    "de_gene_f1": "runner",
     # Both of `tab:twoagent`'s built groups record it, each through its own samplers and its own
     # true reward -- `latentflow/eval/maze2d.py::maze_nashconv` and
     # `latentflow/eval/pusht2.py::pusht2_nashconv` -- under `scripts/run.py --nashconv`, which
@@ -131,6 +131,15 @@ class Column:
     better: str = "up"              # "up" | "down" | "none"
     task: str | None = None         # for grouped tables, which task this column reads
     digits: int = 3
+    # Overrides `METRIC_SOURCES[metric]` for THIS column. METRIC_SOURCES is keyed by metric alone,
+    # which is right when a metric is written everywhere or nowhere -- but `optimality_gap_log` is
+    # written by the GRN runner and by no other, so one key cannot describe both. Without this the
+    # two-agent columns claimed a runner writes them, and the tooling whose whole job is to tell
+    # "not yet run" from "not yet built" reported the wrong one.
+    source: str | None = None
+
+    def owner(self) -> str:
+        return self.source or METRIC_SOURCES[self.metric]
 
     def rendered_header(self) -> str:
         arrow = {"up": r" $\uparrow$", "down": r" $\downarrow$", "none": ""}[self.better]
@@ -236,11 +245,13 @@ TAB_TWOAGENT = Table(
         # can be read as "the joint event is rare" rather than "the planner does nothing".
         Column("SR/agent", "success_rate_agent", "up", task="Maze2D-2"),
         Column("NashConv", "nashconv", "down", task="Maze2D-2"),
-        Column("Opt.\\ gap", "optimality_gap_log", "down", task="Maze2D-2"),
+        Column("Opt.\\ gap", "optimality_gap_log", "down", task="Maze2D-2",
+               source="M3.1 (R* is a maximum over ALL methods at 10x budget (app:metrics), so it is assembled after the runs; `maze_metrics` writes no per-run optimality gap)"),
         Column("Time (s)", "plan_seconds_median", "down", task="Maze2D-2"),
         Column("Success", "success_rate", "up", task="PushT-2"),
         Column("NashConv", "nashconv", "down", task="PushT-2"),
-        Column("Opt.\\ gap", "optimality_gap_log", "down", task="PushT-2"),
+        Column("Opt.\\ gap", "optimality_gap_log", "down", task="PushT-2",
+               source="M3.1 (as Maze2D-2 above: `pusht2_metrics` writes no per-run optimality gap, and `reference_plan` is a coverage device, not an oracle)"),
     ),
     rows=(
         Row("LF-GFN", "lf_gfn"),
@@ -722,7 +733,7 @@ def main() -> int:
     pending = {}
     for label in wanted:
         for col in TABLES[label].columns:
-            owner = METRIC_SOURCES[col.metric]
+            owner = col.owner()
             if owner != "runner":
                 pending.setdefault(owner, set()).add(f"{label}:{col.metric}")
     if pending:

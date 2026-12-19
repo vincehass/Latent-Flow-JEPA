@@ -245,6 +245,14 @@ def enumerated_plan(source: str, idx: int, comp, n_genes: int, horizon: int):
     Returns `None` once `idx` runs past the list, which is how a shard knows it is done.
     """
     plan = np.zeros((horizon, 1), dtype=np.int64)
+    if source == "control":
+        # The unperturbed condition: the all-no-op plan, which is what a control IS (VERIFY 024,
+        # instruction 014 section 3). `tab:cipe`'s DE-gene F1 tests both the true and the predicted
+        # population against it, so it is one condition per seed, not one per pair -- the control
+        # does not depend on which pair is being scored, and drawing a fresh one per pair would add
+        # sampling noise to the comparison rather than remove any. Action 0 is the no-op (D-35), so
+        # the zeros the plan is initialised with are already the plan.
+        return plan if idx == 0 else None
     if source == "singles":
         if idx >= n_genes:
             return None
@@ -278,6 +286,8 @@ def plans_per_seed(source: str, comp, n_genes: int, expert_fraction: float | Non
         if expert_fraction is None:
             raise ValueError("the expert's share of a seed needs expert_fraction")
         return expert_plans_per_seed(expert_fraction)
+    if source == "control":
+        return 1
     if source == "singles":
         return int(n_genes)
     if source == "held_out_pairs":
@@ -311,13 +321,17 @@ def main() -> int:
     ap.add_argument("--graph-seed", type=int, default=0, help="seed k: one fixed graph per seed")
     ap.add_argument("--n-plans", type=int, default=60, help="plans this shard rolls out")
     ap.add_argument("--n-shards", type=int, default=1)
-    ap.add_argument("--source", choices=["uniform", "expert", "held_out_pairs", "singles"],
+    ap.add_argument("--source",
+                    choices=["uniform", "expert", "held_out_pairs", "singles", "control"],
                     default="uniform",
                     help="uniform: the training stream. expert: `app:tasks`'s expert half, the "
                          "best of --shoot-k plans scored in the true simulator (instruction 015 "
                          "§5). held_out_pairs / singles: Main-2's evaluation conditions, "
                          "enumerated from --split-file rather than sampled, so every shard is "
-                         "reproducible from its index alone")
+                         "reproducible from its index alone. control: the single unperturbed "
+                         "condition (the all-no-op plan), which `tab:cipe`'s DE-gene F1 tests both "
+                         "populations against; use it with --save-cells, since the population is "
+                         "the whole point of it")
     ap.add_argument("--shoot-k", type=int, default=10,
                     help="--source expert: how many candidate plans one expert plan picks from. "
                          "One expert plan costs about k uniform rollouts, so this IS the cost "

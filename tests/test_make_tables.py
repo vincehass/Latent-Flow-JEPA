@@ -478,7 +478,11 @@ METRIC_WRITERS = ("scripts/run.py", "latentflow/eval/episodes.py",
                   # And PushT-2's, for exactly the same reason, since item 5 built its eval module:
                   # `pusht2_metrics` and `pusht2_nashconv` name the keys and `scripts/run.py`'s
                   # PushT-2 block splats them.
-                  "latentflow/eval/pusht2.py")
+                  "latentflow/eval/pusht2.py",
+                  # And `trajectory_diversity_report`, whose returned dict names `tab:ablation`'s
+                  # Diversity key and the three flags that say whether the value is censored;
+                  # `scripts/run.py`'s GRN block splats it. Same relation again.
+                  "latentflow/eval/metrics.py")
 
 
 def test_every_column_declares_where_its_number_comes_from():
@@ -551,6 +555,66 @@ def test_the_per_agent_column_declares_where_its_number_comes_from():
     phase 2. It is now a runner metric, and `test_a_metric_claimed_to_come_from_the_runner_is_one
     _the_runner_writes` checks that claim against `scripts/run.py` itself."""
     assert METRIC_SOURCES["success_rate_agent"] == "runner"
+
+
+# Which module writes a given TASK's metric names. `scripts/run.py` splats each of these into the
+# record, the way `episodes.py` relates to the GRN block. Keyed by the task string the columns use.
+TASK_WRITERS = {
+    "GRN-500": ("latentflow/eval/episodes.py", "scripts/run.py"),
+    "Maze2D-2": ("latentflow/eval/maze2d.py", "scripts/run.py"),
+    "PushT-2": ("latentflow/eval/pusht2.py", "scripts/run.py"),
+    "Pixel Push-T": ("latentflow/eval/pusht_pixel.py", "scripts/run.py"),
+}
+
+
+def _writes_key(path: Path, metric: str) -> bool:
+    """Does this module actually WRITE `metric` as a key, rather than mention it?
+
+    Comments are stripped first, and the name has to appear quoted. The first version of this
+    helper searched the raw text, and the sabotage that should have caught a missing writer passed
+    instead: `optimality_gap_log` appears in a COMMENT in `scripts/run.py` explaining why the GRN
+    path leaves it out. A substring of a comment is not a writer, and a test that accepts one
+    checks nothing.
+    """
+    src = re.sub(r"#.*", "", path.read_text())
+    return (f'"{metric}"' in src) or (f"'{metric}'" in src)
+
+
+@pytest.mark.parametrize("label", sorted(TABLES))
+def test_a_runner_column_is_written_for_ITS_OWN_task(label):
+    r"""The gap this test exists for, found while regenerating the tables (build report 059).
+
+    `METRIC_SOURCES` is keyed by metric alone, and the older test asked only whether SOME module
+    writes the key. `optimality_gap_log` is written by the GRN runner and by no other, so
+    `tab:twoagent`'s Maze2D-2 and PushT-2 columns both claimed "runner" and no runner wrote them.
+    They would have sat `\TBD` for ever while the tooling whose whole job is to tell "not yet run"
+    from "not yet built" reported the first. A column may override the metric-level source; this
+    checks that one which does NOT is written for the task it reads.
+    """
+    table = TABLES[label]
+    for col in table.columns:
+        if col.owner() != "runner":
+            continue
+        task = col.task or table.default_task
+        files = TASK_WRITERS.get(task)
+        if files is None:                     # a task with no run path yet declares its own source
+            continue
+        assert any(_writes_key(ROOT / f, col.metric) for f in files), (
+            f"{label}:{col.metric} (task {task}) is declared a runner metric, but none of {files} "
+            f"writes that key. Either the runner should write it, or the Column needs its own "
+            f"`source=` saying what is missing.")
+
+
+def test_a_column_that_overrides_its_source_says_something_specific():
+    """An override silences the pending report for that column, so it has to carry a reason."""
+    for label, table in TABLES.items():
+        for col in table.columns:
+            if col.source is None:
+                continue
+            assert len(col.source) > 30, f"{label}:{col.metric}"
+            assert col.source != "runner", (
+                f"{label}:{col.metric} overrides its source with 'runner', which claims a writer "
+                f"exists without naming one")
 
 
 def test_the_nashconv_column_says_which_groups_of_it_are_built():
