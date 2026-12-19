@@ -18,4 +18,4 @@ Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: reports/orchestrator/2026-12-18_036_instruction.md (the untested ceiling fix, report 046 §7's count, BUDGET provenance, and the renumber rule)
+Latest instruction: `reports/orchestrator/2026-12-19_037_instruction.md` (one branch per item, started from main; PR #48 replays BUILD's post-merge work)
