@@ -654,6 +654,14 @@ def main() -> None:
     ap.add_argument("--rule", default="S", choices=["S", "B"],
                     help="execution rule for the GFlowNet planners (tab:hparams)")
     ap.add_argument("--data-root", default=None)
+    # `tab:cipe`'s CIPE column (M2.3). The held-out pairs are their own enumerated stream and live
+    # in their own root: their plan indices start at 0, so a shard of them inside the training root
+    # would merge into the training stream, which is the one thing `app:tasks` forbids of them
+    # (`latentflow/data/grn.py::_check_sources` refuses it). Unset, CIPE is not recorded and the
+    # cell stays \TBD rather than taking a default.
+    ap.add_argument("--held-out-root", default=None,
+                    help="data root of this seed's `--source held_out_pairs` shards (GRN-500); "
+                         "CIPE is recorded only when it is given")
     # `tab:robust`'s two axes (D-59). Pixel Push-T only: a cell of that table is one (sigma,
     # n_demos) pair, and the demonstrations are drawn at the cell's own sigma (D-60), so the sigma
     # selects the dataset on disk rather than being applied to one shared set.
@@ -1943,6 +1951,43 @@ def main() -> None:
             flops["phase2_total"] = step * tb_steps
             flops["amortised"] = amortised_cost(flops["phase2_total"], flops["per_call"])
 
+    # `tab:cipe`'s and `tab:ablation`'s CIPE column (M2.3). `app:metrics`: "For a held-out gene
+    # pair (g,h): (1/G)||x_hat_T - x_T||_2 for the double knockout, **with the world model only
+    # (no planner)**, averaged over pairs." So this reads the enumerated evaluation set D-22's
+    # split defines -- not a slice of the training stream -- and runs the same forward path the
+    # decoder's own health check uses: `decode(rollout(encode(o_0), plan))` against the true `o_T`.
+    #
+    # The set lives in its own data root, because its plan indices start at 0 and would otherwise
+    # merge into the training stream (`latentflow/data/grn.py::_check_sources`). Absent it, the
+    # metric is left OUT rather than defaulted, and `tab:cipe`'s cell stays \TBD -- the same rule
+    # ESC-009 fixed for `tau` and `R*`, for the same reason: a default here is a silent
+    # substitution for a measurement nobody made.
+    cipe_metrics: dict = {}
+    held_out_root = args.held_out_root or os.environ.get("LF_HELD_OUT_ROOT")
+    if held_out_root:
+        from latentflow.data.grn import load_grn_eval_set
+        from latentflow.eval.metrics import cipe
+
+        t_cipe = time.time()
+        ho = load_grn_eval_set(held_out_root, args.seed)
+        x_hat, x_true = [], []
+        was_training = model.training
+        model.eval()
+        with torch.no_grad():
+            for batch in ho.iter_batches(256, shuffle=False, drop_last=False):
+                b = batch.to(device)
+                x_hat.append(model.decode(model.rollout(model.encode(b.o0),
+                                                        b.plan)).cpu().numpy())
+                x_true.append(b.xT.cpu().numpy())
+        model.train(was_training)
+        cipe_metrics = {"cipe": cipe(np.concatenate(x_hat), np.concatenate(x_true)),
+                        "cipe_n_pairs": float(len(ho.plan_index))}
+        stage(f"CIPE: {cipe_metrics['cipe']:.6g} per gene over "
+              f"{cipe_metrics['cipe_n_pairs']:.0f} held-out pairs in {time.time() - t_cipe:.1f}s")
+    else:
+        stage("CIPE: no held-out evaluation set given (--held-out-root unset); "
+              "the cell stays TBD")
+
     # `tab:ablation`'s Diversity column (M3.4). `app:metrics`: "entropy of the empirical
     # distribution of the first three sub-actions over 1,000 samples from the planner". Every row
     # of that table is an LF-GFN variant, so the 1,000 samples are ONE batched draw from the
@@ -1985,6 +2030,7 @@ def main() -> None:
         stage(f"calibration: tau={calibration.tau!r} R*={calibration.r_star!r} "
               f"from {calibration.n_episodes} episodes of seeds {list(calibration.seeds)}")
     metrics = {
+        **cipe_metrics,
         **diversity,
         **grn_metrics(outcome,
                       tau=None if calibration is None else calibration.tau,

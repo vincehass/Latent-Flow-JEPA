@@ -81,7 +81,7 @@ METRIC_SOURCES = {
     # Pre-registered columns whose eval function exists in `latentflow/eval/` but which no runner
     # puts into a result record yet.
     "cjas": "M2.2 (eval.cjas exists; run.py does not record it)",
-    "cipe": "M2.3 (eval.cipe exists; run.py does not record it)",
+    "cipe": "runner",
     "trajectory_diversity": "runner",
     "de_gene_f1": "M2.3 (eval.de_gene_f1 exists; run.py does not record it)",
     # Both of `tab:twoagent`'s built groups record it, each through its own samplers and its own

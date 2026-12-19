@@ -30,6 +30,16 @@ EXPECTED_KEYS = ("o_0", "plans", "o_T", "plan_index", "is_train")
 N_TRAIN_PLANS = 30_000           # app:tasks: "30,000 training and 5,000 validation plans"
 N_VAL_PLANS = 5_000
 
+# `scripts/gen_grn_data.py --source` writes which stream a shard came from. Two of them are the
+# training stream `app:tasks` describes; the other two ENUMERATE an evaluation set -- the split's
+# held-out pairs (Main-2 / `tab:cipe`) and the single-gene marginals -- and their plan indices
+# start at 0, so they collide with the training stream's. The generator keeps them apart by
+# writing `is_train=False`, but `load_grn_dataset` overwrites `is_train` from the plan index when
+# a compositional split is applied, which throws that protection away. So the source is checked
+# here as well: see `_check_sources`.
+TRAINING_SOURCES = ("uniform", "expert")
+EVALUATION_SOURCES = ("held_out_pairs", "singles")
+
 
 @dataclass
 class EndPointBatch:
@@ -139,6 +149,40 @@ class GRNEndPointDataset:
         return {"rho_action": actions, "rho_negatives": negatives}
 
 
+def _check_sources(sources: dict, graph_seed: int, want: str) -> list:
+    """Refuse a shard set whose sources do not all belong to `want` ("training" or a source name).
+
+    An evaluation shard dropped into a training root is absorbed silently: its plan indices start
+    at 0 like the training stream's, the stable sort interleaves them, and when a compositional
+    split is applied `load_grn_dataset` rebuilds `is_train` from the index and labels the first
+    `n_train` of the merged stream training. The held-out pairs would then be trained on -- which
+    is the one thing `app:tasks` says of them ("never appear together in training") and the premise
+    `tab:cipe` rests on. Today the mistake usually trips the "only N admissible" error first, but
+    that is an accident of the counts, not a guard.
+
+    A shard written before `plan_source` existed carries no source. Those are allowed through, as
+    `split_sha256` is, and counted in the provenance instead: refusing them would make old seeds
+    unloadable for a field they predate.
+    """
+    named = {name: src for name, src in sources.items() if src}
+    if want == "training":
+        bad = {n: s for n, s in named.items() if s not in TRAINING_SOURCES}
+        if bad:
+            raise ValueError(
+                f"seed {graph_seed}: {len(bad)} shard(s) hold plans from an evaluation source, "
+                f"not the training stream: {sorted(bad.items())[:3]}. Their plan indices start at "
+                f"0 and would be merged into the training stream. Keep each `--source` in its own "
+                f"`--data-root`, and read an evaluation set with `load_grn_eval_set`.")
+    else:
+        bad = {n: s for n, s in named.items() if s != want}
+        if bad:
+            raise ValueError(
+                f"seed {graph_seed}: asked for the {want!r} evaluation set but "
+                f"{len(bad)} shard(s) hold something else: {sorted(bad.items())[:3]}. "
+                f"An evaluation set must be generated into its own `--data-root`.")
+    return sorted(name for name, src in sources.items() if not src)
+
+
 def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train",
                      max_examples: int | None = None, split_file=None,
                      n_train: int = N_TRAIN_PLANS,
@@ -166,6 +210,7 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
     parts: dict[str, list] = {k: [] for k in EXPECTED_KEYS}
     unperturbed = None
     shard_sha: dict[str, str] = {}
+    shard_source: dict[str, str] = {}
     for path in shards:
         with np.load(path) as z:
             missing = [k for k in EXPECTED_KEYS if k not in z.files]
@@ -180,6 +225,10 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
             # are loadable -- an unfiltered shard is filtered here instead -- but which is which
             # has to reach the result record, not be inferred later (instruction 008 §4.1).
             shard_sha[path.name] = str(z["split_sha256"]) if "split_sha256" in z.files else ""
+            shard_source[path.name] = str(z["plan_source"]) if "plan_source" in z.files else ""
+    # Before anything is merged: an evaluation shard here is not a training shard with a flag on
+    # it, it is a different stream whose indices start at 0.
+    bare_source = _check_sources(shard_source, graph_seed, "training")
     joined = {k: np.concatenate(v) for k, v in parts.items()}
     order = np.argsort(joined["plan_index"], kind="stable")
     joined = {k: v[order] for k, v in joined.items()}
@@ -228,7 +277,72 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
         # named, not just counted, so a half-regenerated seed is visible in the record
         "shards_without_split_sha256_names": bare,
         "shard_split_sha256_values": sorted({sha for sha in shard_sha.values() if sha}),
+        "plan_sources": sorted({src for src in shard_source.values() if src}),
+        "shards_without_plan_source": len(bare_source),
+        "shards_without_plan_source_names": bare_source,
     }
     return GRNEndPointDataset(sel["o_0"], sel["plans"], sel["o_T"], sel["plan_index"],
                               unperturbed_profile=unperturbed, graph_seed=graph_seed,
                               split=split, provenance=provenance)
+
+
+def load_grn_eval_set(data_root: str | Path, graph_seed: int,
+                      source: str = "held_out_pairs") -> GRNEndPointDataset:
+    """Read one of the **enumerated evaluation sets** of a seed: the held-out pairs, or the singles.
+
+    These are not a split of the training stream, they are their own stream: `gen_grn_data.py
+    --source held_out_pairs` walks the split's 1,650 held-out gene pairs and writes one
+    double-knockout plan each (gene `g` at step 0, gene `h` at step 1), with the true `o_T` beside
+    it. `tab:cipe`'s CIPE column is a read-out of exactly this set and nothing else: the appendix
+    asks for "(1/G)||x_hat_T - x_T||_2 for the double knockout, with the world model only (no
+    planner), averaged over pairs".
+
+    So there is no `split` argument. The whole set is the evaluation set, and the compositional
+    split is not applied to it -- these plans are the pairs the split holds out, so filtering them
+    against it would return nothing. `_check_sources` refuses a root that holds anything else,
+    because the one way to get this wrong is to generate it into the training root.
+    """
+    if source not in EVALUATION_SOURCES:
+        raise ValueError(f"source must be one of {EVALUATION_SOURCES}, got {source!r}; the "
+                         f"training stream is read with `load_grn_dataset`")
+    root = Path(data_root) / f"seed_{graph_seed}"
+    shards = sorted(root.glob("shard_*.npz"))
+    if not shards:
+        raise FileNotFoundError(
+            f"no shards in {root}. Generate them with `python scripts/gen_grn_data.py --mode data "
+            f"--source {source} --split-file <split> --graph-seed {graph_seed} ...` "
+            f"(see docs/BUDGET.md for the cost).")
+    parts: dict[str, list] = {k: [] for k in EXPECTED_KEYS}
+    unperturbed = None
+    shard_sha: dict[str, str] = {}
+    shard_source: dict[str, str] = {}
+    for path in shards:
+        with np.load(path) as z:
+            missing = [k for k in EXPECTED_KEYS if k not in z.files]
+            if missing:
+                raise ValueError(f"{path} is missing {missing}; regenerate it")
+            for k in EXPECTED_KEYS:
+                parts[k].append(z[k])
+            if unperturbed is None and "unperturbed_profile" in z.files:
+                unperturbed = z["unperturbed_profile"]
+            shard_sha[path.name] = str(z["split_sha256"]) if "split_sha256" in z.files else ""
+            shard_source[path.name] = str(z["plan_source"]) if "plan_source" in z.files else ""
+    bare_source = _check_sources(shard_source, graph_seed, source)
+    joined = {k: np.concatenate(v) for k, v in parts.items()}
+    order = np.argsort(joined["plan_index"], kind="stable")
+    joined = {k: v[order] for k, v in joined.items()}
+    if joined["is_train"].any():
+        raise ValueError(
+            f"seed {graph_seed}: {int(joined['is_train'].sum())} of the {source!r} plans are "
+            f"flagged `is_train`. An enumerated evaluation set is never training data; the shard "
+            f"was written by something other than `gen_grn_data.py --source {source}`.")
+    provenance = {
+        "n_shards": len(shards),
+        "plan_source": source,
+        "shard_split_sha256_values": sorted({sha for sha in shard_sha.values() if sha}),
+        "shards_without_plan_source": len(bare_source),
+        "shards_without_plan_source_names": bare_source,
+    }
+    return GRNEndPointDataset(joined["o_0"], joined["plans"], joined["o_T"],
+                              joined["plan_index"], unperturbed_profile=unperturbed,
+                              graph_seed=graph_seed, split=source, provenance=provenance)

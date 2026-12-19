@@ -159,8 +159,12 @@ def test_run_py_records_every_flag_and_not_only_the_value():
 
 def test_the_diversity_keys_reach_the_record():
     """`metrics` must splat the dict; otherwise the column stays \\TBD however well it is measured."""
-    i = RUN.index("    metrics = {\n        **diversity,")
-    assert i > RUN.index("diversity: dict = {}")
+    start = RUN.index("diversity: dict = {}")
+    i = RUN.index("    metrics = {", start)
+    splat = RUN[i:RUN.index("grn_metrics", i)]
+    assert "**diversity," in splat, (
+        "the diversity dict must be splatted into `metrics`; otherwise the column stays \\TBD "
+        "however well it is measured")
 
 
 def test_a_planner_without_a_sample_method_is_skipped_not_crashed():
@@ -178,6 +182,7 @@ def test_make_tables_no_longer_calls_the_column_unwritten():
     src = (ROOT / "scripts" / "make_tables.py").read_text()
     assert '"trajectory_diversity": "runner",' in src
     assert not re.search(r'"trajectory_diversity":[^\n]*does not record', src)
-    # `cjas` and `cipe` really are still unrecorded, so their pending strings must survive: this
-    # test is about one column, not about emptying the list.
-    assert '"cjas": "M2.2' in src and '"cipe": "M2.3' in src
+    # `cjas` really is still unrecorded, so its pending string must survive: this test is about
+    # one column, not about emptying the list. (`cipe` was on this line until build report 061
+    # wired it; a test that pins a neighbouring column's state goes stale for no good reason.)
+    assert '"cjas": "M2.2' in src
