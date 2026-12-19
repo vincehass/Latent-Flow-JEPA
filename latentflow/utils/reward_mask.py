@@ -56,6 +56,13 @@ def reward_slots(task: dict) -> tuple[int, ...] | None:
                 "so it needs n_agents; the task block has none. It is set by "
                 "configs/tasks/maze2d.yaml and by the --n-agents override.")
         return tuple(range(2 * int(n_agents)))
+    if name == "pusht2":
+        # `PushT2.log_reward(state, goal)` is `-sum((state.block_pose[:2] - goal)**2)` and
+        # `PushTState.observe()` is `[x, y, cos t, sin t, vx, vy, omega, pushers...]`, so the task
+        # scores the first two of `7 + 2N` and nothing else. The pushers' own positions are NOT
+        # scored: where a pusher ends up is a means, and zeros there would ask both pushers to
+        # finish at the origin, which `success()` does not score.
+        return (0, 1)
     if name in ("grn500", "grn500_2a"):
         # The reward reads the whole expression profile, and `make_grn_target` draws one target
         # per run, so this task is outside ESC-019 altogether.

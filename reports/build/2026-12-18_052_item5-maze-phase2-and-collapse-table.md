@@ -90,6 +90,28 @@ under the episode's own noise:
 Mean start distance to goal is 3.993 cells against a tolerance of 1.0, and **no episode starts
 inside the tolerance**.
 
+> **Corrected 2026-12-18 after VERIFY report 057 §2** (instruction 036 §2: a figure that disagrees
+> with the records the report itself cites is an error in the report, not a later change of view).
+> **The demonstrator above was planned at `epsilon=0.0`, and the training data is generated at
+> `EPSILON = 0.1` (`scripts/gen_maze_data.py`, D-26).** So the top of the range is a demonstrator the
+> data does not contain. Re-measured over eight independent plan streams on the same 100 episodes:
+> at **ε = 0.1**, SR\_joint 0.000–0.030 and SR\_agent **0.060–0.125** (log-reward −27.63…−23.73); at
+> **ε = 0**, 0.010–0.040 and **0.140–0.180** (−21.70…−19.30). The single-stream 0.030 / 0.160 in the
+> table above sits in the ε = 0 band, which is what it was.
+>
+> The paragraph below said *"The committed training split agrees from the other direction: 0.007
+> joint / 0.070 per agent"*. **That clause is withdrawn — it supports the ε = 0.1 reading and
+> excludes the ε = 0 one**, which is the opposite of what it was offered for. The data is a 50/50
+> mixture of goal-directed and uniform plans, and uniform measures 0.020 per agent: 0.5 × (0.060 to
+> 0.125) + 0.5 × 0.020 = **0.040 to 0.073** at ε = 0.1 against **0.080 to 0.100** at ε = 0, and the
+> split's own 0.070 is inside the first. D-41's 0.147 is not independent support either:
+> `scripts/diagnose_maze_noise.py:78` plans at `epsilon=0.0` as well.
+>
+> Also in that paragraph: *"no episode starts inside the tolerance"* is true per **episode** (0 of
+> 100) and not per **agent slot** (1 of 200, minimum start distance 0.7286) — and the per-agent
+> column is the one this is about, so one of the no-op floor's three slots was already home at
+> `t = 0`. `docs/PAPER_TODO.md` row 62 carries the corrected form.
+
 **The demonstrator row is not news.** D-41's own row records 0.025 / 0.147 at N = 2 over 200
 diagnostic episodes; 0.030 / 0.160 here is the same thing on the episode set the table is scored on.
 The committed training split agrees from the other direction: 0.007 joint / 0.070 per agent over its

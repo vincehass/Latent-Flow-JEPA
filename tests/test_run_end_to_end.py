@@ -61,7 +61,12 @@ def run_one(method: str, data_root: Path, results_root: Path, *extra: str) -> di
 
 
 @requires_sergio
-@pytest.mark.parametrize("method", ["lf_gfn", "lf_cem", "lf_shoot"])
+# `pldm` since VERIFY report 057 note 1: the three LF methods do not cover the case the collapse
+# columns below were added for. An EXTERNAL baseline trains its own phase 1 inside a full run and
+# never appears in a `--phase1-only` sweep (D-67), which is exactly why it recorded none of the
+# three -- so a guard parametrised over LF methods alone is one word wide. VERIFY measured the cost
+# of the added case at 59 s.
+@pytest.mark.parametrize("method", ["lf_gfn", "lf_cem", "lf_shoot", "pldm"])
 def test_a_whole_run_writes_a_result_with_full_provenance(method, data_root, tmp_path):
     rec = run_one(method, data_root, tmp_path)
     assert all(f in rec for f in REQUIRED_FIELDS)

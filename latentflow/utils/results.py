@@ -109,6 +109,15 @@ def task_label(cfg: dict) -> str:
         # spells itself and which no table reads. Left alone: those records are already written,
         # they are data provenance rather than run results, and nothing aggregates them here.)
         return f"Maze2D-{int(task['n_agents'])}"
+    if name == "pusht2":
+        # The same hazard the comment above describes, and the reason it is spelled out twice:
+        # `tab:twoagent`'s second group says `task="PushT-2"` and `cell_value` looks the summary up
+        # by that string, so returning the config's own `pusht2` would leave the whole group
+        # `\TBD` however many runs had finished. Unlike Maze2D-N and GRN-500 the size is NOT in
+        # the label: `app:tasks` fixes two pushers and D-27 calibrated the friction so that one
+        # cannot succeed, so there is no pusher-count axis to keep apart -- a run at another count
+        # would be a different task (E-5), not another cell.
+        return "PushT-2"
     return name
 
 

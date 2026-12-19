@@ -115,3 +115,98 @@ def test_an_empty_split_file_is_not_silently_the_same_measurement(shard, tmp_pat
         pca_ceiling.main(["--data-root", str(shard["root"]), "--graph-seed", "0",
                           "--n-val", str(N_VAL), "--split-file", "",
                           "--results-root", str(tmp_path / "res2")])
+
+
+# --------------------------------------------------------- instruction 036 §1: the untested script
+def _stub_record(shard, cache_root: Path, key: str = "ab" + "0" * 30) -> dict:
+    """A record `decoder_ceiling.main()` will drive all the way past the loader.
+
+    Instruction 036 §1, on VERIFY report 056's sabotage: restoring the defective `load_kw` in
+    `pca_ceiling.py` fails a test, and the same sabotage in `decoder_ceiling.py` leaves every test
+    passing -- so the twelve records that were wrong belong to the script whose fix nothing checks.
+    `tests/test_decoder_ceiling.py` drives `main()` only on its exit-3 and exit-2 paths, both of
+    which return before the loader.
+
+    The two things that cost something, which VERIFY named: a record whose `config` rebuilds a real
+    architecture, and a checkpoint `load_state_dict(strict=True)` accepts. The second is free once
+    the first exists -- the model's own `state_dict()` is by construction the one it accepts.
+    """
+    cfg = {
+        "task": {"name": "grn500", "n_genes": N_GENES, "horizon": 2,
+                 "split_file": str(shard["split_file"]),
+                 "n_train_plans": N_TRAIN, "n_val_plans": N_VAL},
+        "world_model": {"dim_static": 4, "dim_int": 4, "encoder_width": 8, "predictor_width": 8,
+                        "encoder_layers": 1, "predictor_layers": 1, "info_lambda": 0.0,
+                        "decode_online_eta": 0.0},
+    }
+    return {"seed": 0, "method": "lf_gfn", "config": cfg,
+            "metrics": {"val_decoder_r2": 0.0},
+            "extra": {"world_model_cache": {"key": key, "root": str(cache_root)}}}
+
+
+def test_decoder_ceiling_scores_the_rows_the_split_holds_out(shard, tmp_path, monkeypatch):
+    r"""`decoder_ceiling.py` driven past its loader, which no test did before.
+
+    What it asserts is not the script's text but the two things a dropped split changes: the number
+    of rows scored, and whether the dataset's own provenance carries the split's sha. The record's
+    `extra.split_file` is written from the RECORD rather than from what was loaded, so it stays
+    correct under the defect and is useless as a detector -- which is part of why the defect was
+    invisible. `extra.provenance` comes from the loaded dataset and is not.
+    """
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import decoder_ceiling
+
+    key = "cd" + "1" * 30
+    cache = tmp_path / "wmcache"
+    rec = _stub_record(shard, cache, key)
+    rec_path = tmp_path / "record.json"
+    rec_path.write_text(json.dumps(rec))
+
+    import torch
+    model = decoder_ceiling.model_from_record(rec)
+    ckpt = cache / "lf" / key[:2] / f"{key}.pt"
+    ckpt.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"version": decoder_ceiling.CACHE_VERSION, "state_dict": model.state_dict()}, ckpt)
+
+    out = tmp_path / "res"
+    assert decoder_ceiling.main(["--data-root", str(shard["root"]), "--record", str(rec_path),
+                                 "--results-root", str(out)]) == 0
+    written = json.loads(next(out.rglob("*.json")).read_text())
+
+    assert written["metrics"]["n_rows"] == N_VAL, (
+        f"scored {written['metrics']['n_rows']} rows, not the split's {N_VAL}")
+    assert written["extra"]["provenance"]["split_sha256_applied"] == shard["fingerprint"], (
+        "the dataset the ceiling scored does not carry the split's sha, so the split did not reach "
+        "the loader")
+    assert written["extra"]["split_file"] == str(shard["split_file"])
+
+
+def test_a_record_with_no_split_file_is_a_different_measurement_and_says_so(shard, tmp_path):
+    """The other branch of the same `if`: a record that names no split loads the bare window, and
+    its own provenance has to say that rather than inherit the split run's."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import decoder_ceiling
+
+    key = "ef" + "2" * 30
+    cache = tmp_path / "wmcache"
+    rec = _stub_record(shard, cache, key)
+    rec["config"]["task"].pop("split_file")
+    rec_path = tmp_path / "record.json"
+    rec_path.write_text(json.dumps(rec))
+
+    import torch
+    model = decoder_ceiling.model_from_record(rec)
+    ckpt = cache / "lf" / key[:2] / f"{key}.pt"
+    ckpt.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"version": decoder_ceiling.CACHE_VERSION, "state_dict": model.state_dict()}, ckpt)
+
+    out = tmp_path / "res"
+    # On this shard the bare window is EMPTY -- `gen_grn_data.py` writes `is_train` as
+    # `plan_index < 30_000` and every plan here is below it, which
+    # `test_the_two_load_paths_do_not_agree_about_validation` measures -- so the script refuses
+    # loudly instead of scoring zero rows. That refusal IS the detector the sabotage below trips:
+    # with the split dropped, `decoder_ceiling.py` on a split record takes exactly this path.
+    with pytest.raises(ValueError, match="empty dataset has no evaluation rows"):
+        decoder_ceiling.main(["--data-root", str(shard["root"]), "--record", str(rec_path),
+                              "--results-root", str(out)])
+    assert not list(out.rglob("*.json")), "a record was written for a window with no rows"

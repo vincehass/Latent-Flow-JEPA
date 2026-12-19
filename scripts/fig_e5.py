@@ -23,7 +23,9 @@ Input JSON, which `--self-test` also generates:
                                "nashconv_by_beta": {"1": [per-seed, ...], "2": [...], ...},
                                "nashconv_annealed": [per-seed, ...],
                                "nashconv_resolution_by_beta": {"1": [per-seed entry, ...], ...},
-                               "nashconv_annealed_resolution": [per-seed entry, ...]}}}
+                               "nashconv_annealed_resolution": [per-seed entry, ...],
+                               "estimator": {"kind": "sampled", "n_opponents": 64,
+                                             "n_candidates": 200}}}}
 
 where a per-seed resolution entry is
 `{"resolution": 1.19e-07, "at_floor": true, "quanta": 4.0}`, copied from the run record.
@@ -90,6 +92,15 @@ def synthetic(n_seeds: int = 10) -> dict:
                        "nashconv_by_beta": by_beta,
                        "nashconv_annealed": (centre16
                                              + rng.normal(0, centre16 * 0.08, n_seeds)).tolist()}
+        # Which panels are exact is a fact about the TASK, not about this synthetic data, so the
+        # self-test carries it: the coordination game enumerates its four plans and the other two
+        # cannot be enumerated at all. A self-test whose panels all read as exact would draw a
+        # figure structurally unlike the real one and the caret would never be exercised.
+        if name != "Coordination game":
+            tasks[name]["estimator"] = {"kind": "sampled", "n_opponents": 64,
+                                        "n_candidates": 200,
+                                        "note": "restricted max over sampled candidates: "
+                                                "a lower bound"}
     return {"tasks": tasks, "synthetic": True}
 
 
@@ -118,9 +129,29 @@ def panel(ax, name: str, spec: dict) -> dict:
     floors = [max((e["resolution"] for e in res.get(_key(b), [])), default=0.0) for b in betas]
     at_floor = [any(e["at_floor"] for e in res.get(_key(b), [])) for b in betas]
 
+    # Whether this panel's NashConv was computed or estimated. The coordination game enumerates
+    # its 2^2 plans, so its panel is exact. Maze2D-2 and GRN-500-2A cannot be -- 5^50 joint plans
+    # an episode -- so `latentflow/eval/metrics.py::nashconv` takes a restricted max over 200
+    # sampled candidates per agent, which its own docstring calls "a lower bound on the true
+    # NashConv in the candidate dimension". Two panels of one figure then hold two different kinds
+    # of quantity and a line cannot say which.
+    #
+    # The mark is a downward caret, NOT the hollow marker the float32 flag draws, and that is
+    # deliberate: "estimated by sampling" and "at the arithmetic's resolution" are two reasons, and
+    # one marker standing for both is how they come apart (VERIFY 054 note 1 made that point about
+    # two thresholds for one question; this is the same mistake with two questions for one mark).
+    # A panel can be both: a sampled panel whose seeds also sat on the float32 floor gets the caret
+    # from here and the hollow marker below.
+    estimator = spec.get("estimator") or {}
+    sampled = str(estimator.get("kind", "exact")) == "sampled"
+
     style = series_style(0)
     ax.plot(betas, points, label=r"LF-GFN-$\otimes$", **style)
     ax.fill_between(betas, los, his, color=style["color"], alpha=0.18, linewidth=0)
+    if sampled:
+        ax.plot(betas, points, marker="v", markersize=6, linestyle="none",
+                color=style["color"], markerfacecolor=style["color"], zorder=7,
+                label="sampled: lower bound")
     if any(at_floor):
         # Drawn OVER the line, with the surface colour inside, so the marker reads as hollow
         # rather than as a second series.
@@ -160,7 +191,14 @@ def panel(ax, name: str, spec: dict) -> dict:
             "bounds": [bounds[b] for b in betas], "p4": verdict,
             # So a caller that never opens the PDF can still see which points are floors.
             "resolution": floors, "at_resolution_floor": at_floor,
-            "annealed_at_resolution_floor": anneal_at_floor}
+            "annealed_at_resolution_floor": anneal_at_floor,
+            # ...and whether this panel's `p4` verdict rests on a measurement or on a lower bound.
+            # `p4_softnash_bound_and_trend`'s rule is pre-registered and is applied unchanged; what
+            # travels here is which kind of number it was applied to, because "below the bound" is
+            # weaker evidence from a lower bound than from a measurement. See
+            # `scripts/run_e5_maze.py`'s docstring and docs/PAPER_TODO.md.
+            "estimator": str(estimator.get("kind", "exact")),
+            "estimator_detail": estimator or None}
 
 
 def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
@@ -173,7 +211,18 @@ def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
     axes[0][0].set_ylabel("NashConv")
     # One legend for the whole figure, below it: the three panels share every series, and a legend
     # inside panel 0 sat on top of that panel's bound line.
-    handles, labels = axes[0][0].get_legend_handles_labels()
+    # Collected across ALL panels, not from panel 0 alone. The sampled-estimator caret and the
+    # float32 hollow marker each appear only on the panels that earn them, so reading panel 0's
+    # handles would draw a mark on the figure that the legend never names -- which is worse than no
+    # mark at all, since the reader sees a distinction and cannot look it up. Duplicates are
+    # dropped by label, first occurrence winning, so the shared series keep panel 0's order.
+    handles, labels = [], []
+    for row in axes:
+        for ax in row:
+            for h, lab in zip(*ax.get_legend_handles_labels(), strict=True):
+                if lab not in labels:
+                    handles.append(h)
+                    labels.append(lab)
     if data.get("synthetic"):
         fig.suptitle("SYNTHETIC DATA -- not a result", color=GREY, fontsize=8, y=1.04)
     # tight_layout FIRST, then the legend: run the other way round it lays out around a legend it
@@ -184,7 +233,10 @@ def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
     written = save_figure(fig, out, formats)
     import matplotlib.pyplot as plt
     plt.close(fig)
-    return {"written": [str(p) for p in written], "panels": summary}
+    # The legend's labels travel too, for the same reason the per-panel `resolution` and
+    # `estimator` do: a caller that never opens the PDF can otherwise not tell whether a mark the
+    # figure draws is one the reader can look up.
+    return {"written": [str(p) for p in written], "panels": summary, "legend": labels}
 
 
 def main() -> int:
