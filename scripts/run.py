@@ -654,6 +654,21 @@ def main() -> None:
     ap.add_argument("--rule", default="S", choices=["S", "B"],
                     help="execution rule for the GFlowNet planners (tab:hparams)")
     ap.add_argument("--data-root", default=None)
+    # `tab:cipe`'s CIPE column (M2.3). The held-out pairs are their own enumerated stream and live
+    # in their own root: their plan indices start at 0, so a shard of them inside the training root
+    # would merge into the training stream, which is the one thing `app:tasks` forbids of them
+    # (`latentflow/data/grn.py::_check_sources` refuses it). Unset, CIPE is not recorded and the
+    # cell stays \TBD rather than taking a default.
+    # The unperturbed population `tab:cipe`'s DE-gene F1 tests both populations against: one
+    # condition per seed, from `gen_grn_data.py --source control --save-cells`. Its own root, by
+    # D-77. Unset, the F1 is not recorded and the cell stays \TBD.
+    ap.add_argument("--control-root", default=None,
+                    help="data root of this seed's `--source control --save-cells` shard "
+                         "(GRN-500); DE-gene F1 is recorded only when it and --held-out-root "
+                         "are both given")
+    ap.add_argument("--held-out-root", default=None,
+                    help="data root of this seed's `--source held_out_pairs` shards (GRN-500); "
+                         "CIPE is recorded only when it is given")
     # `tab:robust`'s two axes (D-59). Pixel Push-T only: a cell of that table is one (sigma,
     # n_demos) pair, and the demonstrations are drawn at the cell's own sigma (D-60), so the sigma
     # selects the dataset on disk rather than being applied to one shared set.
@@ -1943,6 +1958,112 @@ def main() -> None:
             flops["phase2_total"] = step * tb_steps
             flops["amortised"] = amortised_cost(flops["phase2_total"], flops["per_call"])
 
+    # `tab:cipe`'s and `tab:ablation`'s CIPE column (M2.3). `app:metrics`: "For a held-out gene
+    # pair (g,h): (1/G)||x_hat_T - x_T||_2 for the double knockout, **with the world model only
+    # (no planner)**, averaged over pairs." So this reads the enumerated evaluation set D-22's
+    # split defines -- not a slice of the training stream -- and runs the same forward path the
+    # decoder's own health check uses: `decode(rollout(encode(o_0), plan))` against the true `o_T`.
+    #
+    # The set lives in its own data root, because its plan indices start at 0 and would otherwise
+    # merge into the training stream (`latentflow/data/grn.py::_check_sources`). Absent it, the
+    # metric is left OUT rather than defaulted, and `tab:cipe`'s cell stays \TBD -- the same rule
+    # ESC-009 fixed for `tau` and `R*`, for the same reason: a default here is a silent
+    # substitution for a measurement nobody made.
+    cipe_metrics: dict = {}
+    held_out_root = args.held_out_root or os.environ.get("LF_HELD_OUT_ROOT")
+    if held_out_root:
+        from latentflow.data.grn import load_grn_eval_set
+        from latentflow.eval.metrics import cipe
+
+        t_cipe = time.time()
+        ho = load_grn_eval_set(held_out_root, args.seed)
+        x_hat, x_true = [], []
+        was_training = model.training
+        model.eval()
+        with torch.no_grad():
+            for batch in ho.iter_batches(256, shuffle=False, drop_last=False):
+                b = batch.to(device)
+                x_hat.append(model.decode(model.rollout(model.encode(b.o0),
+                                                        b.plan)).cpu().numpy())
+                x_true.append(b.xT.cpu().numpy())
+        model.train(was_training)
+        predicted = np.concatenate(x_hat)
+        cipe_metrics = {"cipe": cipe(predicted, np.concatenate(x_true)),
+                        "cipe_n_pairs": float(len(ho.plan_index))}
+        stage(f"CIPE: {cipe_metrics['cipe']:.6g} per gene over "
+              f"{cipe_metrics['cipe_n_pairs']:.0f} held-out pairs in {time.time() - t_cipe:.1f}s")
+
+        # `tab:cipe`'s DE-gene F1 column, from the SAME predicted means (D-38 option (a),
+        # instruction 013): the ground-truth set is called on the real perturbed population and
+        # only the predicted population is synthesised, identically for every method row. It needs
+        # the stored cell populations, because a Wilcoxon rank-sum test needs a sample per
+        # condition and `o_T` is a mean over D-14's 32 cells, plus the unperturbed control
+        # population both sets are tested against -- one per seed, from `--source control`.
+        #
+        # `scripts/diagnose_de_f1.py` measures what this column actually thresholds on: the
+        # predicted population is the controls shifted by a constant per gene, so the test's
+        # p-value is a deterministic function of that shift against the control spread, and a gene
+        # whose control cells are identical is called DE at any non-zero shift. That is a property
+        # of D-38's construction, not of this wiring, and it is why `--control-root` is required
+        # rather than defaulted: a control population drawn from somewhere else would change the
+        # threshold silently.
+        if args.control_root:
+            from latentflow.data.grn import load_grn_cells
+            from latentflow.eval.metrics import de_gene_f1_from_mean
+
+            t_f1 = time.time()
+            true_cells, cell_index = load_grn_cells(held_out_root, args.seed)
+            control_cells, _ = load_grn_cells(args.control_root, args.seed, source="control")
+            if not np.array_equal(cell_index, np.asarray(ho.plan_index)):
+                raise ValueError(
+                    f"seed {args.seed}: the held-out populations and the held-out end points are "
+                    f"not the same conditions in the same order "
+                    f"({len(cell_index)} vs {len(ho.plan_index)}). A prediction would be scored "
+                    f"against another pair's population.")
+            controls = control_cells[0]
+            f1s = [de_gene_f1_from_mean(predicted[i], true_cells[i], controls)
+                   for i in range(len(cell_index))]
+            cipe_metrics["de_gene_f1"] = float(np.mean(f1s))
+            cipe_metrics["de_gene_f1_n_pairs"] = float(len(f1s))
+            stage(f"DE-gene F1: {cipe_metrics['de_gene_f1']:.6g} over {len(f1s)} held-out pairs "
+                  f"against {controls.shape[0]} control cells in {time.time() - t_f1:.1f}s")
+        else:
+            stage("DE-gene F1: no control population given (--control-root unset); "
+                  "the cell stays TBD")
+    else:
+        stage("CIPE: no held-out evaluation set given (--held-out-root unset); "
+              "the cell stays TBD")
+
+    # `tab:ablation`'s Diversity column (M3.4). `app:metrics`: "entropy of the empirical
+    # distribution of the first three sub-actions over 1,000 samples from the planner". Every row
+    # of that table is an LF-GFN variant, so the 1,000 samples are ONE batched draw from the
+    # trained policy (~0.04 s), not 1,000 searches -- a CEM row would need 1,000 full searches and
+    # there is none. Per episode and then averaged, so the number is the planner's own stochasticity
+    # at a start state rather than that plus the variation between start states, which pooling
+    # across episodes would silently add.
+    #
+    # The censoring flag travels with it: a plug-in entropy of 1,000 samples cannot exceed
+    # ln(1000) = 6.9078, and GRN-500's uniform policy is at 3 ln 501 = 18.65, so the column
+    # saturates for any healthy planner. See `trajectory_diversity_report` and build report 060.
+    diversity: dict = {}
+    if planner is not None and hasattr(planner, "sample"):
+        from latentflow.eval.metrics import N_DIVERSITY_SAMPLES, trajectory_diversity_report
+
+        t_div = time.time()
+        per_ep = []
+        div_gen = torch.Generator(device=device).manual_seed(derive_seed(args.seed, "diversity"))
+        for ep in episodes:
+            z0 = start_latents(model, np.asarray(ep.o_0)[None, :], device=device)
+            drawn = planner.sample(z0, n_samples=N_DIVERSITY_SAMPLES, generator=div_gen)
+            per_ep.append(trajectory_diversity_report(drawn.detach().cpu().numpy()))
+        diversity = {k: float(np.mean([r[k] for r in per_ep])) for k in per_ep[0]}
+        stage(f"trajectory diversity: {diversity['trajectory_diversity']:.4f} nats against a "
+              f"ceiling of {diversity['trajectory_diversity_ceiling']:.4f} "
+              f"({diversity['trajectory_diversity_distinct']:.0f}/{N_DIVERSITY_SAMPLES} prefixes "
+              f"distinct; at the ceiling in "
+              f"{diversity['trajectory_diversity_at_ceiling'] * 100:.0f}% of episodes) "
+              f"in {time.time() - t_div:.1f}s")
+
     stage("writing the result")
     # ESC-009 / instruction 015: `tau` and `R*` are the greedy oracle's, read back from the one
     # calibration record `scripts/greedy_oracle.py --pool` writes for this task. Absent it,
@@ -1955,6 +2076,8 @@ def main() -> None:
         stage(f"calibration: tau={calibration.tau!r} R*={calibration.r_star!r} "
               f"from {calibration.n_episodes} episodes of seeds {list(calibration.seeds)}")
     metrics = {
+        **cipe_metrics,
+        **diversity,
         **grn_metrics(outcome,
                       tau=None if calibration is None else calibration.tau,
                       reference_log_reward=(None if calibration is None
