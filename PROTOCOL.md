@@ -59,6 +59,7 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
 5. Seeds: evaluation seeds 0–9; tuning seeds 100+j; test start states/targets from a separate evaluation seed (`eval_seed: 12345` in `configs/base.yaml`). Seeds are shared across methods (paired comparisons).
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
+8. **A figure measured off a sampled draw states its n and its spread, and names any setting of the sampler that could have been otherwise.** A mean quoted as a single value, or a demonstrator figure quoted without the noise it was planned at, is read as a constant by the next person and usually by its own author a week later. This applies to a number in a report, a docstring, a register row and the paper alike. Two measurements caused this rule and stand as its evidence in `docs/FINDINGS.md` F-13: one whose label was missing, one whose spread was.
 
 ## 6. How VERIFY signs off or rejects
 
