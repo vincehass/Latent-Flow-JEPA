@@ -38,7 +38,10 @@ N_VAL_PLANS = 5_000
 # a compositional split is applied, which throws that protection away. So the source is checked
 # here as well: see `_check_sources`.
 TRAINING_SOURCES = ("uniform", "expert")
-EVALUATION_SOURCES = ("held_out_pairs", "singles")
+# `control` is the single unperturbed condition. It is not a condition anything is *scored on*,
+# but it is enumerated, it is never training data, and it has to stay out of the training root for
+# exactly the same reason, so it is governed by the same rule (D-77).
+EVALUATION_SOURCES = ("held_out_pairs", "singles", "control")
 
 
 @dataclass
@@ -346,3 +349,46 @@ def load_grn_eval_set(data_root: str | Path, graph_seed: int,
     return GRNEndPointDataset(joined["o_0"], joined["plans"], joined["o_T"],
                               joined["plan_index"], unperturbed_profile=unperturbed,
                               graph_seed=graph_seed, split=source, provenance=provenance)
+
+
+def load_grn_cells(data_root: str | Path, graph_seed: int,
+                   source: str = "held_out_pairs") -> tuple[np.ndarray, np.ndarray]:
+    """The stored **cell populations** of an evaluation set: `(cells_T, plan_index)`.
+
+    Deliberately not part of `GRNEndPointDataset`. `app:tasks` is explicit that "only
+    `(o_0, a_{0:4}, o_5)` is stored for end-point training", and that is what the dataset class
+    carries; a 32 x 500 population per condition is an **evaluation** artifact, written only when
+    `gen_grn_data.py --save-cells` is passed. Keeping it a separate read means the training path
+    cannot accidentally grow a dependency on it, and a caller that wants populations has to say so.
+
+    `cells_T` is `(n_conditions, N_CELLS, n_genes)` -- D-14 fixes `N_CELLS = 32`, and an
+    observation is the *mean* over those cells, which is why `o_T` is a profile and this is not.
+    `tab:cipe`'s DE-gene F1 needs the populations themselves, because a Wilcoxon rank-sum test
+    needs a sample per condition and a mean cannot supply one.
+    """
+    if source not in EVALUATION_SOURCES:
+        raise ValueError(f"source must be one of {EVALUATION_SOURCES}, got {source!r}")
+    root = Path(data_root) / f"seed_{graph_seed}"
+    shards = sorted(root.glob("shard_*.npz"))
+    if not shards:
+        raise FileNotFoundError(f"no shards in {root}")
+    sources = {}
+    for path in shards:
+        with np.load(path) as z:
+            sources[path.name] = str(z["plan_source"]) if "plan_source" in z.files else ""
+    _check_sources(sources, graph_seed, source)
+    cells, index = [], []
+    for path in shards:
+        with np.load(path) as z:
+            if "cells_T" not in z.files:
+                raise ValueError(
+                    f"{path} holds no `cells_T`. The populations are written only when "
+                    f"`gen_grn_data.py` is given `--save-cells`; without them `tab:cipe`'s "
+                    f"DE-gene F1 cannot be computed, because a rank-sum test needs a sample per "
+                    f"condition and `o_T` is a mean over cells (D-14).")
+            cells.append(z["cells_T"])
+            index.append(z["plan_index"])
+    cells_T = np.concatenate(cells, axis=0)
+    plan_index = np.concatenate(index, axis=0)
+    order = np.argsort(plan_index, kind="stable")
+    return cells_T[order], plan_index[order]

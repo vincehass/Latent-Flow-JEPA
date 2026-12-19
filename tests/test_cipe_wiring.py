@@ -6,7 +6,9 @@ compositional split holds out, and `app:tasks` says of them that they "never app
 training" -- which is the premise the whole table rests on, so most of these tests are about the
 loader refusing to let an evaluation shard become training data.
 """
+import ast
 import re
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -225,5 +227,105 @@ def test_an_absent_evaluation_set_leaves_cipe_out_rather_than_defaulting():
 def test_make_tables_no_longer_calls_cipe_unwritten():
     src = (ROOT / "scripts" / "make_tables.py").read_text()
     assert '"cipe": "runner",' in src
-    # `de_gene_f1` needs cell populations and D-38's construction; it is deliberately untouched.
-    assert '"de_gene_f1": "M2.3' in src
+
+
+# --- the control condition and the DE-gene F1 column ---------------------------------------
+
+def f1_block() -> str:
+    """The DE-gene F1 branch, sliced so that it parses.
+
+    It ends at the `else:` that follows it, not inside it: a slice that runs into the else branch
+    carries a dangling `else:` at another indent and `ast.parse` refuses it.
+    """
+    start = RUN.index("if args.control_root:")
+    end = RUN.index("\n        else:", start)
+    block = RUN[start:end]
+    assert "de_gene_f1_from_mean" in block, "the block was not found"
+    return block
+
+
+def test_the_control_plan_is_all_no_ops():
+    """A control IS the unperturbed condition (VERIFY 024): action 0 is the no-op (D-35)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gen_grn", ROOT / "scripts" / "gen_grn_data.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    plan = gen.enumerated_plan("control", 0, comp=None, n_genes=40, horizon=5)
+    assert plan is not None
+    assert (plan == 0).all(), "a control that knocks anything out is not a control"
+    assert gen.enumerated_plan("control", 1, comp=None, n_genes=40, horizon=5) is None, (
+        "there is exactly one control condition per seed")
+    assert gen.plans_per_seed("control", None, 40) == 1
+
+
+def test_the_control_is_one_condition_per_seed_not_per_pair():
+    """Drawing a fresh control per pair would add sampling noise to the comparison.
+
+    Both the true and the predicted population are tested against the same controls, so the
+    control cannot depend on which pair is being scored.
+    """
+    tree = ast.parse(textwrap.dedent(f1_block()).replace(
+        "if args.control_root:", "if True:"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "de_gene_f1_from_mean"]
+    assert len(calls) == 1, "exactly one scoring call"
+    control_arg = calls[0].args[2]
+    comprehensions = [n for n in ast.walk(tree) if isinstance(n, ast.comprehension)]
+    loop_vars = {t.id for c in comprehensions for t in ast.walk(c.target)
+                 if isinstance(t, ast.Name)}
+    used = {n.id for n in ast.walk(control_arg) if isinstance(n, ast.Name)}
+    assert not (used & loop_vars), (
+        f"the control population must not depend on which pair is being scored, but the third "
+        f"argument reads {sorted(used & loop_vars)}; a fresh control per pair adds sampling noise "
+        f"to the comparison instead of removing any")
+
+
+def test_populations_are_not_part_of_the_end_point_dataset(tmp_path):
+    """`app:tasks`: "only (o_0, a_{0:4}, o_5) is stored for end-point training"."""
+    from latentflow.data.grn import GRNEndPointDataset
+
+    assert not hasattr(GRNEndPointDataset, "cells_T")
+    root = tmp_path / "ho"
+    write_shard(root / "seed_0", 3, "held_out_pairs", False)
+    ds = load_grn_eval_set(root, 0)                      # no cells written
+    assert not hasattr(ds, "cells_T")
+
+
+def test_a_shard_without_save_cells_is_refused_by_the_population_reader(tmp_path):
+    from latentflow.data.grn import load_grn_cells
+
+    root = tmp_path / "ho"
+    write_shard(root / "seed_0", 3, "held_out_pairs", False)
+    with pytest.raises(ValueError, match=r"holds no `cells_T`"):
+        load_grn_cells(root, 0)
+
+
+def test_the_population_reader_checks_the_source_before_the_cells(tmp_path):
+    """Pointed at a training root, the useful error names the source, not the missing cells."""
+    from latentflow.data.grn import load_grn_cells
+
+    root = tmp_path / "tr"
+    write_shard(root / "seed_0", 3, "uniform", True)
+    with pytest.raises(ValueError, match=r"hold something else"):
+        load_grn_cells(root, 0)
+
+
+def test_the_populations_must_be_the_same_conditions_as_the_end_points():
+    """Otherwise a prediction is scored against another pair's population, silently."""
+    block = f1_block()
+    assert "np.array_equal(cell_index" in block
+    assert "another pair's population" in block
+
+
+def test_an_absent_control_leaves_the_f1_out_rather_than_defaulting():
+    assert "de_gene_f1" in f1_block()
+    i = RUN.index("DE-gene F1: no control")
+    assert "stays TBD" in RUN[i:i + 200]
+
+
+def test_make_tables_no_longer_calls_de_gene_f1_unwritten():
+    src = (ROOT / "scripts" / "make_tables.py").read_text()
+    assert '"de_gene_f1": "runner",' in src
+    # CJAS is the one left, and it stays blocked on its call-site question.
+    assert '"cjas": "M2.2' in src

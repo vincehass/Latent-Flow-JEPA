@@ -659,6 +659,13 @@ def main() -> None:
     # would merge into the training stream, which is the one thing `app:tasks` forbids of them
     # (`latentflow/data/grn.py::_check_sources` refuses it). Unset, CIPE is not recorded and the
     # cell stays \TBD rather than taking a default.
+    # The unperturbed population `tab:cipe`'s DE-gene F1 tests both populations against: one
+    # condition per seed, from `gen_grn_data.py --source control --save-cells`. Its own root, by
+    # D-77. Unset, the F1 is not recorded and the cell stays \TBD.
+    ap.add_argument("--control-root", default=None,
+                    help="data root of this seed's `--source control --save-cells` shard "
+                         "(GRN-500); DE-gene F1 is recorded only when it and --held-out-root "
+                         "are both given")
     ap.add_argument("--held-out-root", default=None,
                     help="data root of this seed's `--source held_out_pairs` shards (GRN-500); "
                          "CIPE is recorded only when it is given")
@@ -1980,10 +1987,49 @@ def main() -> None:
                                                         b.plan)).cpu().numpy())
                 x_true.append(b.xT.cpu().numpy())
         model.train(was_training)
-        cipe_metrics = {"cipe": cipe(np.concatenate(x_hat), np.concatenate(x_true)),
+        predicted = np.concatenate(x_hat)
+        cipe_metrics = {"cipe": cipe(predicted, np.concatenate(x_true)),
                         "cipe_n_pairs": float(len(ho.plan_index))}
         stage(f"CIPE: {cipe_metrics['cipe']:.6g} per gene over "
               f"{cipe_metrics['cipe_n_pairs']:.0f} held-out pairs in {time.time() - t_cipe:.1f}s")
+
+        # `tab:cipe`'s DE-gene F1 column, from the SAME predicted means (D-38 option (a),
+        # instruction 013): the ground-truth set is called on the real perturbed population and
+        # only the predicted population is synthesised, identically for every method row. It needs
+        # the stored cell populations, because a Wilcoxon rank-sum test needs a sample per
+        # condition and `o_T` is a mean over D-14's 32 cells, plus the unperturbed control
+        # population both sets are tested against -- one per seed, from `--source control`.
+        #
+        # `scripts/diagnose_de_f1.py` measures what this column actually thresholds on: the
+        # predicted population is the controls shifted by a constant per gene, so the test's
+        # p-value is a deterministic function of that shift against the control spread, and a gene
+        # whose control cells are identical is called DE at any non-zero shift. That is a property
+        # of D-38's construction, not of this wiring, and it is why `--control-root` is required
+        # rather than defaulted: a control population drawn from somewhere else would change the
+        # threshold silently.
+        if args.control_root:
+            from latentflow.data.grn import load_grn_cells
+            from latentflow.eval.metrics import de_gene_f1_from_mean
+
+            t_f1 = time.time()
+            true_cells, cell_index = load_grn_cells(held_out_root, args.seed)
+            control_cells, _ = load_grn_cells(args.control_root, args.seed, source="control")
+            if not np.array_equal(cell_index, np.asarray(ho.plan_index)):
+                raise ValueError(
+                    f"seed {args.seed}: the held-out populations and the held-out end points are "
+                    f"not the same conditions in the same order "
+                    f"({len(cell_index)} vs {len(ho.plan_index)}). A prediction would be scored "
+                    f"against another pair's population.")
+            controls = control_cells[0]
+            f1s = [de_gene_f1_from_mean(predicted[i], true_cells[i], controls)
+                   for i in range(len(cell_index))]
+            cipe_metrics["de_gene_f1"] = float(np.mean(f1s))
+            cipe_metrics["de_gene_f1_n_pairs"] = float(len(f1s))
+            stage(f"DE-gene F1: {cipe_metrics['de_gene_f1']:.6g} over {len(f1s)} held-out pairs "
+                  f"against {controls.shape[0]} control cells in {time.time() - t_f1:.1f}s")
+        else:
+            stage("DE-gene F1: no control population given (--control-root unset); "
+                  "the cell stays TBD")
     else:
         stage("CIPE: no held-out evaluation set given (--held-out-root unset); "
               "the cell stays TBD")
