@@ -18,4 +18,4 @@ Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-19_038_instruction.md` (VERIFY 058's two required fixes; P5 approved, approvals document closed)
+Latest instruction: `reports/orchestrator/2026-12-19_039_instruction.md` (the guard is right and its reason is wrong; PROTOCOL §5.9)

@@ -156,6 +156,22 @@ Practical Fir tips: pack several small-MLP runs per GPU job when GPU utilisation
 | Splits | No held-out pair appears in the GRN training data; Perturb-seq strata are correct |
 | Stats | Already in `tests/test_stats.py`; do not weaken |
 
+### 6.1 What a test must be able to do, and what its data must be
+
+Two rules, each paid for by a cycle of VERIFY's time.
+
+1. **Every new test must be able to fail.** Delete or neuter the line it guards once, watch it fail,
+   and paste the failure in the report (instruction 031).
+2. **Ask what the fixture's data actually is, not only whether the test can fail.** A fixture can
+   fail, be deletion-checked, and still exercise a different claim than its docstring makes. The
+   instance that named this rule: `write_shard` wrote `plans=np.zeros((n, 5, 1))` — no-ops,
+   admissible under any compositional split — so a test asserting that a *held-out pair* is refused
+   passed only because its plans were not held-out pairs, and the demonstration in the report read
+   the opposite way round from the truth (instruction 039 §1-§3). Four vacuous fixtures in cycle 26
+   were the same shape.
+
+Together: the test can fail, and it fails *for the reason its name gives*.
+
 ## 7. What Vincent must supply (the plan depends on these)
 
 See `docs/DECISIONS.md` for defaults. Raise an escalation if one is missing by its date.
