@@ -80,7 +80,7 @@ METRIC_SOURCES = {
     "plan_seconds_median": "runner",
     # Pre-registered columns whose eval function exists in `latentflow/eval/` but which no runner
     # puts into a result record yet.
-    "cjas": "M2.2 (eval.cjas exists; run.py does not record it)",
+    "cjas": "M2.2 (eval.cjas and finite_difference_jacobian exist; D-16 settles the construction and BUDGET.md now prices it at 58.9 CPU-h for 10 seeds; the per-seed simulator Jacobian has not been generated -- report 063)",
     "cipe": "runner",
     "trajectory_diversity": "runner",
     "de_gene_f1": "runner",
