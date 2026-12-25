@@ -662,6 +662,10 @@ def main() -> None:
     # The unperturbed population `tab:cipe`'s DE-gene F1 tests both populations against: one
     # condition per seed, from `gen_grn_data.py --source control --save-cells`. Its own root, by
     # D-77. Unset, the F1 is not recorded and the cell stays \TBD.
+    ap.add_argument("--singles-root", default=None,
+                    help="data root holding GRN-500's `--source singles` evaluation set (one "
+                         "single knockout per gene). Enables E1's adjacency probes (P3). "
+                         "Defaults to $LF_SINGLES_ROOT. Unset, the probe cells stay TBD.")
     ap.add_argument("--control-root", default=None,
                     help="data root of this seed's `--source control --save-cells` shard "
                          "(GRN-500); DE-gene F1 is recorded only when it and --held-out-root "
@@ -2034,6 +2038,60 @@ def main() -> None:
         stage("CIPE: no held-out evaluation set given (--held-out-root unset); "
               "the cell stays TBD")
 
+    # E1's adjacency probes (M4.3, prediction P3). `app:extra`: "freeze the encoders ... fit ridge
+    # probes (regression targets: in- and out-degree of the knocked-out gene) and logistic probes
+    # (parent indicator for each candidate gene, hub status) from z_int, z_s and full z, using
+    # 5-fold cross-validation over genes".
+    #
+    # The probes run here rather than in a runner of their own because the trained model is already
+    # in hand and the frozen encoder E1 asks for is exactly this model under `no_grad`. The latent
+    # probed is the model's own predicted post-intervention latent, `rollout(encode(o_0), plan)` --
+    # the same forward path CIPE above uses, and the one the partition is about. D-79 records that
+    # choice, the out-degree definition of a hub, and the fixed probe regularisation.
+    probe_metrics: dict = {}
+    singles_root = args.singles_root or os.environ.get("LF_SINGLES_ROOT")
+    if singles_root and args.task == "grn500":
+        from latentflow.data.grn import load_grn_eval_set
+        from latentflow.eval.probes import (
+            adjacency_targets,
+            e1_probe_metrics,
+            genes_from_single_knockout_plans,
+        )
+
+        t_probe = time.time()
+        singles = load_grn_eval_set(singles_root, args.seed, source="singles")
+        z_rows, plan_rows = [], []
+        was_training = model.training
+        model.eval()
+        with torch.no_grad():
+            for batch in singles.iter_batches(256, shuffle=False, drop_last=False):
+                b = batch.to(device)
+                z_rows.append(model.rollout(model.encode(b.o0), b.plan).cpu().numpy())
+                plan_rows.append(b.plan.cpu().numpy())
+        model.train(was_training)
+
+        plans = np.concatenate(plan_rows).reshape(len(singles.plan_index), -1)
+        # The gene comes off the plan, never off the row: see
+        # `genes_from_single_knockout_plans`. `latents[g]` is then the knockout of gene g.
+        genes = genes_from_single_knockout_plans(plans, int(graph.n_genes))
+        stacked = np.concatenate(z_rows)
+        latents = np.empty_like(stacked)
+        latents[genes] = stacked
+
+        probe_metrics = e1_probe_metrics(
+            latents, int(model.cfg.dim_static), adjacency_targets(graph),
+            partition=bool(model.cfg.partition))
+        stage(f"E1 probes over {probe_metrics['probe_n_genes']:.0f} single knockouts "
+              f"({probe_metrics['probe_n_hubs']:.0f} hubs at the "
+              f"{probe_metrics['probe_hub_percentile']:.0f}th out-degree percentile): "
+              f"in-degree R2 z_int={probe_metrics['probe_in_degree_z_int_r2']:.4f} "
+              f"z_s={probe_metrics['probe_in_degree_z_s_r2']:.4f}, "
+              f"hub AUROC z_int={probe_metrics['probe_hub_z_int_auroc']:.4f} "
+              f"z_s={probe_metrics['probe_hub_z_s_auroc']:.4f} "
+              f"in {time.time() - t_probe:.1f}s")
+    elif singles_root:
+        stage(f"E1 probes: --singles-root is GRN-500's, and this run is {args.task}; skipped")
+
     # `tab:ablation`'s Diversity column (M3.4). `app:metrics`: "entropy of the empirical
     # distribution of the first three sub-actions over 1,000 samples from the planner". Every row
     # of that table is an LF-GFN variant, so the 1,000 samples are ONE batched draw from the
@@ -2077,6 +2135,7 @@ def main() -> None:
               f"from {calibration.n_episodes} episodes of seeds {list(calibration.seeds)}")
     metrics = {
         **cipe_metrics,
+        **probe_metrics,
         **diversity,
         **grn_metrics(outcome,
                       tau=None if calibration is None else calibration.tau,
