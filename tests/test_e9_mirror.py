@@ -158,6 +158,28 @@ def test_the_symmetric_set_is_nested_like_every_other():
 
 
 # ------------------------------------------------------------------ prop:cem's premise
+def test_the_model_symmetry_gap_requires_a_horizon():
+    """`horizon` has no default, because the one it used to have measured something else.
+
+    It fell back to `len(np.atleast_1d(ep.goal))` -- the goal's width, 2 -- so an omitted `horizon`
+    silently measured the premise on 2-step plans instead of the task's 16. VERIFY measured what
+    that costs: **4.58 against 2.17**, a premise check reading twice as large with nothing in the
+    output naming the plan length that produced it (instruction 038 §2). Both call sites pass it,
+    so the default was a trap for the next caller rather than a wrong number on main.
+    """
+    import inspect
+
+    sig = inspect.signature(model_symmetry_gap)
+    assert sig.parameters["horizon"].default is inspect.Parameter.empty, (
+        "horizon must have no default: a fallback here measures the premise on a plan length "
+        "nobody asked for")
+    env = PushT2()
+    eps = make_pusht2_symmetric_episodes(env, 7, 1)
+    with pytest.raises(TypeError, match=r"horizon"):
+        model_symmetry_gap(eps, lambda ep, plans: np.zeros(len(plans)),
+                           np.random.default_rng(0), n_plans=4)
+
+
 def test_the_model_symmetry_gap_is_measured_against_the_rewards_own_spread():
     """A gap is only small relative to the scale of what is being ranked."""
     env = _env()

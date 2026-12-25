@@ -214,9 +214,8 @@ def symmetry_distance(plan) -> float:
     return float(np.sqrt(np.mean(np.sum(((pa - ma) / 2.0) ** 2, axis=-1))))
 
 
-def model_symmetry_gap(episodes, scorer, rng: np.random.Generator,
-                       n_plans: int = 32, horizon: int | None = None,
-                       n_pushers: int = 2) -> dict:
+def model_symmetry_gap(episodes, scorer, rng: np.random.Generator, horizon: int,
+                       n_plans: int = 32, n_pushers: int = 2) -> dict:
     """How mirror-symmetric the WORLD MODEL's reward is on E9's symmetric episodes.
 
     **This is what makes a null result for P7 interpretable, and without it the experiment cannot
@@ -225,6 +224,22 @@ def model_symmetry_gap(episodes, scorer, rng: np.random.Generator,
     world model's. The *true* reward on these episodes is symmetric to about 5e-7 (build report
     058 §3, measured against MuJoCo), but whether the *learned* reward is symmetric is an
     empirical property of training, not something the task guarantees.
+
+    The true reward's symmetry is a **band, not a constant**, and both halves of this sentence earn
+    their place (instruction 038 §2):
+
+        mean ~1e-7 to 4e-6 by episode and draw, max ~1e-4 -- five orders below the learned reward's
+        0.77-0.88 on a smoke-budget model.
+
+    The range, because a single "5e-7" gets read as a constant: across VERIFY's two episodes the
+    means were 1.4e-7 and 3.7e-6 on the same 40-plan draw, a 26-fold spread. The ratio, because it
+    is what carries the argument -- the max of 1.3e-4 read alone looks like a problem instead of
+    the headroom it is. The conclusion does not move either way, which is why both are reported.
+
+    `horizon` is **required and has no default.** It used to fall back to
+    `len(np.atleast_1d(ep.goal))`, which silently measured the premise on plans as long as the
+    goal's width: VERIFY measured 4.58 against 2.17 that way, with nothing in the output saying
+    which plan length produced it.
 
     So if E9 comes back with no SR difference between the two executions, there are two readings:
     CEM's mean execution is not actually harmed here, or the model's reward was not symmetric and
@@ -239,8 +254,7 @@ def model_symmetry_gap(episodes, scorer, rng: np.random.Generator,
     gaps, scales = [], []
     for ep in episodes:
         plans = rng.integers(0, N_ACTIONS,
-                             size=(int(n_plans), int(horizon or 0) or len(np.atleast_1d(ep.goal)),
-                                   int(n_pushers)))
+                             size=(int(n_plans), int(horizon), int(n_pushers)))
         mirrored = np.stack([mirror_grid_plan(p) for p in plans])
         a = np.asarray(scorer(ep, plans), dtype=float).reshape(-1)
         b = np.asarray(scorer(ep, mirrored), dtype=float).reshape(-1)
