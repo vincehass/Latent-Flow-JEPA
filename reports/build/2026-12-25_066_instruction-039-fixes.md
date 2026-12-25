@@ -6,7 +6,7 @@ item: "Instruction 039 §2, §3, §6.1 — the guard was right and my reason for
 status: done
 branch: build/039-required-fixes
 pr: ""
-commit: TBD
+commit: 6cc3439
 instruction: reports/orchestrator/2026-12-19_039_instruction.md
 tests: "2063 passed, 4 deselected in 753.09s"
 fir_job_ids: []
