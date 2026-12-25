@@ -816,6 +816,12 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   ruling 002 §3, for a task reported in the text rather than as a column; Maze2D-2's NashConv costs
   ≈ 240 CPU-h for an estimator that is mostly exact zeros on that task, its baseline reward being
   dominated by `exp(−19.36) ≈ 3.9e-09` and the −1.0 collision branch (build report 053 §4).
+- **What the GRN-500-2A cut costs beyond its own row (VERIFY report 060):** GRN-500-2A is one of E5's
+  three panels, and E5 is **P4's sole experiment**, so cutting it removes **a third of P4's evidence**.
+  The cut stands on cost, and the exact coordination-game panel is unaffected, but P4's remaining
+  support is one exact panel plus Maze2D-2's, which is itself a lower bound (`PAPER_TODO` row 69) on a
+  task whose estimator is near-vacuous for the same reason the Maze2D-2 NashConv column was cut.
+  `PAPER_TODO` row 76 requires the paper to say that.
 - What it costs, honestly: four pre-registered elements go unanswered, and `tab:twoagent`'s NashConv
   column has a hole in it where Maze2D-2 should be. The two-agent *sequential-decision* claims still
   rest on measured tasks (Maze2D-N and PushT-2), and E10's question — how much the full objective buys
