@@ -6,7 +6,7 @@ item: "Instruction 040 §4.1 — the ESC-016 probe jobs: exit state and record f
 status: blocked
 branch: build/040-4-esc016-probe-status
 pr: ""
-commit: TBD
+commit: afd4d7c
 instruction: reports/orchestrator/2026-12-25_040_instruction.md
 tests: "not run — no code changed in this report"
 fir_job_ids: []
