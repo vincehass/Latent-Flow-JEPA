@@ -61,6 +61,24 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 8. **A figure measured off a sampled draw states its n and its spread, and names any setting of the sampler that could have been otherwise.** A mean quoted as a single value, or a demonstrator figure quoted without the noise it was planned at, is read as a constant by the next person and usually by its own author a week later. This applies to a number in a report, a docstring, a register row and the paper alike. Two measurements caused this rule and stand as its evidence in `docs/FINDINGS.md` F-13: one whose label was missing, one whose spread was.
 9. **Before reporting that a commit or branch is missing, fetch it by name.** A bare `git fetch` does not move remote-tracking refs, so objects on a branch this clone has never fetched are absent locally and look exactly like objects absent from the remote. `git fetch origin <ref> && git cat-file -t <sha>`, or `gh api repos/.../commits/<sha>`, settles it. Two instances in this loop stand as the evidence: a verify report's withdrawn required fix that called five resolvable commits unresolvable, and three stale-ref incidents where branch heads had moved mid-review.
+10. **A scope cut passes three tests, and the first is a citation.** Dropping a pre-registered
+    experiment is E-5 and Vincent's (section 7); recording it honestly is everyone's. For each cut:
+    (a) **the reason is citable to a committed record that predates the decision** — not asserted to
+    predate it, cited, with its date and the purpose it was written for. A reason first written down
+    in the decision row passes no test at all, however true it is. D-78's Maze2D-2 cut cites build
+    report 053 §4, on main from 19 December, written to price the column and not to cut it; the
+    citation is what lets a reader check it without trusting us. (b) **No pre-registered prediction
+    depends on it** — checkable in `docs/EXPERIMENTS.md`'s prediction column, where `—` means none.
+    D-78 failed this on GRN-500-2A, which is one of E5's three panels and so a third of P4's evidence;
+    VERIFY caught it, the cut stood on cost, and `PAPER_TODO` row 76 carries what it costs. (c) **The
+    cut's own direction is stated.** A cut that removes a place where the method shows **no** advantage
+    is evidence against selecting on favourability; a cut that removes a place where it shows a
+    **weakness** needs test (a) to carry far more weight. E10 and Maze2D-2's NashConv column were both
+    the former. None of this licenses the cut — it records what the cut is, so that §5.6 cannot
+    quietly stop holding at the one moment it matters.
+11. **Cite what resolves now.** A pointer written before the thing it points at exists — a report
+    number, a file, a section — is the same defect as a stale line number, one register up. Name the
+    finding and where it was made; the number goes in once the file is on main.
 
 ## 6. How VERIFY signs off or rejects
 
