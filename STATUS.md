@@ -1,6 +1,6 @@
 # STATUS (maintained by ORCHESTRATOR)
 
-Last updated: 2026-12-18 17:00 (Helsinki) · Deadline 2027-01-15 · Results freeze 2027-01-11 · Paper freeze 2027-01-13
+Last updated: 2026-12-25 17:40 (Helsinki) · Deadline 2027-01-15 · Results freeze 2027-01-11 · Paper freeze 2027-01-13
 
 Revised targets (instruction 017): results VERIFY-passed Sun 3 Jan · draft for Vincent 6-8 Jan · buffer 11-15 Jan.
 
@@ -15,7 +15,11 @@ Revised targets (instruction 017): results VERIFY-passed Sun 3 Jan · draft for 
 
 Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3's LF rows, E1, E2.
 
+**Scope as of 2026-12-25 (D-78, DEV-019, instruction 040):** E10, GRN-500-2A, Maze2D-2's NashConv column, E8 and E11 are **out**; PushT-2's NashConv column, E1 and E2 are **in**. Each cut is on cost against prediction coverage, never on which way a result points (`PROTOCOL.md` §5.6). Every cut is reported in the paper as not run -- `docs/PAPER_TODO.md` rows 72-75.
+
+**The loop was dark 19-25 Dec** (BUILD stopped when the Mac slept; nothing pushed since `3fd0556`). Twelve ESC-016 probe runs were queued on LUMI on 18 Dec and **whether they produced anything is unknown** -- BUILD checks exit states first.
+
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-19_039_instruction.md` (the guard is right and its reason is wrong; PROTOCOL §5.9)
+Latest instruction: `reports/orchestrator/2026-12-25_040_instruction.md` (scope cut D-78: E10, GRN-500-2A, Maze2D-2's NashConv, E8 and E11 out; nothing selected on favourability)

@@ -801,3 +801,30 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   interface and the same masked reward, so equal treatment holds. The baselines' planners take the
   goal by the same route, because a goal-conditioned LF against a goal-blind baseline would be a
   comparison of interfaces rather than of methods.
+
+## DEV-019 — four pre-registered experiments are not run, and the paper says so
+
+- What the appendix pre-registers: E10 (every end-point-trained world model repeated against the full
+  objective, across Main-1 and Main-3), GRN-500-2A as a task of `app:design`, `tab:twoagent`'s NashConv
+  column on both two-agent tasks, and E8 and E11.
+- What is done instead: **none of them is run.** E10, GRN-500-2A, Maze2D-2's NashConv column, E8 and
+  E11 are out of scope for the 15 January submission (**D-78**, Vincent 2026-12-25). PushT-2's NashConv
+  column is run.
+- Why: the 15 January deadline against a results freeze of 11 January, with the critical path
+  (a selected world model, then planners, then tables) still blocked by ESC-016. Each cut was priced:
+  E10 costs a second Main-1 and Main-3; GRN-500-2A costs 773.6 CPU-h, about 49 % of what remains under
+  ruling 002 §3, for a task reported in the text rather than as a column; Maze2D-2's NashConv costs
+  ≈ 240 CPU-h for an estimator that is mostly exact zeros on that task, its baseline reward being
+  dominated by `exp(−19.36) ≈ 3.9e-09` and the −1.0 collision branch (build report 053 §4).
+- What it costs, honestly: four pre-registered elements go unanswered, and `tab:twoagent`'s NashConv
+  column has a hole in it where Maze2D-2 should be. The two-agent *sequential-decision* claims still
+  rest on measured tasks (Maze2D-N and PushT-2), and E10's question — how much the full objective buys
+  over end-point-only training — becomes a limitation rather than a result.
+- **What it does not cost: no selection on favourability.** Nothing here is cut because of which way
+  its result points, and nothing kept because of which way it points. E10 and E8 would have been cut
+  the same way had their numbers been excellent, because neither answers a pre-registered question.
+  `PROTOCOL.md` §5.6 stands: a prediction that comes out unsupported is reported as unsupported.
+- Approved by: Vincent 2026-12-25, through ORCHESTRATOR instruction 040; D-78
+- Paper text to update: `docs/PAPER_TODO.md` — one row per cut, in the limitations text, naming the
+  experiment and the reason. A pre-registered experiment that silently disappears is the fault this
+  entry exists to prevent.
