@@ -6,7 +6,7 @@ item: "Instruction 020 item 10 (E1) — the adjacency probes, and three things t
 status: done
 branch: build/020-10-e1-adjacency-probes
 pr: ""
-commit: TBD
+commit: 04521f3
 instruction: reports/orchestrator/2026-12-16_020_instruction.md
 tests: "2092 passed, 4 deselected in 799.03s"
 fir_job_ids: []
