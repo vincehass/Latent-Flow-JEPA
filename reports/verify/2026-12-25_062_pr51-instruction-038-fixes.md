@@ -89,8 +89,9 @@ Leaving one instance of a fault standing because nobody named that instance is t
 ## 5. One thing the sweep found that is not in this PR
 
 `docs/DECISIONS.md` has **six** rows that still render with extra cells from the same fault — D-14 (9
-cells), D-30 (17), D-53 (21), D-64 (9), D-71 (13), D-73 (9), against a four-cell table of 72 correct
-rows. These were already ruled fixable as typography in cycle 29. They are out of scope for this
+cells), D-30 (17), D-53 (21), D-64 (9), D-71 (13), D-73 (9), against 72 rows at the register's own
+width. *(Corrected after filing: that table is **five** columns — ID, Decision, Needed by, Default if
+no answer, Answer — not four. Which six rows are broken does not change.)* These were already ruled fixable as typography in cycle 29. They are out of scope for this
 branch and belong on their own.
 
 **They are six and not nine.** D-38, D-39 and D-41 of that register already carry `\|` escapes and
