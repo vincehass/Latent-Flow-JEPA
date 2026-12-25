@@ -6,7 +6,7 @@ item: "Instruction 038 §2, §3, §4 — two defaults that measure the wrong thi
 status: done
 branch: build/038-required-fixes
 pr: ""
-commit: TBD
+commit: 902baf7
 instruction: reports/orchestrator/2026-12-19_038_instruction.md
 tests: "2062 passed, 4 deselected (full suite, 738.88s)"
 fir_job_ids: []
