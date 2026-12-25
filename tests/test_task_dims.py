@@ -302,3 +302,30 @@ def test_baseline_plan_fn_names_it_too():
     from latentflow.baselines import baseline_plan_fn
     with pytest.raises(TypeError, match="not the int 500"):
         baseline_plan_fn("hwm", None, None, {}, 5, 500)
+
+
+def test_pusht2s_obs_dim_is_the_length_of_observe_not_a_formula():
+    r"""The resolved width must equal `len(observe())`, because the comment says it is asked.
+
+    It used to read `PushTConfig(n_pushers=n).n_pushers * 2 + 7`: the config was asked for the
+    pusher count and the width was then *computed*, so a twelfth float in `PushTState.observe()`
+    changed nothing here and left 63 tests passing (instruction 038 §3, VERIFY 058). That is the
+    `decoder_ceiling.py` fault of cycle 28 again -- a guard whose failure nothing tests.
+
+    Asserting `== 7 + 2 * n` would reproduce the formula and so could not catch the drift it is
+    for; the only honest reference is the environment itself.
+    """
+    import numpy as np
+
+    from latentflow.envs.pusht import PushTState
+    from latentflow.utils.task_dims import task_dims
+
+    for n_pushers in (1, 2, 3):
+        probe = PushTState(block_pose=np.zeros(3), block_vel=np.zeros(3),
+                           pusher_pos=np.zeros((n_pushers, 2)),
+                           pusher_vel=np.zeros((n_pushers, 2)), steps=0)
+        dims = task_dims({"task": {"name": "pusht2", "n_pushers": n_pushers}})
+        assert dims.obs_dim == len(probe.observe()), (
+            f"n_pushers={n_pushers}: the resolver says {dims.obs_dim} and `observe()` returns "
+            f"{len(probe.observe())} floats; a mis-sized decoder trains and converges and means "
+            f"nothing")

@@ -133,7 +133,9 @@ def _pusht2(task: dict) -> TaskDims:
     Maze2D-N. Setting it to the same `7 + 2N` instead would be the same number arrived at twice,
     and `WorldModel.x_dim` would stop being a single source for it.
     """
-    from latentflow.envs.pusht import HORIZON, N_ACTIONS, N_PUSHERS, PushTConfig
+    import numpy as np
+
+    from latentflow.envs.pusht import HORIZON, N_ACTIONS, N_PUSHERS, PushTState
 
     n_pushers = int(task.get("n_pushers", N_PUSHERS))
     if n_pushers < 1:
@@ -145,8 +147,15 @@ def _pusht2(task: dict) -> TaskDims:
             f"{HORIZON} (D-27's calibrated step budget). The config mirrors the module and the "
             f"module is the source of truth; the two have drifted apart.")
     # Asked of the environment rather than computed, so a change to `observe()`'s layout is a test
-    # failure here and not a silently mis-sized decoder.
-    width = int(PushTConfig(n_pushers=n_pushers).n_pushers) * 2 + 7
+    # failure here and not a silently mis-sized decoder. This read `PushTConfig(...).n_pushers * 2
+    # + 7` until instruction 038 §3: that asked the config for the pusher count and then *computed*
+    # the width, so the comment stated a property the code did not have -- a twelfth float in
+    # `observe()` left 63 tests passing. The width now comes from `len(observe())` on a real state,
+    # which is what makes the comment true.
+    probe = PushTState(block_pose=np.zeros(3), block_vel=np.zeros(3),
+                       pusher_pos=np.zeros((n_pushers, 2)),
+                       pusher_vel=np.zeros((n_pushers, 2)), steps=0)
+    width = len(probe.observe())
     return TaskDims(
         obs_dim=width,
         horizon=horizon,

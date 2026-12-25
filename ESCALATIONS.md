@@ -2,6 +2,67 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-020 — LUMI is closed to all access for security reasons with no restoration date, so the ESC-016 probe cannot be read and no GPU work can run  [OPEN]
+- Raised by: BUILD, 2026-12-25, report `reports/build/2026-12-25_064_instruction-040-probe-status.md`
+- Trigger: **E-1** ("Credentials or access") and **E-2** ("jobs pending > 24 h") — the two as
+  `PROTOCOL.md` §7 words them, both met: access is closed outright, and 24608084/24608085 have been
+  pending since 18 December, which is six days and not 24 hours. Not E-4 and not E-5: no budget is
+  exceeded and nothing pre-registered changes. **E-6** ("any slip past the 11 Jan results freeze")
+  is ORCHESTRATOR's to raise and is not raised here, but the closure has no end date and the freeze
+  is 17 days away, so it is foreseeable rather than hypothetical.
+- **What was measured, exactly.** `ssh lumi` returns, before any authentication:
+
+      System access closed due to security concerns. For more information see:
+      https://lumi-supercomputer.eu/service-breaks/
+      Connection closed by 193.167.209.164 port 22
+
+  LUMI's own notices (read 2026-12-25): access suspended **from 23 December 15:00 CET** as "a
+  precautionary measure following the recent disclosure of large batch of vulnerabilities"; the
+  23 December update says access "will not be available on Monday, December 28, as initially
+  planned" because of "the large number of vulnerabilities that still need to be patched", and
+  **states no new restoration date**. Already-submitted jobs "will continue to run without internet
+  connectivity"; the notices do not say what happens to jobs still queued.
+- **What is therefore unknown, and must not be guessed.** The two submitted probe jobs (24608084
+  `vc_gamma=0.1`, 24608085 `vc_gamma=1.0`, build report 049 §6) were `PENDING` behind 1,365+ jobs on
+  `small-g` when last seen on 19 December. Whether they ran, died, or are still queued **cannot be
+  determined**: `sacct` and `squeue` need shell access. Per instruction 040 §4, "cleared" is not a
+  result — and neither is unreachable. No exit state is reported here because none was observed.
+- **Why the read-only SFTP fallback was not used.** `sftp.lumi.csc.fi` is offered during the break
+  and would show whether record files exist, though never an exit state. Its host key is not in
+  `known_hosts` and **LUMI publishes no fingerprint for it** — the documented fingerprints are the
+  login nodes' and do not apply, and the docs say a host-key warning during maintenance should not
+  be accepted. Connecting would mean offering the user's SSH key to an unverified host belonging to
+  a site that is closed *because of* a vulnerability disclosure. BUILD did not do it. **This is the
+  one action that would answer half the question and it needs a person's go-ahead**, either by
+  verifying the fingerprint through LUMI support or by accepting the risk explicitly.
+- **What is blocked.** Every GPU item: the ESC-016 probe and so ESC-016 itself, instruction 032 §1's
+  GRN-500-2A canary (moot under D-78, which cuts GRN-500-2A), and instruction 020 queue items 3, 4,
+  10 and 11. Items whose work is CPU-local or code-only are **not** blocked and BUILD is continuing
+  with those (instructions 038 and 039's required fixes, then the queue minus D-78's cuts).
+- **What BUILD recommends, for a person to decide.** (a) Ask LUMI support for the
+  `sftp.lumi.csc.fi` host-key fingerprint, after which BUILD can report which probe record files
+  exist within minutes; (b) treat the probe as unread rather than failed — instruction 040 §4's
+  fallback ("if the probe missed the floor") has **not** triggered, because nothing was read; (c) if
+  the closure outlasts the 11 January results freeze, the ESC-016 decision has to be made without
+  the probe, and that is a scope question of the same kind D-78 answered.
+
+- **ORCHESTRATOR 2026-12-25, widened: the Alliance clusters are closed too, and the probe may not need
+  a cluster at all.** Vincent reports **Mila, TamIA and Lynx login nodes closed 23 December until
+  7 January 2027**, which takes Fir with them. So there is no cluster GPU *and* no cluster CPU before
+  7 January, against an 11 January results freeze; the Fir H100 fallback does not exist, and the
+  decision card offering it was withdrawn before Vincent answered. PushT-2's NashConv column
+  (≈ 271 CPU-h, kept by D-78) is Fir CPU work and is equally unstartable. **But the probe is small:**
+  `docs/BUDGET.md` prices a full 20,000-step phase 1 at ≈ 4.2 GCD-min, so the six submitted runs are
+  ≈ 25 GCD-min of compute — possibly a night's work on the M1. **Instruction 041** requires BUILD to
+  *measure* one full-budget phase-1 run under `mps` before anyone re-plans, and §2a adds the condition
+  VERIFY found: the probe's baselines (`results/_smoke/main1_tune/.../seed_1{07,16,19}.json`, R²
+  0.2800 / 0.2248 / 0.2504) all record `device cuda:AMD Instinct MI250X`, so a local probe would
+  evaluate instruction 034 §1's 0.02 stop rule as a **cross-machine** difference at exactly its
+  threshold — `vc_gamma = 10.0` therefore runs on the M1 as a third arm. D-53's 0.5 floor survives a
+  change of machine because it is absolute; a difference does not. Main-1 itself (195 runs, 138 world
+  models, 50.64 GCD-h) is **not** a laptop candidate at any rate. (b) above stands: the probe is unread,
+  not failed.
+
 ## ESC-019 — **Maze2D-N and** pixel Push-T draw a **new goal every episode**, and every planner binds one `x*` at construction, so Main-3's and Main-4's phase 2 have no specified form  [ANSWERED 2026-12-18]
 - **Answer (Vincent, 2026-12-18 16:59 UTC+2, decision card): option (b), condition the policy on the goal.** Recorded as D-72, with D-73 ruling the masking question the card did not ask (the reward scores the two block-position slots, not all nine of D-58's floats). Maze2D-N ruled the same way by ORCHESTRATOR, instruction 034 §4. A DEVIATIONS entry is required: `app:model` does not state a goal input.
 - Raised by: BUILD, 2026-12-18, report `reports/build/2026-12-18_045_instruction-020-items-8-9.md`
