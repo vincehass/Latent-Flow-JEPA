@@ -46,6 +46,23 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   the closure outlasts the 11 January results freeze, the ESC-016 decision has to be made without
   the probe, and that is a scope question of the same kind D-78 answered.
 
+- **ORCHESTRATOR 2026-12-25, widened: the Alliance clusters are closed too, and the probe may not need
+  a cluster at all.** Vincent reports **Mila, TamIA and Lynx login nodes closed 23 December until
+  7 January 2027**, which takes Fir with them. So there is no cluster GPU *and* no cluster CPU before
+  7 January, against an 11 January results freeze; the Fir H100 fallback does not exist, and the
+  decision card offering it was withdrawn before Vincent answered. PushT-2's NashConv column
+  (≈ 271 CPU-h, kept by D-78) is Fir CPU work and is equally unstartable. **But the probe is small:**
+  `docs/BUDGET.md` prices a full 20,000-step phase 1 at ≈ 4.2 GCD-min, so the six submitted runs are
+  ≈ 25 GCD-min of compute — possibly a night's work on the M1. **Instruction 041** requires BUILD to
+  *measure* one full-budget phase-1 run under `mps` before anyone re-plans, and §2a adds the condition
+  VERIFY found: the probe's baselines (`results/_smoke/main1_tune/.../seed_1{07,16,19}.json`, R²
+  0.2800 / 0.2248 / 0.2504) all record `device cuda:AMD Instinct MI250X`, so a local probe would
+  evaluate instruction 034 §1's 0.02 stop rule as a **cross-machine** difference at exactly its
+  threshold — `vc_gamma = 10.0` therefore runs on the M1 as a third arm. D-53's 0.5 floor survives a
+  change of machine because it is absolute; a difference does not. Main-1 itself (195 runs, 138 world
+  models, 50.64 GCD-h) is **not** a laptop candidate at any rate. (b) above stands: the probe is unread,
+  not failed.
+
 ## ESC-019 — **Maze2D-N and** pixel Push-T draw a **new goal every episode**, and every planner binds one `x*` at construction, so Main-3's and Main-4's phase 2 have no specified form  [ANSWERED 2026-12-18]
 - **Answer (Vincent, 2026-12-18 16:59 UTC+2, decision card): option (b), condition the policy on the goal.** Recorded as D-72, with D-73 ruling the masking question the card did not ask (the reward scores the two block-position slots, not all nine of D-58's floats). Maze2D-N ruled the same way by ORCHESTRATOR, instruction 034 §4. A DEVIATIONS entry is required: `app:model` does not state a goal input.
 - Raised by: BUILD, 2026-12-18, report `reports/build/2026-12-18_045_instruction-020-items-8-9.md`
