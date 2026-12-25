@@ -2025,8 +2025,24 @@ def main() -> None:
                    for i in range(len(cell_index))]
             cipe_metrics["de_gene_f1"] = float(np.mean(f1s))
             cipe_metrics["de_gene_f1_n_pairs"] = float(len(f1s))
+            # Instruction 039 §6.1 / PROTOCOL §5.8: report the quantity that DECIDES the figure
+            # beside it. D-38 option (a) builds the predicted population as the controls shifted by
+            # a constant per gene, so the rank-sum p-value is a deterministic function of that
+            # shift against each gene's control spread -- and a gene whose cells are identical has
+            # no spread at all, so it is called DE at a predicted shift of 1e-9. The count of such
+            # genes is therefore part of reading the F1, not a diagnostic beside it.
+            # `scripts/diagnose_de_f1.py` computes the same quantity the same way.
+            spread = controls.std(axis=0, ddof=1)
+            cipe_metrics["control_spread_median"] = float(np.median(spread))
+            cipe_metrics["control_spread_min"] = float(spread.min())
+            cipe_metrics["n_genes_with_no_control_spread"] = float((spread <= 0.0).sum())
+            cipe_metrics["n_genes_scored"] = float(spread.size)
             stage(f"DE-gene F1: {cipe_metrics['de_gene_f1']:.6g} over {len(f1s)} held-out pairs "
-                  f"against {controls.shape[0]} control cells in {time.time() - t_f1:.1f}s")
+                  f"against {controls.shape[0]} control cells; "
+                  f"{cipe_metrics['n_genes_with_no_control_spread']:.0f} of "
+                  f"{cipe_metrics['n_genes_scored']:.0f} genes have NO control spread and are "
+                  f"called DE at any non-zero shift (median spread "
+                  f"{cipe_metrics['control_spread_median']:.4g}) in {time.time() - t_f1:.1f}s")
         else:
             stage("DE-gene F1: no control population given (--control-root unset); "
                   "the cell stays TBD")

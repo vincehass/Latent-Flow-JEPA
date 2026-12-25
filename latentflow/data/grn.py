@@ -158,10 +158,26 @@ def _check_sources(sources: dict, graph_seed: int, want: str) -> list:
     An evaluation shard dropped into a training root is absorbed silently: its plan indices start
     at 0 like the training stream's, the stable sort interleaves them, and when a compositional
     split is applied `load_grn_dataset` rebuilds `is_train` from the index and labels the first
-    `n_train` of the merged stream training. The held-out pairs would then be trained on -- which
-    is the one thing `app:tasks` says of them ("never appear together in training") and the premise
-    `tab:cipe` rests on. Today the mistake usually trips the "only N admissible" error first, but
-    that is an accident of the counts, not a guard.
+    `n_train` of the merged stream training.
+
+    **Which sources that actually reaches is the point, and it is not the obvious one.**
+    `load_grn_dataset` applies `comp.plans_are_training` and drops the inadmissible rows *before*
+    it rebuilds `is_train`. A `held_out_pairs` plan contains a held-out pair by construction, so it
+    is dropped by that filter and never reaches the training stream at all -- **the admissibility
+    filter is what protects the held-out pairs, not this check and not the counts.** The "only N
+    admissible" error that shows up when someone merges the sets is the loud symptom of 1,650 plans
+    being dropped, not the thing standing in the way.
+
+    What this check is really for is the two evaluation sources whose plans are **admissible under
+    any split**: `singles` (one knockout) and `control` (none). Those survive the filter, take
+    training slots at counts the root comfortably satisfies, and raise no error anywhere. Measured
+    on a 40-gene split with 60 held-out pairs, 40 uniform plans plus a 20-plan evaluation shard at
+    `n_train=30`: `held_out_pairs` 0 of 20, **`singles` 20 of 20, `control` 1 of 1** (instruction
+    039 §1, reproduced in build report 066).
+
+    So the guard is correct and its original stated reason was not. Training on `singles` would
+    still corrupt Main-2's single-gene marginals, and on `control` the unperturbed condition
+    `tab:cipe`'s DE-gene F1 tests everything against.
 
     A shard written before `plan_source` existed carries no source. Those are allowed through, as
     `split_sha256` is, and counted in the provenance instead: refusing them would make old seeds
