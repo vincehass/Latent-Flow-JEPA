@@ -22,4 +22,4 @@ Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-25_040_instruction.md` (scope cut D-78: E10, GRN-500-2A, Maze2D-2's NashConv, E8 and E11 out; nothing selected on favourability)
+Latest instruction: `reports/orchestrator/2026-12-25_041_instruction.md` (both clusters closed to 7 Jan at the earliest; measure the M1 phase-1 rate before any replan)
