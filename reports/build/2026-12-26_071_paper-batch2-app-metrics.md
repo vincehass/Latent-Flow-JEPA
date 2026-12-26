@@ -6,7 +6,7 @@ item: "Instruction 042 §3, batch 2 — `app:metrics` and the E5/E9 prediction t
 status: done
 branch: build/042-paper-batches
 pr: ""
-commit: ""
+commit: 55949ac
 instruction: reports/orchestrator/2026-12-25_042_instruction.md
 tests: "not run — no repo source changed on this branch; the paper checker's sabotages are in report 070 §3"
 fir_job_ids: []
