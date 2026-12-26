@@ -14,12 +14,23 @@ VERIFY's line and its three instances, written up here on their ask. **All three
 all in instruction 054, all found by VERIFY opening the thing I cited. I found none of them, because
 each time I checked what I was asserting and not where I said it came from.
 
-## 2. Why this one is different from items 12–17
+## 2. Where this one sits
 
-Every other fault those items record is **a check narrower than the property it is named for**. This
-one has the check right and the **address** wrong, and that makes it the only class on the list that
+The check is right and the **address** is wrong, which makes it the only class on the list that
 **review cannot catch by reading** — the reader checks the sentence, agrees with it, and never opens
 the document named beside it. Reading is what confirms it.
+
+**The first draft positioned it by contrast and got the contrast wrong** (VERIFY 079's required fix).
+It said every other fault in items 12–17 is a check narrower than its name. Only **13, 15 and 16** are
+that family: 12 is a figure recalled rather than copied, 14 is a register row read as evidence about
+its own blocker, 17 is an idiom verified in the wrong shell. VERIFY's own sentence had been scoped to
+*this cycle's* faults, which were all test faults; I widened it to an item range and made it untrue —
+**item 16's shape, one register over, inside the item about pointers.**
+
+What is underneath it is better than the sentence it replaces. **Item 14 is 18's nearest relative and
+arguably its special case**: "check the register that owns the blocker, never the row citing it" is
+follow the pointer, with a blocker citation as the pointer. So 18's claim is not that it is unlike
+12–17 — it is that **14 generalises**.
 
 The three, each one index from the right answer and each attached to a claim that was true:
 
@@ -35,6 +46,15 @@ The three, each one index from the right answer and each attached to a claim tha
   so the wrong decision would have travelled.
 
 Each cost one grep. **Nobody spends the grep, because the claim reads true.**
+
+## 2a. And item 16 bites on item 18
+
+Generalising 14 into 18 is exactly the move item 16 is about, so 18 has to name what 14 asserted that
+18 must still assert. **14's specific teeth:** a row's own claim about its blocker is not evidence
+about the blocker, and the register *owning* it is where to look. Follow the pointer alone would let a
+reader open the citing row, find the blocker named there, and **stop one document short** — which is
+`PAPER_TODO` row 7 precisely, answered two weeks earlier as D-30 in a file nobody opened. The item now
+says it subsumes 14's mechanism and that 14 keeps its own instance.
 
 ## 3. The asymmetry, which is what makes it a rule rather than a habit
 

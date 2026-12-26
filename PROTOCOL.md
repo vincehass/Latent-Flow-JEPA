@@ -182,9 +182,21 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
 18. **Follow the pointer, do not read it.** VERIFY's line and its three instances; ORCHESTRATOR wrote
     the item, having written all three. **A wrong pointer to a correct claim is the only class of
     fault review cannot catch by reading, because reading is what confirms it** — the reader checks
-    the sentence, agrees with it, and never opens the document named beside it. Every other fault in
-    items 12–17 is a check narrower than its name. This one has the check right and the **address**
-    wrong.
+    the sentence, agrees with it, and never opens the document named beside it. The check is right
+    and the **address** is wrong.
+
+    **Item 14 is this item's special case, not its contrast** (VERIFY 079's required fix; the first
+    draft said every other fault in items 12–17 was a check narrower than its name, which is true only
+    of 13, 15 and 16). "Check the register that owns the blocker, never the row citing it" *is* follow
+    the pointer, with a blocker citation as the pointer. So 18's novelty is not that it differs from
+    what came before — **it is that 14 generalises**, and the generalisation is the part review cannot
+    catch by reading.
+
+    **18 does not replace 14, and 14 keeps its own instance.** Item 16 applies here, to this item: 14's
+    specific teeth are that *a row's own claim about its blocker is not evidence about the blocker*,
+    and that *the register owning it is where to look*. Follow the pointer alone would let a reader
+    open the citing row, find the blocker named there, and stop **one document short** — which is
+    exactly `PAPER_TODO` row 7, answered two weeks earlier in a file nobody opened.
 
     The three, all in instruction 054, all found by opening the thing cited:
 
