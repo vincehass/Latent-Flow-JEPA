@@ -22,4 +22,4 @@ Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-26_043_instruction.md` (ORCHESTRATOR takes the repo-side queue; BUILD keeps the paper and the M1)
+Latest instruction: `reports/orchestrator/2026-12-26_045_instruction.md` (generate seed 100's dataset, then run the nine-run probe, without stopping)
