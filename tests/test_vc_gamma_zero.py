@@ -61,12 +61,28 @@ def test_the_objective_at_gamma_zero_cannot_see_the_vc_term(monkeypatch):
     assert "vc" not in logs
 
 
-def test_gamma_zero_is_bit_identical_to_the_same_objective_without_the_term():
-    """Not `allclose`: the same float, from two models holding the same weights."""
-    model, batch = _model(0.0, seed=3)
+@pytest.mark.parametrize("seed", range(6))
+def test_the_total_at_gamma_zero_is_exactly_its_two_remaining_terms(seed):
+    """The total carries the end-point and decoder terms and nothing else, to the bit.
+
+    Recomputed in torch rather than from `logs`. An earlier version of this test summed the two
+    logged values and compared with `rel=1e-6`, and **the tolerance was load-bearing**: `logs`
+    holds float32 terms rounded to python floats, so that sum sits 2-5e-7 from the total on every
+    seed here. A tolerance that wide also admits the term the test exists to exclude, which is why
+    it passed with the guard reverted -- it was a tolerance test wearing an identity test's name.
+    """
+    model, batch = _model(0.0, seed=seed)
     total, logs = model.loss(batch)
-    hand = logs["end_point"] + model.cfg.decoder_weight_eta * logs["decoder"]
-    assert float(total.detach()) == pytest.approx(hand, abs=0.0, rel=1e-6)
+
+    z0 = model.encode(batch["o0"])
+    end_point = ((model.rollout(z0, batch["plan"]) - model.target_encode(batch["oT"])) ** 2
+                 ).sum(dim=-1).mean()
+    decoder = ((model.decode(model.target_encode(batch["oT"])) - batch["xT"]) ** 2
+               ).sum(dim=-1).mean()
+
+    assert torch.equal(total.detach(),
+                       (end_point + model.cfg.decoder_weight_eta * decoder).detach())
+    assert "vc" not in logs
 
 
 def test_a_non_zero_gamma_still_adds_gamma_times_the_term(monkeypatch):

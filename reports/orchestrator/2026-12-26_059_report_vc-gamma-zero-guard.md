@@ -58,8 +58,23 @@ up. Instruction 058 stated the NaN implication and then withdrew it in the text;
 its own first. Neither of us should restate it, and the comment on main now says so, so a reader
 meeting the guard meets the correct reason rather than the dramatic one.
 
-What stands is exactly the two reasons `decode_online_eta` already gives: **bit-identity at the zero
-value**, and **not building a graph through the encoder for a term multiplied by nothing**.
+**And the withdrawal reaches further than I saw.** VERIFY's review of this PR took the next step:
+if `vc` is always finite, then **bit-identity cannot bind either**, because `0.0 * vc` is positive zero
+and `x + 0.0` is `x` to the bit. Measured — `torch.equal(total, end_point + eta*decoder)` holds **with
+the guard reverted**, on every seed. So of the two reasons `decode_online_eta`'s guard records, only
+one applies to this term:
+
+- **Binds: cost and graph membership.** `0.0 * vc` computes `vc_loss` and keeps it an ancestor of
+  `total`, so the backward pass runs through the encoder to reach a term contributing nothing.
+- **Does not bind: bit-identity.** It fails only for a non-finite term, and that is the case both of
+  us withdrew.
+
+This is the same withdrawal one step on, and I stopped one step short of it: I withdrew the claim that
+`0.0 * vc` could be NaN, then kept citing a reason that only a possible NaN could have justified.
+**A reason surviving the retraction of its premise is the quiet half of a withdrawal** — the loud half
+is the claim, and removing that leaves the argument still standing on the same ground. The consequence
+is concrete and not cosmetic: **no value-level test can separate the two forms**, so a test that looks
+like it does is measuring something else, which is §6's fix two.
 
 ## 4. The scope claim, and the check that contradicted my first version of it
 
@@ -73,9 +88,24 @@ The claim survives in a narrower and checkable form. **All five baselines overri
 (`baselines/pldm.py:237`, `dino_wm.py:146`, `latdiff.py:228`, `hwm.py:193`, `sigreg.py:109`), and
 `grep -rn "super().loss\|WorldModel.loss"` over `latentflow/` and `scripts/` returns **three
 docstring mentions and no call**. So on those paths `vc_gamma` is recorded from the shared
-`world_model:` block and never read. Every record that runs *this* function carries 0.1 or 1.0.
-**No committed number moves** — but the sentence that gets that right is six times longer than the
-one I first wrote, and the short one would have read as verified.
+`world_model:` block and never read.
+
+**And the repaired sentence was itself short by a third**, which VERIFY caught by cross-tabulating
+rather than spot-checking. I wrote that the loss-running records "carry 0.1 or 1.0"; the full
+tabulation is
+
+```
+0.0  16   pldm 7, hwm 4, latdiff 3, sigreg_wm 2          <- all override loss
+0.1  39   world_model 12, lf_shoot 11, lf_gfn 4, lf_gfn_product 4, lf_joint 4, lf_cem 4
+1.0  38   lf_gfn 13, lf_cem 9, world_model 11, lf_joint 2, lf_shoot 2, lf_gfn_product 1
+10.0 38   world_model 26, decoder_ceiling 12             <- both run this function
+```
+
+**No committed number moves** — the conclusion never moved — but I had sampled the `lf_*` records,
+found 0.1 and 1.0, and written the enumeration as if it were exhaustive. **A register row is where an
+incomplete enumeration gets cited as complete**, which is VERIFY's reason for making it a required fix
+rather than a note, and the right one: nobody re-derives a count from a row that states one. The
+correct sentence is six times longer than my first and still shorter than the check that produced it.
 
 The shape is the one instruction 058 was corrected for in two places: **I asserted a property of the
 runs from the artefact that declares the objective, where the question was what the records say.**
@@ -106,11 +136,24 @@ configuration that merely looks right:
 | `..._not_computed_at_gamma_zero` | `vc_loss` receives **no call**, recorded at the callee | S2 |
 | `..._computed_at_a_non_zero_gamma` | one call at gamma = 0.25 — the guard did not switch the term off everywhere | S3 |
 | `..._cannot_see_the_vc_term` | `vc_loss` monkeypatched to NaN, `total` stays finite, no `vc` key | S1, S3 |
-| `..._bit_identical_...` | `total` equals `end_point + eta*decoder` to the float | S1 |
+| `..._is_exactly_its_two_remaining_terms` (6 seeds) | `total` equals the two terms recomputed in torch, `torch.equal`, and no `vc` key | S1 — **by the key, not by the equality** |
 | `..._still_adds_gamma_times_the_term` | at gamma = 0.5 with `vc_loss` pinned to 7.0, `total` carries `0.5*7.0` and `logs["vc"] == 7.0` | S3 |
 | `..._puts_the_vc_term_in_no_graph_at_all` | the leaf `vc_loss` returns is reported **unused** by autograd | S1, S2, S3 |
 
-The last one is the only one that can distinguish the two claims, and it took two attempts. **A
+**Fix two, and what it leaves standing.** The row above replaces
+`test_gamma_zero_is_bit_identical_to_the_same_objective_without_the_term`, which **could not fail for
+the reason its name gave**. It summed the two *logged* values — float32 terms rounded to python floats
+— and compared at `rel=1e-6`, and the tolerance was load-bearing: the gap is **2.4e-7 to 4.8e-7 on
+every seed**, and a tolerance that wide also admits the term the test exists to exclude. It passed
+with the guard reverted. Recomputing in torch makes the equality exact on all six seeds.
+
+**But it still cannot catch the revert by its equality, and §3 says why it never could:** with the
+guard reverted, `torch.equal` is `True`. I checked which assertion fires, because a test failing for
+the wrong reason is how the first version got written — it is the `"vc" not in logs` line, every time.
+So the equality's job is that **no third term is in the total**, and the separation of the two forms
+rests entirely on graph membership. The rename says the former; nothing claims the latter.
+
+The graph test is the only one that can distinguish the two forms, and it took two attempts. **A
 gradient's *value* cannot separate an excluded term from one multiplied by zero**: both contribute
 exactly zero, which is the whole point of the bit-identity claim. What separates them is **graph
 membership** — `0.0 * vc` keeps `vc` an ancestor of `total` and backpropagates through the encoder to
@@ -154,3 +197,19 @@ It does not run the arm. `tab:ablation`'s nine undefined arms are instruction 05
 BUILD, and until the paper's own text settles what they are, nothing should be launched. What this
 does is make the one arm whose configuration is unambiguous mean what the table says it means, before
 any seed is spent on it.
+
+## 9. VERIFY's three required fixes, all applied
+
+All three reproduce, and the third rewrites the ruling rather than the code.
+
+1. **The enumeration of loss-running records was short by a third** — §4, cross-tabulation in full.
+   Corrected in the comment and in D-81, with the withdrawn wording named in the row.
+2. **The identity test could not fail for its stated reason** — §6. Replaced, parametrised over six
+   seeds, and the measurement of which assertion catches the revert is in §6 rather than assumed.
+3. **Bit-identity does not bind for this term** — §3. Of the two reasons the neighbouring guard
+   records, only cost and graph membership applies, because for a finite term the multiplied form
+   already is bit-identical. The comment and D-81 now lead with the reason that holds and say
+   outright which one does not, so the next reader of either does not inherit the argument I kept
+   after withdrawing its premise.
+
+The guard itself is unchanged by all three. What changed is every statement of **why** it is right.
