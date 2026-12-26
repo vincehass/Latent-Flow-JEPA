@@ -53,28 +53,47 @@ puts both calls in **one expression**, so the narrower check catches it exactly 
 What it drops is only the ability to fail on a decode that has nothing to do with the
 probe's latent, which was never the point.
 
-## 3. Deletion checks, both sabotages, against the bounded assertion
+## 2a. VERIFY report 067's required fix: "the narrower check loses nothing" was false
 
-**Sabotage 1 — the probe reads `encode(x_T)`, no rollout in the chain:**
+VERIFY tested the claim instead of arguing with it, and **sabotage 4** breaks it:
 
-```
-E       AssertionError: nothing feeding latents calls rollout(): the probe is not reading
-        the predicted latent
-1 failed, 5 passed
+```python
+stacked = model.decode(np.concatenate(z_rows))      # scripts/run.py:2094
 ```
 
-**Sabotage 2 — VERIFY's, a decode kept beside a surviving rollout:**
+A decode moved **one hop down the dataflow** — which is what a refactor does when it lifts the
+decode out of the `append`. Against the rollout-bearing-expression bound: **6 passed**. Against
+the unbounded check it replaced: **1 failed**. So §2's trade was not "a hypothetical false
+failure against nothing"; it was a hypothetical false failure against a **demonstrated false
+pass on the block the test guards**. And §2's "what it drops is only the ability to fail on a
+decode that has nothing to do with the probe's latent" is simply wrong: `stacked` has
+everything to do with it.
+
+**The bound that survives is the dataflow path.** `_dataflow_sources` now returns
+`{assigned name: [expressions]}` instead of a flat list, and `_rollout_path` takes the fixed
+point of "a name is on the path if something assigned to it calls `rollout()`, or mentions a
+name already on the path". On the runner that is `z_rows` → `stacked` → `latents`, and **not**
+`model`, `args`, `cfg`, `b` or `device` — `b` is a loop binding and is assigned nothing at all,
+which is why the closure reached it and the path does not. The decode check runs over
+expressions assigned to names on the path.
+
+The comment in the test now says **what the bound is**, with sabotage 4 named as the reason,
+rather than what it is not. Written as `PROTOCOL.md` item 13: an absence assertion needs a
+stated bound, the bound is chosen by sabotage rather than by argument, and a paragraph saying a
+narrowing is safe is not evidence that it is.
+
+## 3. Deletion checks, all four sabotages, against the dataflow-path bound
 
 ```
-E       assert not [<ast.Call object at 0x7f16738c5350>]
-tests/test_e1_wiring.py:150: AssertionError
-FAILED tests/test_e1_wiring.py::test_the_probe_reads_the_rolled_out_latent_and_not_the_decoded_observation
-1 failed, 5 passed in 0.17s
+S1 no rollout  (probe reads encode(x_T)):                1 failed, 5 passed in 0.18s
+S2 decode beside it (encode(decode(rollout(...)))):      1 failed, 5 passed in 0.18s
+S3 encode(o_T) instead of the rollout:                   1 failed, 5 passed in 0.17s
+S4 decode one hop on (stacked = model.decode(...)):      1 failed, 5 passed in 0.19s
+restored:                                                6 passed in 0.25s
 ```
 
-So the bounded assertion still fails on the shape it is for, and the two sabotages fail on
-**different** assertions — sabotage 1 on the positive one, sabotage 2 on the absence —
-which is what tells us the two are not standing in for each other.
+S1 and S3 fail on the positive assertion, S2 and S4 on the absence — so the two halves are not
+standing in for each other, and **S4, which the previous bound passed 6/6, now fails.**
 
 `scripts/run.py` was restored from a copy taken before each sabotage; the diff on this
 branch is `tests/test_e1_wiring.py` alone.
@@ -101,3 +120,13 @@ the fix is not the point: **a test count asserted from memory is the same fault 
 projected from 60 steps**, two reports up, and I filed it inside an hour of writing that
 one. The habit the two share is quoting a number whose basis was not re-read at the moment
 of quoting it.
+
+## 6. VERIFY's line, now a protocol item
+
+Report 067 gave the sentence neither register had: **the figure a report quotes and the figure a
+run printed are copied, never recalled.** It is `PROTOCOL.md` item 12, with §5's instance as its
+evidence and VERIFY's diagnosis of why the instance happened — 100 was plausible *because* 106 was
+real an hour earlier, so recall could not flag itself as recall.
+
+Item 13 is this report's other half: an absence assertion needs a stated bound, chosen by sabotage
+rather than by argument.
