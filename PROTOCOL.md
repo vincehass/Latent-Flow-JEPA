@@ -52,6 +52,19 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
 
 ## 5. Results integrity (applies to everyone)
 
+This section is two registers, and they are read for different reasons. **Items 1-7 are the pipeline
+rules** -- where records live, what is generated rather than edited, seeds, deviations, and how an
+unsupported prediction is reported. **Items 8-18, under the subheading below, are review lessons** --
+each one a fault that happened, with its instances and the reason it generalises. A reader looking
+for where records live needs 1-7; a reader checking someone's work needs the second half. The
+numbering is continuous and unchanged: **an item keeps the number it was cited under** (item 18). The
+**`PROTOCOL.md §5.N`** form indexes that one series and spans both halves -- `§5.6` is item 6 above,
+`§5.8` through `§5.11` are items 8 to 11 below the subheading, and those five are the only values any
+citation of this file has ever used. So **the subheading is navigation and not a renumbering**, and
+every existing citation of this file resolves to the item it always named. **A bare `§5.N` elsewhere
+is usually that document's own subsection, not an item here** -- `instruction 022 §5.1`, cited twice in
+`docs/DECISIONS.md`, is instruction 022's subsection and not item 1.
+
 1. **No invented numbers.** Every number in a report, table or the paper comes from a committed raw result file produced by committed code at a recorded git SHA.
 2. Raw results: `results/<experiment>/<task>/<method>/seed_<k>.json`, written by `latentflow.utils.results.save_result`. Each file records git SHA, dirty flag, config hash, seed, device, wall time and Slurm job ID.
 3. Aggregates and LaTeX tables are **generated**, never hand-edited: `scripts/aggregate.py` → `results/<experiment>/summary.json` → `scripts/make_tables.py` → `paper/tables/*.tex`.
@@ -59,6 +72,13 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
 5. Seeds: evaluation seeds 0–9; tuning seeds 100+j; test start states/targets from a separate evaluation seed (`eval_seed: 12345` in `configs/base.yaml`). Seeds are shared across methods (paired comparisons).
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
+
+### Review lessons (items 8-18)
+
+Each item below records a fault that occurred in this loop, names its instances, and states the rule
+it generalises to. None was written from argument alone. They are numbered in the same series as
+items 1-7 and are cited by that number.
+
 8. **A figure measured off a sampled draw states its n and its spread, and names any setting of the sampler that could have been otherwise.** A mean quoted as a single value, or a demonstrator figure quoted without the noise it was planned at, is read as a constant by the next person and usually by its own author a week later. This applies to a number in a report, a docstring, a register row and the paper alike. Two measurements caused this rule and stand as its evidence in `docs/FINDINGS.md` F-13: one whose label was missing, one whose spread was.
 9. **Before reporting that a commit or branch is missing, fetch it by name.** A bare `git fetch` does not move remote-tracking refs, so objects on a branch this clone has never fetched are absent locally and look exactly like objects absent from the remote. `git fetch origin <ref> && git cat-file -t <sha>`, or `gh api repos/.../commits/<sha>`, settles it. Two instances in this loop stand as the evidence: a verify report's withdrawn required fix that called five resolvable commits unresolvable, and three stale-ref incidents where branch heads had moved mid-review.
 10. **A scope cut passes three tests, and the first is a citation.** Dropping a pre-registered
