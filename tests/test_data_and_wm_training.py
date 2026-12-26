@@ -257,7 +257,11 @@ def test_training_reduces_the_end_point_loss():
     assert out["val_end_point"] < 0.5 * before["end_point"]       # 0.483 -> 0.106
     assert out["steps"] == 300
     assert all(k in out["history"][0]
-               for k in ("total", "end_point", "decoder", "vc", "lr", "grad_norm", "step"))
+               for k in ("total", "end_point", "decoder", "lr", "grad_norm", "step"))
+    # `vc` was in this list while `vc_gamma = 0.0` still computed the term and logged it. This
+    # model is built with the regularisers off, which is `tab:ablation`'s no-VC arm, so the term
+    # is excluded and its key is absent -- as `info_nce`'s already was at `info_lambda = 0.0`.
+    assert "vc" not in out["history"][0] and "info_nce" not in out["history"][0]
 
 
 def test_the_trained_predictor_uses_the_plan():

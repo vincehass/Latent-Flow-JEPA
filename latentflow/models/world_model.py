@@ -491,11 +491,40 @@ class WorldModel(nn.Module):
 
         end_point = ((z_T_hat - y) ** 2).sum(dim=-1).mean()
         decoder = ((self.decode(y) - batch["xT"]) ** 2).sum(dim=-1).mean()
-        vc = self.vc_loss(z0)
+        # `vc_gamma == 0.0` is `tab:ablation`'s **no-VC arm**, and it has to mean the published
+        # objective **with the term removed**. Guarded on `!= 0.0` like `decode_online_eta` below
+        # and `info_lambda` at the bottom -- but for **one** of the two reasons stated there, not
+        # both, which VERIFY established on this PR and which the comment must not blur:
+        #
+        #   * **It binds: cost and graph membership.** `0.0 * vc` still computes `vc_loss` and
+        #     keeps it an ancestor of `total`, so the backward pass runs through the encoder to
+        #     reach a term contributing nothing. `tests/test_vc_gamma_zero.py` measures this by
+        #     asking autograd whether the term's leaf is used; it is the only property that
+        #     separates the two forms.
+        #   * **It does NOT bind: bit-identity.** For a finite `vc`, `0.0 * vc` is positive zero
+        #     and `x + 0.0` is `x` to the bit -- measured, `torch.equal` holds with the guard
+        #     reverted. Bit-identity fails only for a non-finite term, and `vc_loss` cannot return
+        #     one from finite input (a square root of a variance plus 1e-4, a `relu` of a
+        #     difference, a sum of squares over `d`); if `z0` is non-finite then `end_point` above
+        #     is already NaN. That implication was raised and withdrawn twice -- see D-81 -- so no
+        #     value-level test here can distinguish the two forms, and none claims to.
+        #
+        # **No committed number moves.** Checked by cross-tabulation, because the naive check says
+        # otherwise: sixteen committed records carry `vc_gamma: 0.0` -- 7 pldm, 4 hwm, 3 latdiff,
+        # 2 sigreg_wm -- and three method configs set it to zero on purpose. All five baselines
+        # **override `loss` entirely**; nothing in `latentflow/baselines/` calls `super().loss()`,
+        # so there the field is recorded from the shared `world_model:` block and never read. The
+        # records that run *this* function are 39 at 0.1, 38 at 1.0 and 38 at 10.0 (the last all
+        # `world_model` and `decoder_ceiling`) -- **none at 0.0**. What changes for the arm is that
+        # its records carry no `vc` key, as they already carry no `info_nce` key at
+        # `info_lambda = 0.0`; no consumer indexes it (`train.py` prints `total` and `end_point`).
+        total = end_point + c.decoder_weight_eta * decoder
+        logs = {"end_point": float(end_point.detach()), "decoder": float(decoder.detach())}
 
-        total = end_point + c.decoder_weight_eta * decoder + c.vc_gamma * vc
-        logs = {"end_point": float(end_point.detach()), "decoder": float(decoder.detach()),
-                "vc": float(vc.detach())}
+        if c.vc_gamma != 0.0:
+            vc = self.vc_loss(z0)
+            total = total + c.vc_gamma * vc
+            logs["vc"] = float(vc.detach())
 
         if c.decode_online_eta != 0.0:
             # D-64. `self.encode`, NOT `self.target_encode`: the whole point is that this one is
