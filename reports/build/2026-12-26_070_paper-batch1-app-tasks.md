@@ -6,7 +6,7 @@ item: "Instruction 042 §3, batch 1 — bucket (a)'s nineteen `app:tasks` rows a
 status: done
 branch: build/042-paper-batches
 pr: ""
-commit: ""
+commit: c716df3
 instruction: reports/orchestrator/2026-12-25_042_instruction.md
 tests: "not run — no repo source changed on this branch; the paper checker's four sabotages are in §3"
 fir_job_ids: []
