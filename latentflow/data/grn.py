@@ -319,7 +319,9 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
     shard_bytes, data_fingerprint = _bytes_fingerprint(shards)
     provenance = {
         "n_shards": len(shards),
-        "data_root": str(Path(data_root)),
+        # No path here, ever: a record is committed to a public repo and $SCRATCH carries the
+        # account name (VERIFY report 073). The fingerprint and `shard_names` identify the dataset;
+        # the layout is `extra["data_root"]`, which the writer masks with `anonymise_path`.
         "shard_names": sorted(shard_bytes),
         "shard_bytes_sha256": shard_bytes,
         # One digest over the shard set, so two records can be compared without reading the files.

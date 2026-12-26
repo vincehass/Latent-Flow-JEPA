@@ -85,6 +85,33 @@ def test_config_hash_does_not_catch_what_the_fingerprint_catches(tmp_path):
     assert _load(root).provenance["data_fingerprint"] != before_fp
 
 
+def test_the_provenance_carries_no_filesystem_path(tmp_path):
+    """VERIFY report 073's first required fix, generalised past its instance.
+
+    A record is committed to a public repository and `$SCRATCH` carries the account name, so the
+    first cluster run to write one would put it there. The writer masks `extra["data_root"]` with
+    `anonymise_path`; the provenance dict is written unmasked, so it must contain no path at all.
+    Asserted over every string the dict holds, at any depth, rather than over the one key that was
+    wrong -- the next field added is the one this has to catch.
+    """
+    root = write_shards(tmp_path)
+    prov = _load(root).provenance
+
+    def strings(node):
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                yield from strings(k)
+                yield from strings(v)
+        elif isinstance(node, (list, tuple, set)):
+            for v in node:
+                yield from strings(v)
+
+    offenders = [v for v in strings(prov) if "/" in v or "\\" in v or v.startswith("~")]
+    assert not offenders, f"the provenance carries a path: {offenders}"
+
+
 # ------------------------------------------------------------------------------- the wiring
 
 def _grn_record_extras() -> list[ast.Dict]:
@@ -111,12 +138,36 @@ def _grn_record_extras() -> list[ast.Dict]:
     return out
 
 
-def test_every_grn_record_carries_the_data_provenance():
+def _value_for(dict_node: ast.Dict, key: str):
+    """The value written under `key`, following one level of `**{...}` spreading."""
+    stack = [dict_node]
+    while stack:
+        node = stack.pop()
+        for k, v in zip(node.keys, node.values):
+            if k is None:
+                stack.extend(sub for sub in ast.walk(v) if isinstance(sub, ast.Dict))
+            elif isinstance(k, ast.Constant) and k.value == key:
+                return v
+    return None
+
+
+def test_every_grn_record_is_given_the_provenance_that_was_built():
+    """Both halves: the key is present, **and** its value is the dict built from both splits.
+
+    VERIFY report 073's second required fix. The first version of this test asserted only that the
+    key appeared, so putting `train_data.provenance` back into both records -- the exact regression
+    the fix undoes -- left it passing with `data_provenance` built and discarded. A key is not a
+    value, and a test that checks the name a value was built under is not checking what was written.
+    """
     extras = _grn_record_extras()
     assert len(extras) >= 2, f"expected the phase-1 and planning records, found {len(extras)}"
     for node, keys in extras:
         assert "data_provenance" in keys, (
             f"the `extra` at line {node.lineno} writes a GRN record without data_provenance")
+        value = _value_for(node.value, "data_provenance")
+        assert isinstance(value, ast.Name) and value.id == "data_provenance", (
+            f"the `extra` at line {node.lineno} writes data_provenance as "
+            f"{ast.dump(value) if value is not None else None}, not the dict built from both splits")
 
 
 def test_the_provenance_written_covers_both_splits():
