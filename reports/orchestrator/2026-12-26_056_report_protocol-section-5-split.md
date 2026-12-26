@@ -73,3 +73,28 @@ and leaves the decision about item 19 where VERIFY put it: **before writing one,
 not only what it teaches, and if its lesson is already carried by an existing item, append a sentence
 there rather than take a new number.** On present evidence the append case is the likely one more often
 than not.
+
+## 5. The same fault one level down, in the correction to it (VERIFY's required fix)
+
+§3's correction replaced "refers to items 1-7" with "the `§5.N` form used across the repo indexes that
+one series". **That is wrong too, and wrong because the grep that corrected it collected the string
+without resolving the pointers.** Measured on VERIFY's ask: of 104 `§5.N` occurrences in `.md` and
+`.py`, **36 name PROTOCOL and 22 explicitly name another document**, and the N values ever used with
+PROTOCOL named are **only 5.6, 5.8, 5.9, 5.10 and 5.11** — no citation of this file has ever used 5.1
+to 5.5, 5.7, or 5.12 to 5.18. **`§5.1` is the most-cited form in the repo and names no item here at
+all**: `docs/DECISIONS.md` D-64 and D-70 carry *"judged on the ROLLOUT read-out, not the trained one
+(instruction 022 §5.1)"*, which is instruction 022's own subsection. Under my sentence that reads as
+item 1, no invented numbers.
+
+**So item 18 at two depths in one paragraph**, the second inside the fix for the first. The line, which
+is VERIFY's and is the transferable part: **a grep resolves a pointer only if the pattern carries the
+document. Counting `§5.8` and counting `PROTOCOL §5.8` are different questions.** Scoped rather than
+retracted, because the narrow claim is true and load-bearing: the `PROTOCOL.md §5.N` form spans both
+halves, and a bare `§5.N` elsewhere is usually that document's own subsection.
+
+Two notes taken without action. The §3 inventory says thirteen citing places where there are **31
+files**, and it omits the two in source — `scripts/run.py:2054` and `tests/test_cipe_wiring.py:433`,
+both citing `PROTOCOL §5.8`. Those are the citations a renumber breaks most quietly, since no reviewer
+greps code for register pointers, and they are the strongest evidence for item 18's rule that numbers
+do not move. And **the subheading's range goes stale at item 19**: acceptable, but it adds a second
+step to the append rule — an item that takes a new number updates the heading too.

@@ -58,9 +58,12 @@ unsupported prediction is reported. **Items 8-18, under the subheading below, ar
 each one a fault that happened, with its instances and the reason it generalises. A reader looking
 for where records live needs 1-7; a reader checking someone's work needs the second half. The
 numbering is continuous and unchanged: **an item keeps the number it was cited under** (item 18). The
-`§5.N` form used across the repo indexes that one series and spans both halves -- `§5.6` is item 6
-above, `§5.8` through `§5.11` are items 8 to 11 below the subheading -- so **the subheading is
-navigation and not a renumbering**, and every existing citation resolves to the item it always named.
+**`PROTOCOL.md §5.N`** form indexes that one series and spans both halves -- `§5.6` is item 6 above,
+`§5.8` through `§5.11` are items 8 to 11 below the subheading, and those five are the only values any
+citation of this file has ever used. So **the subheading is navigation and not a renumbering**, and
+every existing citation of this file resolves to the item it always named. **A bare `§5.N` elsewhere
+is usually that document's own subsection, not an item here** -- `instruction 022 §5.1`, cited twice in
+`docs/DECISIONS.md`, is instruction 022's subsection and not item 1.
 
 1. **No invented numbers.** Every number in a report, table or the paper comes from a committed raw result file produced by committed code at a recorded git SHA.
 2. Raw results: `results/<experiment>/<task>/<method>/seed_<k>.json`, written by `latentflow.utils.results.save_result`. Each file records git SHA, dirty flag, config hash, seed, device, wall time and Slurm job ID.
