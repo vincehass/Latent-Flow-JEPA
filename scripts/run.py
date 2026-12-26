@@ -662,6 +662,10 @@ def main() -> None:
     # The unperturbed population `tab:cipe`'s DE-gene F1 tests both populations against: one
     # condition per seed, from `gen_grn_data.py --source control --save-cells`. Its own root, by
     # D-77. Unset, the F1 is not recorded and the cell stays \TBD.
+    ap.add_argument("--singles-root", default=None,
+                    help="data root holding GRN-500's `--source singles` evaluation set (one "
+                         "single knockout per gene). Enables E1's adjacency probes (P3). "
+                         "Defaults to $LF_SINGLES_ROOT. Unset, the probe cells stay TBD.")
     ap.add_argument("--control-root", default=None,
                     help="data root of this seed's `--source control --save-cells` shard "
                          "(GRN-500); DE-gene F1 is recorded only when it and --held-out-root "
@@ -724,9 +728,13 @@ def main() -> None:
     ap.add_argument("--checkpoint-dir", default=None,
                     help="where training state is saved and resumed from. One directory per RUN; "
                          "phase 1 and phase 2 get subdirectories of it")
+    ap.add_argument("--e2-mi-rows", type=int, default=1024,
+                    help="E2: validation plans the per-block InfoNCE bound is estimated on "
+                         "(0 disables it). K is fixed at the pre-registered 256")
     ap.add_argument("--checkpoint-every", type=int, default=200,
-                    help="save every N steps. At 0.2044 s a phase-1 step, 200 steps is ~41 s of "
-                         "work at risk and ~41 s between writes; only used with --checkpoint-dir")
+                    help="save every N steps. At the MEASURED 0.013346 s a phase-1 step on one MI250X GCD "
+                         "(docs/BUDGET.md, LUMI jobs 24566384/85/86), 200 steps is ~2.7 s of "
+                         "work at risk and ~2.7 s between writes; only used with --checkpoint-dir")
     # A chain is submitted as K links with `--dependency=afterany`, and K is an upper bound: the
     # run usually finishes at link 3 of 6. Without this, links 4-6 would each find no checkpoint,
     # train the whole thing again and overwrite the finished record with a fresh one -- the same
@@ -2050,6 +2058,94 @@ def main() -> None:
         stage("CIPE: no held-out evaluation set given (--held-out-root unset); "
               "the cell stays TBD")
 
+    # E1's adjacency probes (M4.3, prediction P3). `app:extra`: "freeze the encoders ... fit ridge
+    # probes (regression targets: in- and out-degree of the knocked-out gene) and logistic probes
+    # (parent indicator for each candidate gene, hub status) from z_int, z_s and full z, using
+    # 5-fold cross-validation over genes".
+    #
+    # The probes run here rather than in a runner of their own because the trained model is already
+    # in hand and the frozen encoder E1 asks for is exactly this model under `no_grad`. The latent
+    # probed is the model's own predicted post-intervention latent, `rollout(encode(o_0), plan)` --
+    # the same forward path CIPE above uses, and the one the partition is about. D-79 records that
+    # choice, the out-degree definition of a hub, and the fixed probe regularisation.
+    probe_metrics: dict = {}
+    singles_root = args.singles_root or os.environ.get("LF_SINGLES_ROOT")
+    if singles_root and args.task == "grn500":
+        from latentflow.data.grn import load_grn_eval_set
+        from latentflow.eval.probes import (
+            adjacency_targets,
+            e1_probe_metrics,
+            genes_from_single_knockout_plans,
+        )
+
+        t_probe = time.time()
+        singles = load_grn_eval_set(singles_root, args.seed, source="singles")
+        z_rows, plan_rows = [], []
+        was_training = model.training
+        model.eval()
+        with torch.no_grad():
+            for batch in singles.iter_batches(256, shuffle=False, drop_last=False):
+                b = batch.to(device)
+                z_rows.append(model.rollout(model.encode(b.o0), b.plan).cpu().numpy())
+                plan_rows.append(b.plan.cpu().numpy())
+        model.train(was_training)
+
+        plans = np.concatenate(plan_rows).reshape(len(singles.plan_index), -1)
+        # The gene comes off the plan, never off the row: see
+        # `genes_from_single_knockout_plans`. `latents[g]` is then the knockout of gene g.
+        genes = genes_from_single_knockout_plans(plans, int(graph.n_genes))
+        stacked = np.concatenate(z_rows)
+        latents = np.empty_like(stacked)
+        latents[genes] = stacked
+
+        probe_metrics = e1_probe_metrics(
+            latents, int(model.cfg.dim_static), adjacency_targets(graph),
+            partition=bool(model.cfg.partition))
+        stage(f"E1 probes over {probe_metrics['probe_n_genes']:.0f} single knockouts "
+              f"({probe_metrics['probe_n_hubs']:.0f} hubs at the "
+              f"{probe_metrics['probe_hub_percentile']:.0f}th out-degree percentile): "
+              f"in-degree R2 z_int={probe_metrics['probe_in_degree_z_int_r2']:.4f} "
+              f"z_s={probe_metrics['probe_in_degree_z_s_r2']:.4f}, "
+              f"hub AUROC z_int={probe_metrics['probe_hub_z_int_auroc']:.4f} "
+              f"z_s={probe_metrics['probe_hub_z_s_auroc']:.4f} "
+              f"in {time.time() - t_probe:.1f}s")
+    elif singles_root:
+        stage(f"E1 probes: --singles-root is GRN-500's, and this run is {args.task}; skipped")
+
+    # ------------------------------------------- E2: the InfoNCE bound per block (item 10)
+    #
+    # `app:extra` E2: "InfoNCE critic K=256 on blocks", metric "MI estimates vs log 256
+    # ceiling", feeding P2 and P3. Measured on the VALIDATION split, which no phase of
+    # training saw, with a fresh critic per block -- the model's own `self.critic` has only
+    # ever been fitted on the intervention block, so scoring the static block with it would
+    # measure the critic. `latentflow/eval/info_mi.py` carries the reasoning and the
+    # measurement behind the unconditioned estimand.
+    mi_metrics: dict = {}
+    if args.e2_mi_rows > 0 and args.task == "grn500" and val_data is not None:
+        t_mi = time.time()
+        from latentflow.eval.info_mi import INFO_K, block_mi_estimates, e2_metrics
+
+        n_rows = min(int(args.e2_mi_rows), len(val_data))
+        idx = torch.arange(n_rows)
+        rho = val_data.rho_samples(idx, max(model.cfg.action_sizes), INFO_K,
+                                   generator=torch.Generator().manual_seed(args.seed))
+        was_training = model.training
+        model.eval()
+        with torch.no_grad():
+            z0 = model.encode(val_data.batch(idx).to(device).o0)
+        model.train(was_training)
+        estimates = block_mi_estimates(
+            model, z0, rho["rho_action"].to(device), rho["rho_negatives"].to(device),
+            seed=args.seed)
+        mi_metrics = e2_metrics(estimates)
+        mi_metrics["mi_n_rows"] = float(n_rows)
+        stage(f"E2 InfoNCE bound over {n_rows} validation plans at K={INFO_K} "
+              f"(ceiling {mi_metrics['mi_ceiling_nats']:.4f} nats): "
+              f"z_int={mi_metrics['mi_intervention_nats']:.4f} "
+              f"z_s={mi_metrics['mi_static_nats']:.4f} "
+              f"(gap {mi_metrics['mi_gap_nats']:+.4f}), z={mi_metrics['mi_whole_nats']:.4f} "
+              f"in {time.time() - t_mi:.1f}s")
+
     # `tab:ablation`'s Diversity column (M3.4). `app:metrics`: "entropy of the empirical
     # distribution of the first three sub-actions over 1,000 samples from the planner". Every row
     # of that table is an LF-GFN variant, so the 1,000 samples are ONE batched draw from the
@@ -2093,6 +2189,8 @@ def main() -> None:
               f"from {calibration.n_episodes} episodes of seeds {list(calibration.seeds)}")
     metrics = {
         **cipe_metrics,
+        **probe_metrics,
+        **mi_metrics,
         **diversity,
         **grn_metrics(outcome,
                       tau=None if calibration is None else calibration.tau,
