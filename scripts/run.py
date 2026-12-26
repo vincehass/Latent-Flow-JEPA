@@ -1292,10 +1292,17 @@ def main() -> None:
                  # is built per task rather than as one shape with nulls in it: a pixel record that
                  # carried `n_agents: null` would invite a reader to average over an axis the task
                  # does not have. GRN-500 has no cell -- its table has one row per method.
+                 # PushT-2's own axis is `n_pushers`, not `n_agents`: only
+                 # `configs/tasks/maze2d.yaml` defines `n_agents`, and reading it on PushT-2
+                 # raised KeyError at this line for every run that got this far, so no PushT-2
+                 # run had ever written a record. The dispatch is on the task for the same
+                 # reason the comment above gives -- each task's axes are its own.
                  **({} if is_grn else {"cell": (
                      {"action_sigma": float(args.action_sigma), "n_demos": int(args.demos),
                       "measurement": measurement}
                      if args.task == "pusht_pixel" else
+                     {"n_pushers": int(task["n_pushers"]), "measurement": measurement}
+                     if args.task == "pusht2" else
                      {"n_agents": int(task["n_agents"]), "measurement": measurement})}),
                  "world_model_cache": {
                      "key": wm_key, "enabled": use_cache, "hit": cached is not None,
