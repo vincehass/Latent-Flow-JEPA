@@ -1,0 +1,118 @@
+"""`residual_secrets`: no committed record carries an account or allocation identifier.
+
+VERIFY report 073 asked for this after a provenance dict carried an unmasked `data_root` three
+keys away from a masked copy of the same string. The guard it replaced was narrower than the
+property it was named for -- it tested separators, so a bare account name or an allocation name
+would have passed it, which VERIFY noted at the time and this file is the answer to.
+
+Every test here is stated against the *shape* of an identifier, because the identifiers themselves
+must not be written down in this repository. Dummy values only (instruction 017 section 0).
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from latentflow.utils.results import check_record, residual_secrets
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_every_committed_record_is_clean() -> None:
+    """The empirical claim, over the whole corpus rather than a sample.
+
+    This is the test that would have failed had any of the twenty-odd call sites forgotten
+    `anonymise_path` on a cluster run -- and none did, so it passes today. It exists for the next
+    field added, not for the ones already there.
+    """
+    records = sorted(ROOT.glob("results/**/*.json"))
+    assert len(records) > 1000, f"expected the committed corpus, found {len(records)} records"
+    dirty = {str(p.relative_to(ROOT)): residual_secrets(json.loads(p.read_text()))
+             for p in records}
+    assert {k: v for k, v in dirty.items() if v} == {}
+
+
+@pytest.mark.parametrize("secret,what", [
+    ("/scratch/project_462000123/run/split.json", "a LUMI project id"),
+    ("/flash/project_462000123/cache", "a LUMI project id under another root"),
+    ("/project/1234567/someone/Latent-Flow-JEPA", "a Fir allocation id"),
+    ("/home/u/projects/def-somepi/u/wt", "a Fir allocation name"),
+    ("/home/u/projects/rrg-somepi/u/wt", "another Alliance allocation tag"),
+])
+def test_a_secret_is_found_wherever_it_sits(secret: str, what: str) -> None:
+    """The walk is over every string at any depth, not over a list of path-shaped fields.
+
+    Each case puts the same secret somewhere no guard would have been written for by hand: inside
+    a list, under a key invented for this test, and at the root of `metrics`. A guard enumerating
+    `config.task.split_file` and `extra.data_root` passes all three.
+    """
+    assert residual_secrets({"config": {"task": {"split_file": secret}}}), what
+    assert residual_secrets({"extra": {"a_field_nobody_wrote_a_guard_for": secret}}), what
+    assert residual_secrets({"extra": {"shards": ["fine", {"deep": [secret]}]}}), what
+    assert residual_secrets({"metrics": {"note": f"loaded from {secret}"}}), what
+
+
+def test_the_trail_names_where_the_secret_is() -> None:
+    """A finding that does not say which field it is in costs a grep over a 1,314-record corpus."""
+    problems = residual_secrets({"extra": {"shards": ["ok", "/project/1234567/u/a"]}})
+    assert len(problems) == 1
+    assert problems[0].startswith("extra.shards[1] carries ")
+
+
+def test_a_masked_path_is_clean() -> None:
+    """What `anonymise_path` produces must pass, or the guard fails every correct record.
+
+    Both spellings, because a record can be written on either cluster and the writer cannot tell
+    which one it is on.
+    """
+    assert residual_secrets({"config": {"a": "$SCRATCH/project_$PROJECT_ID/$USER/x/shard_0.npz"}}) == []
+    assert residual_secrets({"config": {"a": "$PROJECT_DIR/project/$PROJECT_ID/$USER/wt"}}) == []
+    assert residual_secrets({"extra": {"data_root": "$HOME/Documents/AIML/repos/data"}}) == []
+
+
+def test_a_directory_whose_name_merely_resembles_one_is_kept() -> None:
+    """The rules are over digits and over the four-letter tags, so information survives masking.
+
+    `project_notes` and `.../scratch/grn_graph_oracle_0` are the two real cases
+    `anonymise_path`'s own comments cite; a guard that flagged them would push someone to mask the
+    part of a path that says *which dataset*, which is the opposite of the point.
+    """
+    assert residual_secrets({"extra": {"a": "/data/project_notes/grn/shard_0.npz"}}) == []
+    assert residual_secrets({"extra": {"a": "$SCRATCH/scratch/grn_graph_oracle_0"}}) == []
+    assert residual_secrets({"extra": {"a": "configs/tasks/default-grn.yaml"}}) == []
+
+
+def test_the_account_name_limb_fires_only_where_the_environment_has_one(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stated in both directions, because this limb is the one that silently cannot fire.
+
+    `$USER` is unset in this project's CI and in any container, so the account-name check is a
+    supplement to the shape rules and never a substitute -- a record written where `$USER` is
+    unset is checked by shape alone. A test asserting only that it catches the name would read as
+    a guarantee the guard does not give.
+    """
+    monkeypatch.setenv("USER", "someaccount")
+    monkeypatch.delenv("LOGNAME", raising=False)
+    assert residual_secrets({"extra": {"host_dir": "/data/someaccount/x"}})
+
+    monkeypatch.delenv("USER")
+    assert residual_secrets({"extra": {"host_dir": "/data/someaccount/x"}}) == []
+
+
+def test_check_record_reports_a_secret_as_a_problem() -> None:
+    """The wiring, asserted on `check_record`'s own output rather than on the key being present.
+
+    VERIFY 073's second fix: a test that checks a value was *built* is not checking the value that
+    was *written*. Here that means calling `check_record` and finding the finding in its list, not
+    reading the source for a call to `residual_secrets`.
+    """
+    record = {"experiment": "e", "task": "t", "method": "m", "seed": 1, "metrics": {},
+              "config": None, "config_hash": "x", "git_sha": "s", "git_dirty": False,
+              "device": "cpu", "slurm_job_id": None, "wall_time_s": 1.0, "created": "now",
+              "extra": {"data_root": "/scratch/project_462000123/d"}}
+    problems = check_record(record)
+    assert any("LUMI project id" in p for p in problems), problems
+    record["extra"] = {"data_root": "$SCRATCH/project_$PROJECT_ID/d"}
+    assert check_record(record) == []

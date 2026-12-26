@@ -12,6 +12,7 @@ import resource
 import subprocess
 import time
 from pathlib import Path
+from collections.abc import Iterator
 from typing import Any
 
 from .config import config_hash
@@ -190,6 +191,66 @@ def anonymise_path(path: str | Path | None) -> str | None:
     return text
 
 
+
+# The shapes a record must never carry into a public repository, independent of the environment the
+# record was written in. `anonymise_path` is the *fix* for these; this is the *check*, and the two
+# are deliberately separate: masking runs per call site (twenty-odd of them, each of which has to
+# remember), while this runs over the finished record, which is the only thing actually committed.
+# VERIFY report 073 asked for exactly this after a provenance dict carried an unmasked `data_root`
+# three keys away from the masked copy of the same string -- the sibling looked right, so nothing
+# caught it.
+#
+# Each pattern is a shape, not a value: the account name itself cannot be written down here (that
+# is the point), so what is matched is the form an identifier takes.
+_SECRET_SHAPES = (
+    (re.compile(r"/project/\d+"), "a Fir allocation id (/project/<digits>)"),
+    (re.compile(r"project_\d+"), "a LUMI project id (project_<digits>)"),
+    (re.compile(r"(?<=/)(?:def|rrg|ctb|rpp)-[A-Za-z0-9_.-]+(?=/|$)"),
+     "a Fir allocation name (def-/rrg-/ctb-/rpp-<pi>)"),
+)
+
+
+def _walk_strings(node: Any, trail: str = "") -> Iterator[tuple[str, str]]:
+    """Every string anywhere in a record, with the key path that reaches it."""
+    if isinstance(node, str):
+        yield trail, node
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            yield from _walk_strings(v, f"{trail}.{k}" if trail else str(k))
+    elif isinstance(node, (list, tuple)):
+        for i, v in enumerate(node):
+            yield from _walk_strings(v, f"{trail}[{i}]")
+
+
+def residual_secrets(record: dict) -> list[str]:
+    """Identifiers that must not be committed, found anywhere in a finished record.
+
+    Walks **every string at any depth**, not a list of fields known to hold paths. That choice is
+    the whole value of the function: the five faults VERIFY caught over cycles 28-35 were all a
+    check narrower than the property it was named for, and a guard over `config.task.split_file`
+    and `extra.data_root` would pass a record whose secret arrived in a field nobody had thought
+    of -- which is how the `data_root` of report 073 got in, since it was a *new* field.
+
+    Returns a list of problems, empty when the record is clean, and raises nothing: a run that has
+    cost ten hours must not lose its record to a guard, and `check_record` is already how VERIFY
+    is told a record is unfit. The caller that writes records in anger is `save_result`, which
+    does not call this, deliberately -- see its docstring.
+
+    The current user name is checked too when `$USER` is set, because that is the one identifier
+    whose *shape* is unguessable; where it is unset (this project's CI, and any container) that
+    limb silently cannot fire, so it is a supplement to the shape rules and never a substitute.
+    """
+    problems: list[str] = []
+    user = os.environ.get("USER") or os.environ.get("LOGNAME")
+    for trail, text in _walk_strings(record):
+        for pattern, what in _SECRET_SHAPES:
+            if pattern.search(text):
+                problems.append(f"{trail or '<root>'} carries {what}")
+        if user and len(user) > 2 and user in text:
+            problems.append(f"{trail or '<root>'} carries the current account name")
+    return problems
+
+
 _GIT_AT_IMPORT = git_state()
 
 
@@ -209,6 +270,19 @@ def result_path(root: str | Path, experiment: str, task: str, method: str, seed:
 def save_result(root: str | Path, experiment: str, task: str, method: str, seed: int,
                 metrics: dict[str, Any], config: dict, device: str, wall_time_s: float,
                 extra: dict | None = None, stem: str = "seed") -> Path:
+    """Write one result record. **Masking is the caller's job, and deliberately so.**
+
+    It is tempting to mask here instead -- one chokepoint every record passes through, against
+    twenty-odd call sites that each have to remember `anonymise_path`. It is not done here because
+    masking the config would move `config_hash`: the hash is taken over the config dict, which
+    holds the split file's path, so masking before hashing changes the hash of every record and
+    the 1,314 already committed stop matching a recomputation, while masking after hashing stores
+    a hash that `check_record` then reports as not matching its own config. Either way the guard
+    would be paid for in the one field whose job is to say two runs had the same configuration.
+
+    So the chokepoint carries the **check** rather than the fix: `residual_secrets`, via
+    `check_record`. See that function.
+    """
     sha, dirty = git_state_at_import()
     record = {
         "experiment": experiment, "task": task, "method": method, "seed": int(seed),
@@ -241,4 +315,5 @@ def check_record(record: dict) -> list[str]:
         problems.append("git_dirty=true (not allowed for final runs)")
     if record.get("config") is not None and record.get("config_hash") != config_hash(record["config"]):
         problems.append("config_hash does not match config")
+    problems += residual_secrets(record)
     return problems
