@@ -129,6 +129,17 @@ def info_nce_bound(critic: nn.Module, block: torch.Tensor, a_emb: torch.Tensor,
     reason is in this module's docstring: conditioning on the whole latent hands every
     block's critic the intervention block.
 
+    A second reason `cond` is not a drop-in refinement, from VERIFY 068: with `cond` passed,
+    a critic scoring (block, cond) against negatives drawn from the **unconditional** rho
+    bounds ``I(block, cond ; A)``, not ``I(block ; A | cond)``. A genuinely conditional bound
+    needs its negatives drawn from ``p(a | cond)``, and this module draws from rho. So for
+    ``cond = z``, which contains every block, the conditioned static bound, the conditioned
+    intervention bound and the unconditioned ``whole`` bound are **one quantity measured
+    three times** -- VERIFY reproduced them agreeing within 0.0014 nats. The argument is
+    kept for a caller that supplies both a block-restricted conditioning and matching
+    negatives; at ``encode(o_0)`` no such caller exists, since the conditioning would
+    determine the block.
+
     Written as one function so the estimator and its tests score the bound identically and
     the ceiling term lives in exactly one place.
     """

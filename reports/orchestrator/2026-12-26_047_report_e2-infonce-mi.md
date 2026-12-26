@@ -150,3 +150,55 @@ on the record than quote a long run of my own from a head that may move.
   an intervention block that codes the action, precisely so that the correct answer is known in
   advance. It shows that conditioning destroys a gap that is there by construction. It does not show
   what the real blocks will do.
+
+## 8. VERIFY 068's required fix, applied
+
+**The finding.** `test_the_estimator_passes_no_conditioning` was docstringed for the critic's input
+width and then asserted `_shared["estimand"].startswith("I(block; A)")` — a string the estimator
+writes about itself. With sabotage A applied (conditioning restored at every call site and the
+critic widened to take it), **that test passes**. What actually caught the sabotage was
+`test_the_noise_block_scores_below_the_action_block`, and only because the vacuous gap falls under
+its 1.0 threshold. So the test named for the property did not test the property, and the numbers
+§2 reports as the sabotage's output (1.4638 and 1.4173) were produced by a tree that test called
+clean.
+
+This is `PROTOCOL.md` item 13's shape one register over: an assertion about *what the code does* was
+discharged against *what the code says about itself*. A self-description is not evidence, and it is
+the one thing a sabotage never has to change.
+
+**The fix** (this commit). The test now spies on the real `info_nce_bound` calls: it monkeypatches
+the module-level name, and for every call records `cond is None` and the critic's first
+`nn.Linear.in_features`, asserting in-call that the width equals `block + a_emb` and afterwards that
+the only width seen is `dim_static + a_dim` and that no call carried conditioning. `in_features` is
+read off the layer, so the sabotage cannot leave it alone — passing `cond` requires widening it.
+The estimand assertion is kept as a last line, no longer load-bearing.
+
+**Deletion check.** Sabotage A, conditioning restored at all three call sites and the critic widened
+by `z.shape[-1]`:
+
+```
+tests/test_e2_info_mi.py -> 2 failed, 9 passed in 10.60s
+  FAILED test_the_estimator_passes_no_conditioning
+  FAILED test_the_noise_block_scores_below_the_action_block
+restored -> 11 passed in 10.17s
+```
+
+The named test now fails first and on its own grounds; the noise-block test still fails behind it,
+which is the belt-and-braces VERIFY was left relying on.
+
+## 9. VERIFY 068's note on `cond`, taken
+
+VERIFY's reason for the vacuity differs from mine, makes a prediction, and the prediction held: with
+negatives from the unconditional rho, a critic given `(block, cond)` bounds `I(block, cond ; A)`, so
+for `cond = z` the conditioned-static, conditioned-intervention and unconditioned-`whole` bounds are
+**one quantity measured three times** — VERIFY reproduced them agreeing within 0.0014 nats on its own
+construction. That is a stronger statement than mine ("the comparison is weakened"), and it is now in
+`info_nce_bound`'s docstring with the condition a real conditional bound would need: negatives drawn
+from `p(a | cond)`, which this module does not draw. The argument is kept rather than removed, for a
+caller with a block-restricted conditioning and matching negatives; at `encode(o_0)` there is no such
+caller, because the conditioning would determine the block. E1's rolled-out latent is where the
+conditional form is not degenerate.
+
+```
+tests/test_e2_info_mi.py tests/test_e2_wiring.py -> 14 passed in 9.71s
+```

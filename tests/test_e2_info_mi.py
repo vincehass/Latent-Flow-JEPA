@@ -127,10 +127,38 @@ def test_conditioning_on_the_whole_latent_makes_the_comparison_vacuous():
     assert bare_inter - bare_static > 1.0, (bare_inter, bare_static)
 
 
-def test_the_estimator_passes_no_conditioning():
-    """The critic's input width is block + action only, so no latent leaks in sideways."""
+def test_the_estimator_passes_no_conditioning(monkeypatch):
+    """Every call gets `cond=None`, and the critic's first layer is block + action wide.
+
+    Asserted by spying on the real calls, not by reading the estimand string the
+    estimator writes about itself: with the conditioning restored everywhere, that string
+    is unchanged, so a test reading it passes on the code it exists to forbid
+    (VERIFY 068's required fix). The width is read off `nn.Linear.in_features`, which the
+    sabotage cannot leave alone -- adding `cond` to the critic's input widens it.
+    """
+    from latentflow.eval import info_mi
+
+    seen: list[tuple[int, bool]] = []
+    real = info_mi.info_nce_bound
+
+    def spy(critic, block, a_emb, cond=None):
+        first = next(m for m in critic.modules() if isinstance(m, torch.nn.Linear))
+        seen.append((int(first.in_features), cond is None))
+        assert block.shape[-1] + a_emb.shape[-1] == first.in_features, (
+            f"critic takes {first.in_features} inputs for a {block.shape[-1]}-d block "
+            f"and a {a_emb.shape[-1]}-d action embedding"
+        )
+        return real(critic, block, a_emb, cond)
+
+    monkeypatch.setattr(info_mi, "info_nce_bound", spy)
     z, actions, negatives = _data(b=64, k=8)
-    out = block_mi_estimates(_Model(), z, actions, negatives, steps=5, blocks=("static",))
+    model = _Model()
+    out = info_mi.block_mi_estimates(model, z, actions, negatives, steps=5, blocks=("static",))
+
+    assert seen, "info_nce_bound was never called"
+    assert all(no_cond for _, no_cond in seen), "a call carried conditioning"
+    a_dim = model.action_embed(actions.unsqueeze(1)).shape[-1]
+    assert {w for w, _ in seen} == {int(_Cfg.dim_static) + a_dim}
     assert out["_shared"]["estimand"].startswith("I(block; A)")
 
 
