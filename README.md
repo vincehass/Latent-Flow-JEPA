@@ -49,3 +49,14 @@ Fir: fill `slurm/fir.env` and the placeholders (see `slurm/README.md`), run `bas
 2. Open the repo in VS Code, start Claude, paste `prompts/BUILD.md`.
 3. Start Claude Code on the repo, paste `prompts/VERIFY.md`.
 4. ORCHESTRATOR writes instruction 001.
+
+## Licence and third-party code
+
+Our own code in this repository is released under the **MIT** licence (`LICENSE`).
+
+**SERGIO is not ours and is not distributed here.** GRN-500 depends on
+[SERGIO](https://github.com/PayamDiba/SERGIO) at commit `a6190b74425112834c8fa9b4b6157d9cb3d1ab88`
+("v1.0.0", 2020-07-29), which is **GPL-3.0**. It is used *unmodified*, as an external dependency: the
+clone lives in git-ignored `third_party/SERGIO/` and is never vendored, committed or redistributed as
+part of this repository. `docs/DATA.md` records the pin. Anyone reproducing GRN-500 clones SERGIO
+themselves and is bound by its licence, not by ours.
