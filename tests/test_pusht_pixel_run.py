@@ -496,3 +496,83 @@ def test_the_suffix_and_the_column_name_cannot_drift():
     for cell in cells():
         for axis, suffix in zip(axes_of(cell), metric_suffixes(cell)):
             assert metric_key(cell, axis) == f"success_rate{suffix}"
+
+
+# ------------------------------------------- the combinations both earlier guards let through
+#
+# VERIFY 082's required fix. `_pixel_splits` refuses an off-grid value on EITHER axis and then
+# accepts any on-grid combination: 5 sigmas x 7 demonstration counts = 35 pairs pass it, and
+# `cells()` names 11 of them. The other 24 -- sigma 0.1 with 1 demonstration, say -- trained,
+# wrote the bare metric alone and printed \TBD with every seed present. **This PR's own failure
+# moved one step out**, accepted by the guard whose SystemExit says defaulting an axis is how a
+# cell is reported in the wrong column while the run succeeds.
+
+def _grid_pairs():
+    return [(float(s), int(d)) for s in ACTION_NOISE_LEVELS for d in DEMO_COUNTS]
+
+
+def test_the_named_and_nameless_combinations_are_counted():
+    """11 of the 35 on-grid combinations are cells; the arithmetic is asserted, not assumed."""
+    named = [g for g in _grid_pairs() if metric_suffixes(RobustCell(*g))]
+    assert len(_grid_pairs()) == 35, len(_grid_pairs())
+    assert len(named) == len(cells()) == 11, (len(named), len(cells()))
+    assert len(_grid_pairs()) - len(named) == 24
+
+
+def test_the_run_path_refuses_an_on_grid_combination_that_is_no_cell():
+    """The guard itself, read off `scripts/run.py` rather than by running it.
+
+    Asserted on the source for the same reason as the wiring test: a pixel run trains a world
+    model. What is asserted is that the pixel branch raises on an empty `metric_suffixes`, which
+    is the only thing that distinguishes the 24 from the 11.
+    """
+    import ast
+    tree = ast.parse((ROOT / "scripts/run.py").read_text())
+    guards = [n for n in ast.walk(tree)
+              if isinstance(n, ast.If) and isinstance(n.test, ast.UnaryOp)
+              and isinstance(n.test.op, ast.Not)
+              and isinstance(n.test.operand, ast.Call)
+              and isinstance(n.test.operand.func, ast.Name)
+              and n.test.operand.func.id == "metric_suffixes"
+              and any(isinstance(b, ast.Raise) for b in n.body)]
+    assert guards, (
+        "scripts/run.py does not refuse a cell with no metric suffixes, so 24 of the 35 on-grid "
+        "(sigma, demos) combinations would train and write no column's key")
+    # And it must be asked about THIS run's cell, not a constant one: `metric_suffixes(
+    # RobustCell(0.0, 500))` keeps every shape above and never fires. The name it is passed must be
+    # the one assigned from `RobustCell(args...)`, and the same name the record's metrics are
+    # built from, so guard and wiring cannot come apart.
+    arg = guards[0].test.operand.args[0]
+    assert isinstance(arg, ast.Name), ast.dump(arg)
+    assigned = {tgt.id for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                for tgt in n.targets if isinstance(tgt, ast.Name)
+                and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+                and n.value.func.id == "RobustCell"
+                and any(isinstance(a, ast.Call) for a in n.value.args)}
+    assert arg.id in assigned, (
+        f"the guard asks about {arg.id!r}, which is not assigned from RobustCell(<the run's own "
+        f"axes>); names so assigned: {sorted(assigned)}")
+    literal_args = {a.args[0].id for c in ast.walk(_pixel_metrics_literal())
+                    if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                    and c.func.id == "metric_suffixes" and isinstance(c.args[0], ast.Name)
+                    for a in [c]}
+    assert arg.id in literal_args, (
+        f"the guard checks {arg.id!r} but the record is built from {sorted(literal_args)}")
+
+
+@pytest.mark.parametrize("pair", [(0.1, 1), (0.5, 50), (0.2, 5), (0.3, 100)])
+def test_these_combinations_are_on_both_grids_and_are_still_not_cells(pair):
+    """Named cases of the 24, so the count above cannot pass on an empty set."""
+    sigma, demos = pair
+    assert any(abs(sigma - float(s)) < 1e-12 for s in ACTION_NOISE_LEVELS)
+    assert demos in set(DEMO_COUNTS)
+    assert metric_suffixes(RobustCell(sigma, demos)) == ()
+
+
+def test_six_cells_are_read_by_no_printed_column():
+    """Not a defect -- the generated table prints six of the pre-registered twelve columns -- but
+    it decides the sweep's size, so it is asserted rather than left in a report."""
+    printed = {c.metric for c in _tab_robust().columns}
+    unread = [c for c in cells()
+              if not ({f"success_rate{s}" for s in metric_suffixes(c)} & printed)]
+    assert len(unread) == 6, sorted((c.sigma, c.n_demos) for c in unread)

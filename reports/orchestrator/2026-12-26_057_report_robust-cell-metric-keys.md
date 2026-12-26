@@ -113,3 +113,48 @@ here because a full pixel run trains a world model, which is why the wiring is a
 × 10 seeds); its group (a) `nashconv` mention now points at the D-78 question. `METRIC_SOURCES`'s six
 robust entries become `runner`; its `nashconv` entry keeps its pending status with a corrected reason.
 No deviation: every column here is pre-registered and stays `\TBD` until a VERIFY-passed value exists.
+
+## 7. VERIFY 082's required fix: the same failure, one step out
+
+**`_pixel_splits` refuses an off-grid value on either axis and then accepts any on-grid
+combination.** Five sigmas × seven demonstration counts is **35 pairs**; `cells()` names **11**. So
+**24 combinations** — sigma 0.1 with 1 demonstration, say — passed both guards, trained, wrote the
+bare metric alone, and printed `\TBD` with every seed present. That is §2's failure moved one step
+out, accepted by the guard **whose own `SystemExit` says that defaulting an axis is how a cell gets
+reported in the wrong column while the run succeeds**. I fixed the case the axes name and left the
+case the *combination* names.
+
+Fix: the pixel branch raises when `metric_suffixes` is empty, naming `cells()` in the message.
+Counts reproduced here before applying it: 35 on-grid, 11 named, 24 nameless.
+
+**Tested, because this PR's own lesson is that a plausible guard turned out not to be one.** The
+test reads the guard off the AST and then resolves what it is asked *about*: the name must be
+assigned from `RobustCell(<the run's own axes>)` and must be the same name the record's metrics are
+built from, so guard and wiring cannot come apart.
+
+| sabotage | result |
+|---|---|
+| S4 — remove the guard | 1 failed, 52 passed |
+| S5 — `if False and not metric_suffixes(_cell)` | 1 failed, 52 passed |
+| S6 — `metric_suffixes(RobustCell(0.0, 500))`, every earlier shape preserved | **passed before the hardening**, 1 failed after |
+| restored | 53 passed |
+
+S6 is the one worth recording: my first version of this test asserted the guard's *shape* and would
+have accepted a guard asked about a constant cell, which never fires. **Third instance in one PR of
+asserting the form and not the referent** — §5's S3, and this.
+
+## 8. Two notes from VERIFY, one of which I am not treating as a correction
+
+**"Twelve columns" is not an error.** VERIFY read my comment's "twelve" against `TAB_ROBUST`'s six
+declared columns. Both numbers are right and they count different things: the **pre-registered**
+table has twelve columns — five sigmas and seven demonstration counts — which is what D-61, DEV-014
+part 3 and `PAPER_TODO` 54 mean by "all twelve columns" and what the sweep emits as keys over eleven
+configurations, while `TAB_ROBUST` **declares six of them**. The comment now states both counts and
+says which is which, rather than correcting established vocabulary.
+
+**The sweep's size is a decision, not a measurement.** Six of the eleven cells — sigma 0.2 and 0.3,
+demos 10, 20, 50 and 100 — are read by no printed column, so the owed sweep is **110 runs where 50
+fill every printed column**. Asserted in `test_six_cells_are_read_by_no_printed_column` rather than
+left in prose, because it decides the budget. Main-4 has no measured probe, so neither of us can
+price the 60 extra runs; that argues for deciding before the sweep rather than after, and it belongs
+in the instruction that orders Main-4, not here.

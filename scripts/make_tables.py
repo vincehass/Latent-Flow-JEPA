@@ -103,7 +103,11 @@ METRIC_SOURCES = {
     # Columns of experiments that have not been built at all.
     "unseen_success_rate": "M2.3 (Main-2's held-out split)",
     "seen_unseen_gap": "M2.3 (Main-2's held-out split)",
-    # `tab:robust`'s twelve columns. `scripts/run.py`'s pixel branch records each cell under its
+    # `tab:robust`. **Two counts, both correct, and they are not the same count.** The
+    # pre-registered table has **twelve columns** -- five sigmas and seven demonstration counts,
+    # which is what D-61, DEV-014 part 3 and `PAPER_TODO` 54 mean by "all twelve columns", and what
+    # the sweep emits as keys over `cells()`' eleven configurations. **`TAB_ROBUST` declares six of
+    # them**, so six cells are read by no printed column. `scripts/run.py`'s pixel branch records each cell under its
     # own column name since report 057: `robust_sweep.metric_suffixes` decides which axes a cell is
     # named on, so a left-half cell is not filed under the demonstration column it happens to sit
     # at, and the shared cell carries both keys as D-59 intends. The runner writes them; what is
