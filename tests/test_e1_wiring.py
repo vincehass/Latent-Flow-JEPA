@@ -139,7 +139,14 @@ def test_the_probe_reads_the_rolled_out_latent_and_not_the_decoded_observation(m
     assert any(_calls(r, "encode") for r in rollouts), (
         f"{target_name} comes from a rollout that does not encode an observation"
     )
-    decodes = [d for src in sources for d in _calls(src, "decode")]
+    # Bounded to the expressions that actually hold the rollout, on VERIFY report 066's
+    # note: `_dataflow_sources` follows every name transitively, so an absence
+    # assertion over the whole closure can fail on correct code after any future
+    # reassignment of a name that happens to be in it. The shape this must catch --
+    # a decode kept beside a surviving rollout, `encode(decode(rollout(...)))` -- puts
+    # both calls in one expression, so the narrower check catches it just as well.
+    chain = [src for src in sources if _calls(src, "rollout")]
+    decodes = [d for src in chain for d in _calls(src, "decode")]
     assert not decodes, (
         f"{target_name} passes through decode(): probing the decoded observation measures "
         f"the decoder, not the latent the partition claim is about (D-79)"
