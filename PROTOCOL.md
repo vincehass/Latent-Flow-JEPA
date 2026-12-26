@@ -283,9 +283,18 @@ items 1-7 and are cited by that number.
     | the reason was **quoted** from elsewhere rather than derived | both agents lifted it from `decode_online_eta`'s comment, VERIFY noting it was written "about a different term" |
     | the reason and the withdrawn claim share a premise | both needed the term to be capable of being non-finite |
 
-    A quoted reason is right where it was written and is **not** thereby right where it is being used.
-    (Whether bit-identity binds for `decode_online_eta` itself is a separate question, and nobody has
-    asked it; this item does not disturb that comment.)
+    **A quoted reason may not bind even where it was written, so borrowing it carries the defect
+    forward.** This is the stronger form and it replaces the first draft's "right where it was written
+    and not thereby right where it is being used" (required by VERIFY's review of this PR, which asked
+    the question that draft left open). The weaker claim invites a reader to trust the source comment,
+    and here the source comment is where the fault began: **bit-identity binds for none of the three
+    terms.** Measured on all three by building the guarded total and the multiplied form and comparing
+    with `torch.equal` — `decode_online` 15.590265, `info` 0.021866, `vc` 0.827980, every term finite,
+    all three forms **equal**. Each is finite by construction (a squared error, a `logsumexp`
+    difference, a `relu` plus a sum of squares), so `0.0 *` it is positive zero and `x + 0.0` is `x` to
+    the bit in every case. **The reason never bound anywhere in that function, and the two of us
+    inherited it by quotation three times between us without either deriving it once.** The question is
+    answered, not open — an item that ships with an open question gets cited with it.
 
 ## 6. How VERIFY signs off or rejects
 
