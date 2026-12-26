@@ -13,13 +13,13 @@ The appendix figures are *upper bounds* from the preliminary per-run budgets (5 
 
 Two things follow, and the second is a correction to the sentence above. (a) In the final runs the saving is the 80 % the plan assumes — one world model per seed, five methods reading it. (b) **The tuning sweep shares essentially nothing, by construction**: each method draws its own 20 configurations (the sampler seed is a function of (method, task), D-36) and each configuration runs at its own seed 100+j, so no two tuning runs ask for the same world model except by coincidence. The saving is in the final runs only, and the final-run figure assumes the five methods end up tuned to the **same** `world_model` block — which the protocol does not guarantee, since each tunes its own. `scripts/wm_cache_plan.py --final --selected-root …` recomputes it from the real `selected.json` files once the tuning cells finish, and that is the number to re-plan against. Whether the five LF methods should share **one** tuned world model (LF's selection, as BUILD report 017 §6 item 2 raises for LF-Shoot) is a protocol question for ORCHESTRATOR: if they do, the 40 stands; if they do not, it falls towards 0 and the GRN-500 main-run budget rises by up to 4× the phase-1 cost per seed.
 
-## The GRN-500 GPU rate, measured (instruction 015 §3)
+## The GRN-500 GPU rate, projected from a 60-step probe (instruction 015 §3)
 
 **Job 10489063, 2026-12-14, H100 80GB, record `results/_smoke/g1-gpu-cost-probe/grn500/lf_gfn/seed_0.json`, `git_dirty: false` at `3b07e5e`.** The first GPU job of this project to run since 2026-12-11 (ESC-011), and the first phase-1 training ever timed on Fir.
 
-| what | measured | × the pre-registered budget | projected |
+| what | per-step cost, **projected** from 60 phase-1 / 20 phase-2 steps | × the pre-registered budget | projected |
 |---|---|---|---|
-| phase-1 (world-model) step | **0.2044 s** | 20,000 steps | **4,088 s = 1.136 GPU-h** |
+| phase-1 (world-model) step | **0.2044 s** (projected; superseded -- the measured MI250X rate is **0.01335 s**, see below) | 20,000 steps | **4,088 s = 1.136 GPU-h** (measured: **267 s = 0.0741 GPU-h**) |
 | phase-2 (planner) step | 0.1519 s | 2,000 steps | 304 s = 0.084 GPU-h |
 | evaluation episode | 4.770 s | 100 episodes | 477 s = 0.133 GPU-h |
 | fixed overhead (data load, graph, start pool) | 75.0 s | once per run | 0.021 GPU-h |
@@ -27,7 +27,7 @@ Two things follow, and the second is a correction to the sentence above. (a) In 
 | **one seed, world model from the cache** | | | **0.238 GPU-h** |
 | **ten seeds of one method, sharing a world model** | | | **13.73 GPU-h** |
 
-Against the appendix's 5 h per GRN-500 run on a V100, an H100 run that trains its own world model is **1.37 h** — 3.6× under the bound, which is the direction D-1 expected from the GPU change. Two caveats the number carries and the record states: the per-step cost is measured over **60** phase-1 and **20** phase-2 steps, so warm-up is amortised over few steps and the rate is biased **high** (the safe direction for a budget); and `phase2_scales_with_the_budget: true` means the planner cost was confirmed proportional to its step count rather than assumed.
+Against the appendix's 5 h per GRN-500 run on a V100, an H100 run that trains its own world model is **1.37 h** — 3.6× under the bound, which is the direction D-1 expected from the GPU change. Two caveats the number carries and the record states: the per-step cost is measured over **60** phase-1 and **20** phase-2 steps, so warm-up is amortised over few steps and the rate is biased **high** -- by far more than "amortised over few steps" suggests, see the note below; and `phase2_scales_with_the_budget: true` means the planner cost was confirmed proportional to its step count rather than assumed.
 
 The 75 s of fixed overhead is CPU work — loading plans, building the SERGIO graph, integrating the start pool — done while holding an H100 idle. At 1.37 GPU-h a run it is 1.5 %, but on a cache hit it is 9 % of the run, and for the planner sweeps it is the one piece of a run that could be moved off the GPU.
 
@@ -37,9 +37,63 @@ A run is now spread over short jobs, because short jobs are the only ones the qu
 
 * **The graph and the start pool move to a CPU job** (`scripts/prepare_graph.py`, `latentflow/envs/grn_cache.py`): most of the 75 s above leaves the GPU and is paid once per seed on a queue that starts in minutes. It is per *seed*, not per link, so a nine-link chain that used to pay it nine times now pays it zero times on the GPU.
 * **Every link re-imports torch and re-loads the plans.** That is the part of the 75 s not yet moved: it is not a function of the seed alone and is not cached. Its size is not separately measured — the probe reports the 75 s as one number — so the chain's real per-link overhead is the honest open figure here, to be read off the first chained run's logs rather than guessed.
-* **Checkpoint writes.** One `training_state.pt` every 200 steps: the world model, the optimiser state and the RNG states, written to scratch and renamed over the previous one. At 0.2044 s a step that is one write per ~41 s of training.
+* **Checkpoint writes.** One `training_state.pt` every 200 steps: the world model, the optimiser state and the RNG states, written to scratch and renamed over the previous one. At the projected 0.2044 s a step that is one write per ~41 s of training; at the **measured** MI250X rate (0.013346 s a step, jobs 24566384/85/86) the same 200 steps are **~2.7 s**, and on the M1 (0.02493 s, report 068) ~5 s.
 
 None of this changes a projection in the table above: 1.373 GPU-h a seed is the work, and the chain is how the work is bought.
+
+
+### This table's phase-1 rate is superseded by a full-budget measurement in this same file
+
+**The replacement exists and is four sections below** (*The full-budget probe that answered it*,
+instruction 021 §1, report 035). Three configurations at the full 20,000 steps on LUMI, jobs
+**24566384 / 24566385 / 24566386**, records
+`results/_smoke/main1_tune/GRN-500/world_model/seed_1{07,16,19}.json`, each carrying
+`extra.phase1_only: true`, `extra.tune.wm_steps: 20000` and `device: cuda:AMD Instinct MI250X`:
+
+| | wall | per step |
+|---|---|---|
+| job 24566384 (configuration 7) | 264.09 s | |
+| job 24566385 (configuration 16) | 269.03 s | |
+| job 24566386 (configuration 19) | 267.63 s | |
+| **mean over the three** | **266.92 s for 20,000 steps** | **0.013346 s** |
+
+So a full phase 1 is **267 s = 0.0741 GPU-h**, against this table's projected **4,088 s = 1.136
+GPU-h**: the projection is **15.3x too high**, and because `wall_time_s` is the whole in-process run
+rather than the phase-1 window alone, **15.3x is a floor**. The earlier version of this note said
+"~8x" and said the replacement waited on a closed machine; both were wrong, and VERIFY report 065
+caught them. The 8x came from comparing against the M1, which is itself slower than a GCD — on the
+measured rates the M1 is **1.87x** one MI250X GCD, not the 1.98x build report 068 computed against
+the superseded 4.2 GCD-min prediction (conclusion unchanged either way: a laptop twice a GCD is an
+ordinary result).
+
+**Why the projection is kept rather than deleted.** It is cited by `scripts/run.py` and by earlier
+reports, and a figure with its provenance is more useful to a later reader than a hole. It is marked
+superseded, not removed.
+
+### Where the 0.2044 s came from (build report 068, 2026-12-25)
+
+The M1 measurement that started this — **24.93 s per 1,000 steps, 498.6 s for the full budget** —
+made a laptop come out faster per step than the H100 row, which sent BUILD to the record rather than
+the arithmetic. The record it is built from (`results/_smoke/g1-gpu-cost-probe/grn500/lf_gfn/seed_0.json`) carries
+`is_projection: true`, names every projected field `projected_*`, and states
+`projection_basis: "per-step cost measured over 60 phase-1 and 20 phase-2 steps and 1 episodes,
+scaled to the configured 20000/2000 steps and 100 episodes."` **The whole job ran for 128 seconds and
+never trained a full phase 1.** The record was scrupulous; this register dropped the qualifier, and
+`scripts/run.py`'s `--checkpoint-every` help quoted the rate as flat fact.
+
+**What is and is not corrected here.** The figures stay, with their provenance, and **no budget is
+re-derived in this edit**: every phase-1 projection resting on the 60-step basis is overstated by
+15.3x or more, and the direction is known -- the real cost is **lower**, so those budgets are
+pessimistic. A pessimistic budget blocks no work, which is why report 068 correctly declines to call
+this an E-4 (E-4 triggers on measured GPU-hours *exceeding* 125 % of a budget). **No H100 rate is
+measured or asserted anywhere in this project**; the MI250X rate is measured, above, and is what any
+re-derivation should use. `docs/PAPER_TODO.md` row 3 already makes the paper's hardware line wait on
+the final timing runs, which is where D-1's one-GPU-type rule binds.
+
+**The rule this is an instance of (`PROTOCOL.md` §5.8):** a figure measured off a sample states its n.
+60 steps is the n here, and a per-step training cost has warm-up, cache and batch-shape terms that
+make it the wrong n -- which is exactly why instruction 041 §2 forbade extrapolating from a smoke run
+before asking for this measurement.
 
 ## The GRN-500 GPU rate on LUMI, measured (instruction 017 §3)
 

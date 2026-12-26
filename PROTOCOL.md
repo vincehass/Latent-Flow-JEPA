@@ -79,6 +79,23 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
 11. **Cite what resolves now.** A pointer written before the thing it points at exists — a report
     number, a file, a section — is the same defect as a stale line number, one register up. Name the
     finding and where it was made; the number goes in once the file is on main.
+12. **A figure is copied from the run that printed it, never recalled.** VERIFY's line, from
+    report 067, and the instance is ORCHESTRATOR's: report 046 was filed saying "100 passed" when
+    the run had printed **32**. 100 was *plausible* because 106 was real an hour earlier on a
+    different test selection — which is exactly why recall is the wrong mechanism. A remembered
+    number is indistinguishable, at the moment of writing it, from a read one; only the habit of
+    re-reading tells them apart. This holds for a test count, a wall time, a rate, a row count and
+    an R² alike, and it is the same fault as item 8's missing n and as a rate projected from 60
+    steps: a number quoted without its basis in front of you.
+13. **An absence assertion needs a stated bound, and the bound is tested.** "This never appears"
+    over an unbounded set fails on correct code sooner or later, and the honest response to a test
+    that fails on correct code is to weaken it — so the bound must be chosen before that happens,
+    and named in the test. Choose it by sabotage rather than by argument: ORCHESTRATOR bounded E1's
+    `decode` check to the rollout-bearing *expression* and wrote that this "loses nothing"; VERIFY
+    report 067 then moved the decode one hop down the dataflow (`stacked = model.decode(...)`) and
+    the bounded check passed 6/6 where the unbounded one had failed. The bound that survives is the
+    **dataflow path** — every expression assigned to a name carrying the value forward. A paragraph
+    saying a narrowing is safe is not evidence that it is.
 
 ## 6. How VERIFY signs off or rejects
 

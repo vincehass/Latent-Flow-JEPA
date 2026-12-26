@@ -58,8 +58,10 @@ from latentflow.utils.seed import EVAL_SEEDS
 # a figure-level statistic" would be wrong about E1, whose probe AUROCs are simply not written by
 # any runner yet. The owning item is named so the line reads like `METRIC_SOURCES`' pending entries.
 UNWIRED = {
-    "P3": "M4.3 (E1's probe AUROCs: no runner writes them; app:extra's ridge and logistic probes "
-          "over z_int, z_s and z are a separate fit, not a summary cell)",
+    "P3": "M4.3 (E1's probe AUROCs are written by scripts/run.py under --singles-root as "
+          "probe_hub_{z_int,z_s}_auroc and probe_parents_{z_int,z_s}_auroc, but P3's rule names "
+          "\"probe-AUROC\" in the singular and E1 has two AUROC targets; which one the rule reads "
+          "is open in D-79 and is VERIFY's to settle, so no verdict is served from either)",
     "P4": "M3.2 (E5's NashConv per beta against the computed bound -- scripts/fig_e5.py's "
           "statistic, keyed by beta rather than by (task, method, metric))",
     "P5": "M3.3 (E6's fitted slope c1 of cost against N with its CI -- scripts/fig_e6.py's "
