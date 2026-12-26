@@ -211,12 +211,23 @@ _SECRET_SHAPES = (
 
 
 def _walk_strings(node: Any, trail: str = "") -> Iterator[tuple[str, str]]:
-    """Every string anywhere in a record, with the key path that reaches it."""
+    """Every string anywhere in a record, **keys included**, with the path that reaches it.
+
+    A dict key is a string in the record and is yielded as one (VERIFY report 075). The first
+    version of this walked values only and put the key in the trail, which made the guard blind to
+    exactly the field it exists for: `shard_bytes_sha256`, added to the provenance one PR earlier,
+    is a dict **keyed by shard file name**, and a version of it keyed by path -- the obvious next
+    edit, and what a shard set read from `$SCRATCH` would produce -- would have put an allocation
+    id in a key where nothing looked.
+    """
     if isinstance(node, str):
         yield trail, node
     elif isinstance(node, dict):
         for k, v in node.items():
-            yield from _walk_strings(v, f"{trail}.{k}" if trail else str(k))
+            here = f"{trail}.{k}" if trail else str(k)
+            if isinstance(k, str):
+                yield f"{here} (key)", k
+            yield from _walk_strings(v, here)
     elif isinstance(node, (list, tuple)):
         for i, v in enumerate(node):
             yield from _walk_strings(v, f"{trail}[{i}]")
@@ -225,7 +236,8 @@ def _walk_strings(node: Any, trail: str = "") -> Iterator[tuple[str, str]]:
 def residual_secrets(record: dict) -> list[str]:
     """Identifiers that must not be committed, found anywhere in a finished record.
 
-    Walks **every string at any depth**, not a list of fields known to hold paths. That choice is
+    Walks **every string at any depth, keys as well as values**, not a list of fields known to
+    hold paths. That choice is
     the whole value of the function: the five faults VERIFY caught over cycles 28-35 were all a
     check narrower than the property it was named for, and a guard over `config.task.split_file`
     and `extra.data_root` would pass a record whose secret arrived in a field nobody had thought
@@ -280,8 +292,11 @@ def save_result(root: str | Path, experiment: str, task: str, method: str, seed:
     a hash that `check_record` then reports as not matching its own config. Either way the guard
     would be paid for in the one field whose job is to say two runs had the same configuration.
 
-    So the chokepoint carries the **check** rather than the fix: `residual_secrets`, via
-    `check_record`. See that function.
+    So the fix stays at the call sites and the **check** lives in `check_record`, which nothing on
+    this write path calls -- `save_result` is not the chokepoint for the check, and saying so would
+    be the same mistake this guard is for. What covers the records is
+    `tests/test_record_secret_guard.py::test_every_committed_record_is_clean`, run over the whole
+    committed corpus, which reaches every record already written and not only the next one.
     """
     sha, dirty = git_state_at_import()
     record = {

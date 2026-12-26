@@ -5,7 +5,7 @@ agent: ORCHESTRATOR
 date: 2026-12-26
 item: a committed record carries no account or allocation identifier, checked over the whole record
 branch: orch/051-record-secret-guard
-tests: tests/test_record_secret_guard.py — 11 passed; with test_utils, test_run_end_to_end and test_configs — 140 passed in 330.60s; four deletion checks, all failing on their own tests
+tests: tests/test_record_secret_guard.py — 14 passed after VERIFY 075's fix; with test_utils, test_run_end_to_end and test_configs — 140 passed in 330.60s; four deletion checks, all failing on their own tests
 ---
 
 ## 1. What this is, and why it is not fixing a leak
@@ -114,3 +114,50 @@ tests/test_record_secret_guard.py                              -> 11 passed in 0
 The selection is the one that exercises `results.py`: `check_record` gained a limb, so the tests that
 write and read records through it are the ones that could notice. No full-suite figure is quoted —
 VERIFY's at the merging head is the one for the record (`PROTOCOL.md` item 12).
+
+## 7. VERIFY report 075's required fix — the walk did not walk keys
+
+**The guard had the fault it exists to catch, one level down.** `_walk_strings` iterated `items()`
+and recursed on the **value** only, putting the key in the trail. A key is a string in the record;
+the docstring said *every string at any depth*; and a key was never matched against a pattern.
+
+Measured at the level of the guard's purpose rather than on the helper, which is VERIFY's framing and
+the right one:
+
+```
+/project/<digits> in a value -> test_every_committed_record_is_clean fails
+the same secret in a key     -> 14 passed, whole suite green on a record holding an allocation id
+```
+
+The account-name limb missed it too.
+
+**It is reachable, and from this very cycle.** `shard_bytes_sha256`, added to the GRN provenance in
+#61, is a dict **keyed by shard file name**. Bare names today — a version keyed by relative or
+absolute path is the obvious next edit, and a shard set read from `$SCRATCH` would key by it. So the
+field the walk missed is precisely the kind the function exists to catch. VERIFY also notes that my
+own #61 test is **stricter than the general guard**: its `strings()` helper does `yield from
+strings(k)`. I wrote the narrow version second, having written the strict one first, which is worth
+sitting with — the guard got weaker as it got more general, in the direction nobody re-checks.
+
+Fixed: keys are yielded, trailed as `<path> (key)` so a finding still says where it is. Corpus
+re-run with keys walked: **1314 records, 0 with residual secrets** — unchanged, so no committed
+record has a secret in a key either.
+
+```
+S5  the walk reverted to values only (VERIFY's sabotage) -> 3 failed, 11 passed
+restored                                                 -> 14 passed in 0.28s
+```
+
+### Two wording corrections VERIFY is right about
+
+* **`save_result` is not the chokepoint for the check; `check_record` is, and nothing on the write
+  path calls it.** §2 said "the chokepoint carries the check", which overstates what exists by
+  exactly the distance between a call site and a guarantee — the same mistake this PR is about.
+  `save_result`'s docstring now says so plainly and points at the test instead.
+* **What covers the records is `test_every_committed_record_is_clean`**, and VERIFY's reason for
+  preferring it to a call on the write path is better than my own: it reaches every record **already
+  committed**, not only the next one written. The queued note about nothing invoking the guard on the
+  write path was dropped on that basis.
+
+VERIFY also confirms §2's trade independently and adds the sharper statement of its cost: either way
+the price lands in `config_hash` — the field it had already told me not to trust as provenance.

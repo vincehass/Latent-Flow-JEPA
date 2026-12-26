@@ -54,11 +54,39 @@ def test_a_secret_is_found_wherever_it_sits(secret: str, what: str) -> None:
     assert residual_secrets({"metrics": {"note": f"loaded from {secret}"}}), what
 
 
+@pytest.mark.parametrize("secret", [
+    "/scratch/project_462000123/run/shard_0.npz",
+    "/project/1234567/someone/shard_0.npz",
+])
+def test_a_secret_in_a_dict_key_is_found(secret: str) -> None:
+    """A key is a string in the record, and the guard was blind to keys (VERIFY report 075).
+
+    Not hypothetical: `shard_bytes_sha256`, added to the GRN provenance one PR earlier, is a dict
+    **keyed by shard file name**. Bare names today; keyed by path is the obvious next edit, and a
+    shard set read from `$SCRATCH` would produce it. So the shape the walk missed is the shape the
+    function exists to catch -- the same fault, one level down, as the narrow guards of cycles
+    28-35, which is why this is stated for the key and not only for the value.
+    """
+    assert residual_secrets({"extra": {"shard_bytes_sha256": {secret: "abc"}}})
+    assert residual_secrets({"extra": {secret: {"nested": {secret: 1}}}})
+    assert residual_secrets({"config": {"task": {secret: "x"}}})
+
+
+def test_a_bare_shard_name_as_a_key_is_clean() -> None:
+    """The form `shard_bytes_sha256` actually has today must pass, or every GRN record fails."""
+    assert residual_secrets({"extra": {"shard_bytes_sha256": {
+        "shard_000.npz": "a" * 64, "shard_001.npz": "b" * 64}}}) == []
+
+
 def test_the_trail_names_where_the_secret_is() -> None:
     """A finding that does not say which field it is in costs a grep over a 1,314-record corpus."""
     problems = residual_secrets({"extra": {"shards": ["ok", "/project/1234567/u/a"]}})
     assert len(problems) == 1
     assert problems[0].startswith("extra.shards[1] carries ")
+
+    keyed = residual_secrets({"extra": {"m": {"/project/1234567/u/a": 1}}})
+    assert len(keyed) == 1
+    assert keyed[0].startswith("extra.m./project/1234567/u/a (key) carries ")
 
 
 def test_a_masked_path_is_clean() -> None:
