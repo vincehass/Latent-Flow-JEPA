@@ -6,7 +6,7 @@ item: "Instruction 042 §3, batch 4 — `app:common`, `app:impl`, `tab:hparams` 
 status: done
 branch: build/042-paper-batches
 pr: ""
-commit: ""
+commit: d44d64b
 instruction: reports/orchestrator/2026-12-25_042_instruction.md
 tests: "not run — no code changed; README.md is the only committed file edited"
 fir_job_ids: []
