@@ -491,11 +491,30 @@ class WorldModel(nn.Module):
 
         end_point = ((z_T_hat - y) ** 2).sum(dim=-1).mean()
         decoder = ((self.decode(y) - batch["xT"]) ** 2).sum(dim=-1).mean()
-        vc = self.vc_loss(z0)
+        # `vc_gamma == 0.0` is `tab:ablation`'s **no-VC arm**, and it has to mean the published
+        # objective **with the term removed**, not the term multiplied by zero. Guarded for the two
+        # reasons this function already gives for `decode_online_eta` below and `info_lambda` at the
+        # bottom: at the zero value the objective must be **bit-identical** to the one without the
+        # term, and a term multiplied by nothing should not build a graph and backpropagate through
+        # the encoder. It is **not** a safety fix -- `vc_loss` cannot return a non-finite value from
+        # finite `z` (sqrt of a variance plus 1e-4, a relu of a difference, a sum of squares), and
+        # if `z0` is non-finite then `end_point` above is already NaN.
+        #
+        # **No committed number moves.** Checked, because the naive check says otherwise: sixteen
+        # committed records *do* carry `vc_gamma: 0.0` (4 hwm, 3 latdiff, 7 pldm, 2 sigreg_wm) and
+        # three method configs set it to zero on purpose. All five baselines **override `loss`
+        # entirely** -- nothing in `latentflow/baselines/` calls `super().loss()` -- so the field is
+        # recorded from the shared `world_model:` block and never read on those paths. Every record
+        # that runs *this* function carries 0.1 or 1.0. What changes for the arm is that its records
+        # carry no `vc` key, exactly as they carry no `info_nce` key at `info_lambda = 0.0`; no
+        # consumer indexes it (`train.py` prints `total` and `end_point` only).
+        total = end_point + c.decoder_weight_eta * decoder
+        logs = {"end_point": float(end_point.detach()), "decoder": float(decoder.detach())}
 
-        total = end_point + c.decoder_weight_eta * decoder + c.vc_gamma * vc
-        logs = {"end_point": float(end_point.detach()), "decoder": float(decoder.detach()),
-                "vc": float(vc.detach())}
+        if c.vc_gamma != 0.0:
+            vc = self.vc_loss(z0)
+            total = total + c.vc_gamma * vc
+            logs["vc"] = float(vc.detach())
 
         if c.decode_online_eta != 0.0:
             # D-64. `self.encode`, NOT `self.target_encode`: the whole point is that this one is
