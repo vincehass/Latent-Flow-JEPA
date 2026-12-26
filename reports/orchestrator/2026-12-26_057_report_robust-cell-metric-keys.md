@@ -152,9 +152,18 @@ part 3 and `PAPER_TODO` 54 mean by "all twelve columns" and what the sweep emits
 configurations, while `TAB_ROBUST` **declares six of them**. The comment now states both counts and
 says which is which, rather than correcting established vocabulary.
 
-**The sweep's size is a decision, not a measurement.** Six of the eleven cells — sigma 0.2 and 0.3,
-demos 10, 20, 50 and 100 — are read by no printed column, so the owed sweep is **110 runs where 50
-fill every printed column**. Asserted in `test_six_cells_are_read_by_no_printed_column` rather than
-left in prose, because it decides the budget. Main-4 has no measured probe, so neither of us can
-price the 60 extra runs; that argues for deciding before the sweep rather than after, and it belongs
-in the instruction that orders Main-4, not here.
+**The sweep's unprinted cells are the pre-registered sweep, not surplus.** VERIFY first framed the
+six cells no column prints — sigma 0.2 and 0.3, demos 10, 20, 50, 100 — as 110 runs where 50 would
+fill every printed column, and then withdrew it: **`scripts/make_tables.py:285`, three lines above
+the declaration, already says** "the appendix's printed table shows three of the five noise levels
+and three of the seven demo counts; the full sweep is run and lands in the record". So running five
+cells instead of eleven would be **a scope cut under E-5**, and there is no overspend to decide.
+Both of us had that file open; the measurement was right and the conclusion bolted onto it was not.
+
+What survives, and what goes into the instruction that orders Main-4: **the sweep is 110 runs and
+Main-4 has no measured probe, so it needs a `docs/BUDGET.md` row before it runs** — the same thing
+CJAS needs, and for the same reason.
+
+The test is kept but renamed to the invariant it pins rather than to a defect:
+`test_the_printed_table_is_a_proper_subset_of_the_pre_registered_sweep`, which asserts the subset
+relation in both directions. `make_tables.py` states it in prose and nothing tested it.

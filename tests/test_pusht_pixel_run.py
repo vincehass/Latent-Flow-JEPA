@@ -569,10 +569,19 @@ def test_these_combinations_are_on_both_grids_and_are_still_not_cells(pair):
     assert metric_suffixes(RobustCell(sigma, demos)) == ()
 
 
-def test_six_cells_are_read_by_no_printed_column():
-    """Not a defect -- the generated table prints six of the pre-registered twelve columns -- but
-    it decides the sweep's size, so it is asserted rather than left in a report."""
+def test_the_printed_table_is_a_proper_subset_of_the_pre_registered_sweep():
+    """`scripts/make_tables.py` says this in prose above `TAB_ROBUST` and nothing tested it:
+    "the appendix's printed table shows three of the five noise levels and three of the seven demo
+    counts; the full sweep is run and lands in the record".
+
+    **So the cells no column prints are not surplus -- they are the pre-registered sweep**, and
+    running only the printed five would be a scope cut under E-5. The invariant is the subset
+    relation, in both directions: every printed column is emitted by a cell, and the sweep is
+    strictly larger than what is printed.
+    """
     printed = {c.metric for c in _tab_robust().columns}
-    unread = [c for c in cells()
-              if not ({f"success_rate{s}" for s in metric_suffixes(c)} & printed)]
-    assert len(unread) == 6, sorted((c.sigma, c.n_demos) for c in unread)
+    emitted = {f"success_rate{s}" for c in cells() for s in metric_suffixes(c)}
+    assert printed < emitted, (printed - emitted, len(printed), len(emitted))
+    unprinted = [c for c in cells()
+                 if not ({f"success_rate{s}" for s in metric_suffixes(c)} & printed)]
+    assert len(unprinted) == 6, sorted((c.sigma, c.n_demos) for c in unprinted)
