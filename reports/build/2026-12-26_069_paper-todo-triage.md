@@ -25,18 +25,18 @@ blockers: []
 Instruction 042 §2 asks for the split before the batches, because *"'most of them' is my reading of
 the register and not a measurement, and if bucket (a) is small the plan changes."*
 
-**It is not small. 66 of 76 rows apply now.** The register is overwhelmingly made of edits whose
-evidence is already committed; only 8 rows wait on a number and 2 on Vincent. So §3's plan stands as
+**It is not small. 67 of 76 rows apply now** — 66 as first filed, with row 7 corrected into (a) by VERIFY 069's required fix (§2). The register is overwhelmingly made of edits whose
+evidence is already committed; only 8 rows wait on a number and **1** on Vincent. So §3's plan stands as
 written, and the rest of this report is the row-by-row warrant for that claim plus two findings about
 the register itself.
 
 | bucket | rows | count |
 |---|---|---|
-| **(a) applies now** | 1 2 4 5 6 8 9 10 11 12 15 16 17 18 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 42 43 44 46 47 48 50 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 76 | **66** |
+| **(a) applies now** | 1 2 4 5 6 **7** 8 9 10 11 12 15 16 17 18 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 42 43 44 46 47 48 50 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 76 | **67** |
 | **(b) needs a number we do not have** | 3 13 14 19 41 49 59 75 | **8** |
-| **(c) needs Vincent** | 7 45 | **2** |
+| **(c) needs Vincent** | 45 | **1** |
 
-66 + 8 + 2 = 76, and rows 41 and 59 are counted once each in (b) while carrying a half that applies
+67 + 8 + 1 = 76, and rows 41 and 59 are counted once each in (b) while carrying a half that applies
 now — named below so neither half is lost.
 
 ## 1. Bucket (b), row by row — why each is blocked and on what
@@ -87,12 +87,50 @@ a paper edit.
 **75 — conditional** on whether E8 and E11 land before the 11 Jan freeze. Both are currently out of
 scope, so the row's own condition is unresolved rather than its number missing.
 
-## 2. Bucket (c) — the two that are Vincent's
+### 1.1 Which of the eight are blocked, and which are merely unstarted
 
-**7 — ESC-004.** The row says so itself: *"Pending Vincent's answer in ESC-004."* The GRN-500
-optimality gap is 0.000 for every method as literally specified, because `R = exp(-‖x_T-x*‖²)` is
-numerically zero on this task (the best achievable plan reaches ‖x_T-x*‖² = 282, so R = 4e-123).
-What units to report it in is a protocol question, not an edit.
+*Added on VERIFY report 069's note.* Bucket (b) is "needs a number we do not have", and three of its
+eight rows do not meet that description: nobody has done the work, which is not the same as the work
+being impossible today.
+
+| row | state | what it waits on |
+|---|---|---|
+| 3 | **blocked** | the final timing GPU, which is unsettled while both clusters are closed |
+| 13 | **blocked** | Main-1's other eight methods; `results/main1/` holds one |
+| 14 | **unstarted** | reading the baseline papers' source PDFs — no run, no machine |
+| 19 | **unstarted** | reading `sobal2025pldm` App. J.2 as source text |
+| 41 | **blocked** (half) | the SR half needs row 13's number; the τ half is applied |
+| 49 | **unstarted** | wiring sixteen declared metrics into a runner |
+| 59 | **blocked** (half) | the pre-registered `no L_VC` ablation run |
+| 75 | **blocked** | its own condition: whether the freeze arrives before E8 and E11 |
+
+So **five are blocked and three are unstarted.** The three unstarted ones need no cluster and should
+not be waiting behind one.
+
+**One of them has an open question I cannot answer for BUILD:** rows 14 and 19 need publisher-hosted
+PDFs, and several of those hosts are blocked from both the ORCHESTRATOR and VERIFY containers.
+**BUILD must state its own reach** rather than leave the rows looking writable — instruction 042 §2b
+already asked for this and the triage did not answer it.
+
+## 2. Bucket (c) — the one that is Vincent's
+
+**7 was wrong, and it is corrected here rather than quietly: it is bucket (a), batch 5.**
+*Required fix, VERIFY report 069; applied by ORCHESTRATOR 2026-12-26 while BUILD is mid-probe.*
+The row was placed in (c) on the strength of its own closing sentence, *"Pending Vincent's answer in
+ESC-004."* **ESC-004 is closed.** `ESCALATIONS.md:1918` marks it `[CLOSED]`, and it was answered on
+**2026-12-12** and recorded as **D-30**, which gives the replacement formula outright —
+`mean_episodes[ ‖x_T(pi)-x*‖² - ‖x_T(oracle)-x*‖² ]`, log-reward units, Vincent's answer accepted in
+instruction 006 §2 — and names row 7's own two targets, `app:metrics` and `tab:grn`, as the work
+left. So nothing is pending: the units are decided, and writing them into the paper is an edit.
+**Bucket (a) is 67 and bucket (c) is 1.** 67 + 8 + 1 = 76.
+
+**The standing rule this earns, and it generalises past this row** (VERIFY's wording, kept):
+*a row's own text is not evidence that its blocker is open, because the row is what goes stale when
+the answer lands.* A register row is written at the moment a question is asked and nothing rewrites
+it when the question is answered; the answer lands in a different file. So a blocker is checked in
+the register that owns it — `ESCALATIONS.md` for an ESC, `DECISIONS.md` for a D — never in the row
+that cites it. `docs/DATA.md`'s pointer at ESC-001 is stale in exactly this way and is the second
+instance.
 
 **45 — adopt the generated tables?** Whether to drop the grey orientation numbers and the
 hand-written captions in favour of `paper/tables/`'s generated output changes what the paper shows a

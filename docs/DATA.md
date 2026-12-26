@@ -48,8 +48,11 @@ the paper". Distributing a combined work would be a licence conflict, so:
   current NumPy live in our own `latentflow/envs/sergio_loader.py`;
 * SERGIO is imported at run time from a path the user clones themselves, pinned by the commit above.
 
-This is the usual way to keep a GPL tool at arm's length, but whether it is sufficient for the
-release is Vincent's call: **ESC-001** in `ESCALATIONS.md`.
+This is the usual way to keep a GPL tool at arm's length, and it has been **accepted**: ESC-001 is
+closed in `ESCALATIONS.md` and the answer is recorded as **D-10**, which the README's licence section
+now states (build report 073). *This paragraph read "whether it is sufficient for the release is
+Vincent's call" until 2026-12-26, when VERIFY report 069 found it still pointing at an open
+escalation that had been closed — `PROTOCOL.md` item 14's second instance.*
 
 ## SERGIO — measured cost (feeds M1.1 and the G1 budget re-plan)
 
