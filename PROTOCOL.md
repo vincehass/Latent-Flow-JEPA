@@ -106,6 +106,28 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
     had been closed two weeks earlier as D-30 with the formula given outright; and `docs/DATA.md`
     still points at ESC-001 the same way. The cheap form of the check is one grep per citation.
 
+15. **A test asserts the thing written, not the name it was written from.** VERIFY's line and its
+    five instances; ORCHESTRATOR wrote the item. Over five cycles one fault wore five costumes, each
+    on a test of ORCHESTRATOR's that was honestly wrong in a new way, one per cycle:
+
+    | costume | cycle | the test asserted | what it missed |
+    |---|---|---|---|
+    | **shape** | 28 (#43) | a CLI invocation of `decoder_ceiling.py` | the fixture reaches only the exit-3 and exit-2 paths, both returning before the loader, so the reverted split pass-through left 21 passed — the shape of the fixture stops the test reaching the code at all |
+    | **data** | 30 (#49) | a loader fixture could fail | its `singles` and `control` plans are no-ops, admissible under *any* split, so the split under test did nothing to them |
+    | **scope** | 33 (#54) | an assignment's sources, then the whole of `main()` | the CIPE block guarantees a `rollout(encode(...))` somewhere, so the substitution D-79 forbids by name still passed |
+    | **subject** | 34 (#57) | `_shared["estimand"]`, a string the estimator writes about itself | conditioning restored at every call site with the critic widened to take it |
+    | **referent** | 35 (#61) | the key, and the name the value was built under | the records given `train_data.provenance` while the right dict was built and discarded |
+
+    **The operational warning, which is the part that makes it usable:** every time, the test named
+    its property correctly *and* asserted something that property implies but which does not imply
+    the property. A reviewer who reads the name and the assertion separately misses it on every one
+    of the five. **Read them together, and ask what else could satisfy the assertion.**
+
+    And choose the sabotage that looks like the next commit, not the simplest break. ORCHESTRATOR's
+    own check on the referent costume deleted the key, where the realistic future edit is a *revert*
+    to the previous value — a sabotage chosen as the simplest break tends to confirm the half that
+    was already safe.
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
