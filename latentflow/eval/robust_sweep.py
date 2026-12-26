@@ -28,8 +28,8 @@ from dataclasses import dataclass
 from ..data.pusht_pixel import N_VAL_DEMONSTRATIONS
 from ..envs.pusht_pixel import ACTION_NOISE_LEVELS, DEMO_COUNTS
 
-__all__ = ["LEFT_HALF_DEMOS", "RIGHT_HALF_SIGMA", "RobustCell", "cells", "left_half",
-           "metric_key", "right_half", "shared_cell"]
+__all__ = ["LEFT_HALF_DEMOS", "RIGHT_HALF_SIGMA", "RobustCell", "axes_of", "cells", "left_half",
+           "metric_key", "metric_suffixes", "right_half", "shared_cell"]
 
 # D-59, in one place each. A ruling that moved either of them changes one line here and every cell
 # of the table follows, rather than a value being repeated across the run path and the generator.
@@ -37,6 +37,9 @@ LEFT_HALF_DEMOS = 500            # the noise sweep runs at the largest demonstra
 RIGHT_HALF_SIGMA = 0.0           # the demonstration sweep runs noise-free
 
 AXES = ("sigma", "demos")
+
+# The metric every suffixed column is a variant of. `metric_suffixes` subtracts it.
+_BARE = "success_rate"
 
 
 @dataclass(frozen=True)
@@ -120,4 +123,40 @@ def cells() -> tuple[RobustCell, ...]:
         if cell not in seen:
             seen.add(cell)
             out.append(cell)
+    return tuple(out)
+
+
+def axes_of(cell: RobustCell) -> tuple[str, ...]:
+    """The axes whose half this cell belongs to, in `AXES` order.
+
+    **This is the whole of why a run cannot simply emit both keys.** A left-half cell at
+    sigma = 0.1 sits at 500 demonstrations, so naming it `success_rate_demos500` would file a
+    noisy run under the demonstration sweep's noise-free column -- the run would succeed and only
+    the caption would be wrong, which is the failure `_pixel_splits` already refuses to allow by
+    defaulting an axis. Membership is read off `left_half()` and `right_half()` rather than from
+    the cell's own values, so a change to D-59 moves it without touching this function.
+
+    The shared cell is in both halves and so carries two keys, which is the redundancy D-59 buys.
+    A cell outside the pre-registered grid belongs to neither half and gets no key at all.
+    """
+    halves = {"sigma": left_half(), "demos": right_half()}
+    return tuple(axis for axis in AXES if cell in halves[axis])
+
+
+def metric_suffixes(cell: RobustCell) -> tuple[str, ...]:
+    """What `pusht_pixel_metrics(outcome, suffix=...)` must be called with for this cell.
+
+    Derived from `metric_key` by removing the prefix the bare metric already carries, so the
+    suffix and the column name cannot drift apart: if `metric_key` ever stops agreeing with
+    `success_rate` + suffix, this raises instead of silently producing a key no column reads.
+    """
+    out = []
+    for axis in axes_of(cell):
+        key = metric_key(cell, axis)
+        if not key.startswith(_BARE):
+            raise AssertionError(
+                f"metric_key gave {key!r}, which does not extend {_BARE!r}; a suffix cannot be "
+                "derived from it and scripts/run.py would write a key no column of tab:robust "
+                "reads. Change this module and tests/test_pusht_pixel_run.py together.")
+        out.append(key[len(_BARE):])
     return tuple(out)

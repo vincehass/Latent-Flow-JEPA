@@ -90,17 +90,34 @@ METRIC_SOURCES = {
     # refuses any other task rather than pretending a third task's reward is one of these.
     # Still pending because the group that is NOT built, GRN-500-2A, needs a third
     # (instruction 032 §1's canary), and METRIC_SOURCES is keyed by metric alone.
-    "nashconv": ("M3.1 (Maze2D-2 and PushT-2 both record it since item 5; "
-                 "GRN-500-2A's own samplers are not built)"),
+    # NOT changed to "runner" here, and the reason is worth stating: the key is read by three
+    # groups and D-78 cuts two of them. PushT-2's column is kept and `pusht2_nashconv` records it;
+    # Maze2D-2's column is cut (its reward is mostly exact zeros) and GRN-500-2A is cut entire, so
+    # its samplers will not be built. The column is therefore write-ready for the only group still
+    # in scope, and this entry stays pending because `METRIC_SOURCES` is keyed by metric alone and
+    # cannot say "runner for one group and cut for two". Resolving that is a table-rows question,
+    # not a wiring one (report 057 §4).
+    "nashconv": ("M3.1 (PushT-2 records it since item 5 and its column is KEPT; Maze2D-2's column "
+                 "and GRN-500-2A entire are cut by D-78, so GRN-500-2A's samplers will not be "
+                 "built)"),
     # Columns of experiments that have not been built at all.
     "unseen_success_rate": "M2.3 (Main-2's held-out split)",
     "seen_unseen_gap": "M2.3 (Main-2's held-out split)",
-    "success_rate_demos1": "M4.1 (Main-4's demonstration-count sweep)",
-    "success_rate_demos5": "M4.1 (Main-4's demonstration-count sweep)",
-    "success_rate_demos500": "M4.1 (Main-4's demonstration-count sweep)",
-    "success_rate_sigma0.0": "M4.1 (Main-4's action-noise sweep)",
-    "success_rate_sigma0.1": "M4.1 (Main-4's action-noise sweep)",
-    "success_rate_sigma0.5": "M4.1 (Main-4's action-noise sweep)",
+    # `tab:robust`. **Two counts, both correct, and they are not the same count.** The
+    # pre-registered table has **twelve columns** -- five sigmas and seven demonstration counts,
+    # which is what D-61, DEV-014 part 3 and `PAPER_TODO` 54 mean by "all twelve columns", and what
+    # the sweep emits as keys over `cells()`' eleven configurations. **`TAB_ROBUST` declares six of
+    # them**, so six cells are read by no printed column. `scripts/run.py`'s pixel branch records each cell under its
+    # own column name since report 057: `robust_sweep.metric_suffixes` decides which axes a cell is
+    # named on, so a left-half cell is not filed under the demonstration column it happens to sit
+    # at, and the shared cell carries both keys as D-59 intends. The runner writes them; what is
+    # still owed is the sweep itself (M4.1, pixel Push-T, eleven cells x 10 seeds).
+    "success_rate_demos1": "runner",
+    "success_rate_demos5": "runner",
+    "success_rate_demos500": "runner",
+    "success_rate_sigma0.0": "runner",
+    "success_rate_sigma0.1": "runner",
+    "success_rate_sigma0.5": "runner",
     # Main-5, Perturb-seq. Written by `scripts/run_perturbseq_prediction.py` (report 038) -- the
     # three metrics per stratum, and the strata are the appendix's own. On Norman 2019 only
     # `both_singles_seen` is non-empty (every double's genes appear as singles), so the other two

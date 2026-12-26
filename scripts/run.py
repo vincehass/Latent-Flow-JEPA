@@ -1391,6 +1391,8 @@ def main() -> None:
             make_pusht_pixel_episodes,
             pusht_pixel_metrics,
         )
+        from latentflow.eval import robust_sweep
+        from latentflow.eval.robust_sweep import RobustCell, metric_suffixes
         from latentflow.planners.interface import goal_conditioned_log_reward
         from latentflow.utils.reward_mask import reward_slots
 
@@ -1474,10 +1476,33 @@ def main() -> None:
         first = _PixelPlannerEpisode(episodes[0], env, as_float)
         timing = time_planning_calls(lambda: plan_fn(first), tcfg, modules=components)
 
-        # One cell of `tab:robust`, named by its own axes. `suffix` is empty here: a run IS one
-        # cell, and `pusht_pixel_metrics`' suffix exists for a run that evaluates several.
+        # One cell of `tab:robust`, named by its own axes. The bare metrics are written for a
+        # smoke run and for any reader who wants the cell's own number; the suffixed copies are
+        # what `tab:robust`'s columns actually read, and **without them every column printed
+        # \TBD with all ten seeds present** -- the silent failure
+        # `test_every_printed_column_of_tab_robust_is_filled_by_some_cell` is named for and did
+        # not catch, because it checked the key-naming function and not the record. Which axes a
+        # cell is named on is `robust_sweep.axes_of`'s decision, not this block's: a left-half
+        # cell must NOT be filed under the demonstration column it happens to sit at.
+        _cell = RobustCell(float(args.action_sigma), int(args.demos))
+        # `_pixel_splits` refuses an off-grid value on either axis, but **accepts any on-grid
+        # combination**: 35 pairs pass it where `cells()` names 11, so 24 of them -- sigma 0.1 with
+        # 1 demonstration, say -- would train, write the bare metric alone, and print \TBD with
+        # every seed present. That is this block's own failure moved one step out, accepted by the
+        # guard whose own message says defaulting an axis is how a cell is reported in the wrong
+        # column while the run succeeds (VERIFY 082's required fix).
+        if not metric_suffixes(_cell):
+            raise SystemExit(
+                f"--action-sigma {args.action_sigma:g} with --demos {args.demos} is on both grids "
+                "but is not a cell of tab:robust: D-59 puts the noise sweep at "
+                f"{robust_sweep.LEFT_HALF_DEMOS} demonstrations and the demonstration sweep at "
+                f"sigma {robust_sweep.RIGHT_HALF_SIGMA:g}, so the table's cells are "
+                f"{[(c.sigma, c.n_demos) for c in robust_sweep.cells()]}. This run would train and "
+                "write no column's key.")
         metrics = {
             **pusht_pixel_metrics(outcome),
+            **{k: v for suffix in metric_suffixes(_cell)
+               for k, v in pusht_pixel_metrics(outcome, suffix).items()},
             **{k: float(v) for k, v in phase2.items()},
             "phase2_seconds": phase2_seconds,
             "eval_seconds": eval_seconds,
