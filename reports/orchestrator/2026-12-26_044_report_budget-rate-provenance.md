@@ -8,7 +8,7 @@ status: done
 branch: orch/043-projected-rate-provenance
 pr: ""
 instruction: reports/orchestrator/2026-12-26_043_instruction.md
-tests: "tests/test_budget_plan.py tests/test_configs.py -> 85 passed"
+tests: "tests/test_budget_plan.py tests/test_configs.py -> 85 passed (re-run after VERIFY 065's required fix)"
 fir_job_ids: []
 gpu_hours_requested: 0
 gpu_hours_used: 0
@@ -70,6 +70,41 @@ measures the error at **8×**, which "amortised over few steps" does not prepare
   figure scaled from 60 steps)".
 - The checkpoint bullet keeps its ~41 s and adds what the same 200 steps cost at the one full-budget
   rate this project has (~5 s).
+
+## 3a. VERIFY report 065's required fix: my §4 claim was false
+
+**"No H100 or MI250X steady-state rate is measured or asserted anywhere in this project" is wrong.**
+`docs/BUDGET.md` carries, four sections below the one I was fixing, *The full-budget probe that
+answered it* (instruction 021 §1, report 035): three configurations at the full 20,000 steps on LUMI,
+jobs **24566384 / 24566385 / 24566386**. I checked the records rather than the prose —
+`results/_smoke/main1_tune/GRN-500/world_model/seed_1{07,16,19}.json`, each with
+`extra.phase1_only: true`, `extra.tune.wm_steps: 20000`, `device: cuda:AMD Instinct MI250X` — and
+they give **264.09 / 269.03 / 267.63 s**, mean **266.92 s**, i.e. **0.013346 s a step**.
+
+So:
+
+- the projection is **15.3× too high**, not ~8×, and since `wall_time_s` is the whole in-process run
+  rather than the phase-1 window alone, **15.3× is a floor**;
+- **the replacement does not wait on a closed machine.** It is already in this file, on the machine
+  the paper will quote, and was there before I wrote that it did not exist;
+- the ~8× figure came from comparing against the M1, which is itself slower than a GCD. On the
+  measured rates the M1 is **1.87×** one MI250X GCD, not the **1.98×** build report 068 computed
+  against the superseded 4.2 GCD-min prediction. The conclusion is unchanged — a laptop at twice a
+  GCD is an ordinary result — and report 068 keeps its text, a report recording what was true when
+  filed.
+
+**How I got it wrong, since that is the useful part.** I read the section I was fixing and took its
+"first phase-1 training ever timed" framing at face value as the only timing in the file. The whole
+defect I was fixing is a figure that was never re-checked against a later measurement, and I repeated
+it one register up by not searching the file for a later measurement. The method VERIFY used — grep
+the register for every statement of the same quantity before declaring one unreplaceable — is the
+one I should have used.
+
+The row is now marked **superseded** rather than merely "projected", with the three jobs, the three
+wall times, the mean and the 15.3× named, and `--checkpoint-every`'s help quotes the measured MI250X
+rate (200 steps ≈ 2.7 s) instead of the projection. **No budget is re-derived in this edit**, and the
+projection is kept beside the measurement with its provenance, because it is cited elsewhere and a
+labelled superseded figure serves a later reader better than a hole.
 
 ## 4. What I deliberately did NOT change
 
