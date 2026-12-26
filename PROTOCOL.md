@@ -179,6 +179,47 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
     that this trap "had already been recorded" turned out to be about the other one: **a self-report
     about the register is not a reading of the register** (item 14's cousin).
 
+18. **Follow the pointer, do not read it.** VERIFY's line and its three instances; ORCHESTRATOR wrote
+    the item, having written all three. **A wrong pointer to a correct claim is the only class of
+    fault review cannot catch by reading, because reading is what confirms it** — the reader checks
+    the sentence, agrees with it, and never opens the document named beside it. The check is right
+    and the **address** is wrong.
+
+    **Item 14 is this item's special case, not its contrast** (required by VERIFY's review of this PR, whose report file carries the number; the first
+    draft said every other fault in items 12–17 was a check narrower than its name, which is true only
+    of 13, 15 and 16). "Check the register that owns the blocker, never the row citing it" *is* follow
+    the pointer, with a blocker citation as the pointer. So 18's novelty is not that it differs from
+    what came before — **it is that 14 generalises**, and the generalisation is the part review cannot
+    catch by reading.
+
+    **18 does not replace 14, and 14 keeps its own instance.** Item 16 applies here, to this item: 14's
+    specific teeth are that *a row's own claim about its blocker is not evidence about the blocker*,
+    and that *the register owning it is where to look*. Follow the pointer alone would let a reader
+    open the citing row, find the blocker named there, and stop **one document short** — which is
+    exactly `PAPER_TODO` row 7, answered two weeks earlier in a file nobody opened.
+
+    The three, all in instruction 054, all found by opening the thing cited:
+
+    | the citation | what was actually there |
+    |---|---|
+    | build report 076, for the `set -- $cfgseed` instance | the report holds no `zsh`, no `set --`, no `cfgseed`; nothing was written, so **no record of it exists at all** |
+    | `PROTOCOL.md` §4, for the results layout | §4 is Report files; the layout is §5, Results integrity |
+    | D-56, for the ≥ 13 rank limb | D-56 sets that threshold for `val_target_effective_rank`; the quantity cited was `val_effective_rank`, which is **D-53(b)** |
+
+    Each cost one grep. **Nobody spends the grep, because the claim reads true.**
+
+    **Where to point, and why it is a rule rather than a habit — the asymmetry.** A line number in a
+    **report** is stable, because reports are never edited. A line number in a **register** rots
+    silently, because registers grow. So: cite the **symbol or the section** in a register, and the
+    **report plus line** anywhere else.
+
+    **The same subject from the other end: a register item's number becomes load-bearing the moment
+    anything cites it.** A pending item is numbered against the main it will meet, or not numbered at
+    all. The three pointers above were wrong addresses to real things; a renumber is the reverse — it
+    makes real addresses point at the wrong things, and the reports carrying them are never edited.
+    (When items 16 and 17 collided on one afternoon, both were kept and neither renumbered, for
+    exactly this reason.)
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
