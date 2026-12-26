@@ -41,7 +41,7 @@ def _calls(node: ast.AST, name: str) -> list[ast.Call]:
     return found
 
 
-def _dataflow_sources(fn: ast.AST, name: str, rounds: int = 6) -> list[ast.AST]:
+def _dataflow_sources(fn: ast.AST, name: str, rounds: int = 6) -> dict[str, list[ast.AST]]:
     """Every expression `name` can have come from, following names transitively.
 
     One hop is not enough for the runner: `latents` is `np.empty_like(stacked)` and
@@ -50,10 +50,15 @@ def _dataflow_sources(fn: ast.AST, name: str, rounds: int = 6) -> list[ast.AST]:
     rollout and has to fall back to asserting on the whole function, which is the
     fault VERIFY report 066 caught. So: collect what assigns the name, and what
     `.append()`s to it, then repeat for every name appearing in what was collected.
+
+    Returns `{assigned name: [expressions assigned to it]}` rather than a flat list, so a
+    caller can tell the **dataflow path** (`latents` <- `stacked` <- `z_rows`) from names
+    that merely appeared inside it (`model`, `args`, `b`). VERIFY report 067 showed why
+    that distinction has to be available: see `_rollout_path`.
     """
     frontier = {name}
     seen: set[str] = set()
-    collected: list[ast.AST] = []
+    collected: dict[str, list[ast.AST]] = {}
     for _ in range(rounds):
         nxt: set[str] = set()
         for target in frontier - seen:
@@ -73,12 +78,38 @@ def _dataflow_sources(fn: ast.AST, name: str, rounds: int = 6) -> list[ast.AST]:
                         and node.func.value.id == target:
                     values.extend(node.args)
                 for value in values:
-                    collected.append(value)
+                    collected.setdefault(target, []).append(value)
                     nxt.update(sub.id for sub in ast.walk(value) if isinstance(sub, ast.Name))
         frontier = nxt
         if not frontier - seen:
             break
     return collected
+
+
+def _rollout_path(sources: dict[str, list[ast.AST]]) -> set[str]:
+    """The names that carry the rollout's value forward, to a fixed point.
+
+    A name is on the path if something assigned to it calls `rollout()`, or if something
+    assigned to it mentions a name already on the path. On the runner that is
+    `z_rows` -> `stacked` -> `latents`, and **not** `model`, `args`, `cfg`, `b` or
+    `device`, which only appear inside those expressions (`b` is a loop binding and is
+    assigned nothing at all).
+    """
+    path: set[str] = set()
+    for _ in range(len(sources) + 1):
+        grown = False
+        for target, values in sources.items():
+            if target in path:
+                continue
+            for value in values:
+                mentions = {sub.id for sub in ast.walk(value) if isinstance(sub, ast.Name)}
+                if _calls(value, "rollout") or (mentions & path):
+                    path.add(target)
+                    grown = True
+                    break
+        if not grown:
+            break
+    return path
 
 
 def test_the_runner_takes_a_singles_root(main_fn):
@@ -125,13 +156,14 @@ def test_the_probe_reads_the_rolled_out_latent_and_not_the_decoded_observation(m
 
     sources = _dataflow_sources(main_fn, target_name)
     assert sources, f"nothing assigns {target_name}"
+    flat = [v for values in sources.values() for v in values]
 
     # VERIFY report 066's required fix. This used to assert on the whole of main(),
     # which tests nothing: the CIPE block a few lines above guarantees a
     # `rollout(encode(...))` somewhere in the function, so the substitution D-79
     # forbids -- handing the probe `encode(x_T)`, the decoded end point -- passed.
     # The assertion is on the expressions `target_name` actually comes from.
-    rollouts = [r for src in sources for r in _calls(src, "rollout")]
+    rollouts = [r for src in flat for r in _calls(src, "rollout")]
     assert rollouts, (
         f"nothing feeding {target_name} calls rollout(): the probe is not reading the "
         f"predicted latent"
@@ -139,7 +171,15 @@ def test_the_probe_reads_the_rolled_out_latent_and_not_the_decoded_observation(m
     assert any(_calls(r, "encode") for r in rollouts), (
         f"{target_name} comes from a rollout that does not encode an observation"
     )
-    decodes = [d for src in sources for d in _calls(src, "decode")]
+    # Bounded to the DATAFLOW PATH: every expression assigned to a name that carries the
+    # rollout's value forward -- `z_rows`, `stacked`, `latents` -- and nothing assigned to
+    # names that merely appear inside them. That is the bound VERIFY report 067 asked for,
+    # and sabotage 4 is why it is this one and not the rollout-bearing expression alone:
+    # `stacked = model.decode(np.concatenate(z_rows))` moves the decode one hop down, which
+    # is what a refactor does when it lifts the decode out of the append, and the narrower
+    # bound passed it 6/6.
+    path = _rollout_path(sources)
+    decodes = [d for target in path for src in sources[target] for d in _calls(src, "decode")]
     assert not decodes, (
         f"{target_name} passes through decode(): probing the decoded observation measures "
         f"the decoder, not the latent the partition claim is about (D-79)"
