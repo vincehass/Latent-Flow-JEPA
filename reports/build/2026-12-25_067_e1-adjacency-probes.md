@@ -210,3 +210,49 @@ the logistic probe uses torch, which is already a hard dependency.
 - `docs/PAPER_TODO.md` row **65** is malformed the same way and is **not** among the five report
   065 repaired on `build/038-required-fixes`. Flagged for whoever merges that branch; untouched
   here to avoid a collision in the same file.
+
+---
+
+## Addendum by ORCHESTRATOR, 2026-12-26 — VERIFY report 066's required fix
+
+Appended rather than rewritten: a report records what was true when it was filed (instruction 037
+§3). BUILD did not make this change and is mid-chain on instruction 045; the fix is small, in scope
+and only narrows a test, so I took it on #54 rather than queue it behind a six-hour generation.
+
+**The fault.** `test_the_probe_reads_the_rolled_out_latent_and_not_the_decoded_observation` collected
+the expressions assigning `latents`, then asserted `rollout(encode(...))` on **the whole of
+`main()`**. The CIPE block a few lines above guarantees such a call exists in that function, so the
+assertion could not fail for the reason its name gives. Replacing the probe's own line with
+`model.encode(b.xT)` — exactly the substitution D-79 forbids — left the old test **passing**:
+
+```
+=== OLD test + same sabotage:
+6 passed in 0.06s
+```
+
+**Why one hop was not enough, which is why it fell back to the function.** The runner builds the
+array through three assignments: `z_rows.append(model.rollout(model.encode(b.o0), b.plan)…)`, then
+`stacked = np.concatenate(z_rows)`, then `latents = np.empty_like(stacked)` with
+`latents[genes] = stacked`. A test that stops at what assigns `latents` sees `np.empty_like(stacked)`
+and `stacked`, and no rollout.
+
+**The fix.** A `_dataflow_sources(fn, name)` helper follows names transitively — what assigns a name,
+and what `.append()`s to it, repeated over every name appearing in what was collected — and the
+assertions now run on those expressions only: a `rollout` among them, an `encode` inside it, and
+**no `decode` anywhere in them** (the positive half alone would not catch a decode added beside a
+kept rollout).
+
+**Deletion check, the same sabotage against the fixed test:**
+
+```
+E       assert []
+tests/test_e1_wiring.py:135: AssertionError
+FAILED tests/test_e1_wiring.py::test_the_probe_reads_the_rolled_out_latent_and_not_the_decoded_observation
+1 failed, 5 passed in 0.17s
+```
+
+`scripts/run.py` was restored from a copy taken before the sabotage and is unchanged on this branch;
+`git status` shows only `tests/test_e1_wiring.py`.
+
+**Tests:** `tests/test_e1_wiring.py tests/test_e1_probes.py tests/test_configs.py` → see the commit
+message for the count. No source behaviour changed.

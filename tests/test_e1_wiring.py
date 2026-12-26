@@ -41,6 +41,46 @@ def _calls(node: ast.AST, name: str) -> list[ast.Call]:
     return found
 
 
+def _dataflow_sources(fn: ast.AST, name: str, rounds: int = 6) -> list[ast.AST]:
+    """Every expression `name` can have come from, following names transitively.
+
+    One hop is not enough for the runner: `latents` is `np.empty_like(stacked)` and
+    `latents[genes] = stacked`, `stacked` is `np.concatenate(z_rows)`, and the rollout
+    is inside `z_rows.append(...)`. A test that stops at the first hop finds no
+    rollout and has to fall back to asserting on the whole function, which is the
+    fault VERIFY report 066 caught. So: collect what assigns the name, and what
+    `.append()`s to it, then repeat for every name appearing in what was collected.
+    """
+    frontier = {name}
+    seen: set[str] = set()
+    collected: list[ast.AST] = []
+    for _ in range(rounds):
+        nxt: set[str] = set()
+        for target in frontier - seen:
+            seen.add(target)
+            for node in ast.walk(fn):
+                values: list[ast.AST] = []
+                if isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name) and t.id == target:
+                            values.append(node.value)
+                        elif isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) \
+                                and t.value.id == target:
+                            values.append(node.value)
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                        and node.func.attr == "append" \
+                        and isinstance(node.func.value, ast.Name) \
+                        and node.func.value.id == target:
+                    values.extend(node.args)
+                for value in values:
+                    collected.append(value)
+                    nxt.update(sub.id for sub in ast.walk(value) if isinstance(sub, ast.Name))
+        frontier = nxt
+        if not frontier - seen:
+            break
+    return collected
+
+
 def test_the_runner_takes_a_singles_root(main_fn):
     literals = {
         a.value
@@ -83,24 +123,26 @@ def test_the_probe_reads_the_rolled_out_latent_and_not_the_decoded_observation(m
     assert isinstance(assigned, ast.Name)
     target_name = assigned.id
 
-    sources: list[ast.AST] = []
-    for node in ast.walk(main_fn):
-        if isinstance(node, ast.Assign):
-            for t in node.targets:
-                if isinstance(t, ast.Name) and t.id == target_name:
-                    sources.append(node.value)
-                if isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) \
-                        and t.value.id == target_name:
-                    sources.append(node.value)
+    sources = _dataflow_sources(main_fn, target_name)
     assert sources, f"nothing assigns {target_name}"
 
-    # The latent handed in must trace back to a rollout, and the probe block must
-    # not decode on the way.
-    block = ast.Module(body=[n for n in main_fn.body], type_ignores=[])
-    rollouts = _calls(block, "rollout")
-    assert rollouts, "the runner never calls rollout()"
+    # VERIFY report 066's required fix. This used to assert on the whole of main(),
+    # which tests nothing: the CIPE block a few lines above guarantees a
+    # `rollout(encode(...))` somewhere in the function, so the substitution D-79
+    # forbids -- handing the probe `encode(x_T)`, the decoded end point -- passed.
+    # The assertion is on the expressions `target_name` actually comes from.
+    rollouts = [r for src in sources for r in _calls(src, "rollout")]
+    assert rollouts, (
+        f"nothing feeding {target_name} calls rollout(): the probe is not reading the "
+        f"predicted latent"
+    )
     assert any(_calls(r, "encode") for r in rollouts), (
-        "no rollout(encode(...)) anywhere: the probe is not reading the predicted latent"
+        f"{target_name} comes from a rollout that does not encode an observation"
+    )
+    decodes = [d for src in sources for d in _calls(src, "decode")]
+    assert not decodes, (
+        f"{target_name} passes through decode(): probing the decoded observation measures "
+        f"the decoder, not the latent the partition claim is about (D-79)"
     )
 
 
