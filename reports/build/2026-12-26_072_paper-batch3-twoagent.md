@@ -6,7 +6,7 @@ item: "Instruction 042 §3, batch 3 — `tab:twoagent` restructured, with E4 and
 status: done
 branch: build/042-paper-batches
 pr: ""
-commit: ""
+commit: 19e29d0
 instruction: reports/orchestrator/2026-12-25_042_instruction.md
 tests: "not run — no repo source changed on this branch; sabotage E for the new tabular check is in §2"
 fir_job_ids: []
