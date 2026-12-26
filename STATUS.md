@@ -22,4 +22,4 @@ Critical path: **ESC-016** (no eligible world model) -> Main-1 -> Main-2, Main-3
 Open escalations: see ESCALATIONS.md
 GPU-hours: see docs/BUDGET.md
 
-Latest instruction: `reports/orchestrator/2026-12-26_046_instruction.md` (the predictions come before the drafting: measure which of P4-P7 the M1 can finish, then finish them)
+Latest instruction: `reports/orchestrator/2026-12-26_047_instruction.md` (run the EMA pair; the provenance gap is ORCHESTRATOR's; then finish instruction 046)
