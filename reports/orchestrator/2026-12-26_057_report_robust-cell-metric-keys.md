@@ -167,3 +167,32 @@ CJAS needs, and for the same reason.
 The test is kept but renamed to the invariant it pins rather than to a defect:
 `test_the_printed_table_is_a_proper_subset_of_the_pre_registered_sweep`, which asserts the subset
 relation in both directions. `make_tables.py` states it in prose and nothing tested it.
+
+
+## 9. CI caught what the local selection could not, and it was this PR's own failure
+
+`tests/test_make_tables.py` holds
+`test_a_metric_claimed_to_come_from_the_runner_is_one_the_runner_writes`, which greps
+`METRIC_WRITERS` for `"<metric>":` or `metrics["<metric>"]`. Marking the six robust metrics `runner`
+made six of its cases fail: **CI red on this PR, not a stale head.** My local selection never ran
+that file.
+
+**The test was right and the claim was the unusual one.** `tab:robust`'s keys are *constructed* —
+`pusht_pixel_metrics` builds `f"success_rate{suffix}"` — so no literal key exists anywhere, and a
+pattern search over the writers cannot see them. That is a limit of grepping for a name, **not a
+reason to loosen the claim**, so the six are checked by **calling the writer**: a new test invokes
+`pusht_pixel_metrics` on each cell's suffix and asserts the declared key comes back. That is
+stronger than the grep it replaces for those six — a grep can be satisfied by a comment, as #65's
+was, and a returned key cannot.
+
+Three guards now sit in the right places, and S8 shows the division is real: **reverting the wiring
+fails the two tests in `test_pusht_pixel_run.py` and leaves the new execution test passing**, which
+is correct — that test is about the *writer* naming the key, and the wiring is what the other two
+own. Confusing the two is how this PR's original fault survived.
+
+- the constructed set is **derived** from `cells()` and `metric_suffixes`, never listed by hand;
+- `test_every_declared_robust_column_is_a_constructed_key` ties the skip to the table, so a printed
+  column that stops being constructed falls back into the grep test rather than out of both.
+
+Counts: `test_make_tables.py` 125 passed, 6 skipped. With `test_pusht_pixel_run.py` and
+`test_configs.py`: **252 passed, 6 skipped in 86.24 s.**

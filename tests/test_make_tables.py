@@ -497,6 +497,17 @@ def test_metric_sources_declares_nothing_that_no_table_uses():
     assert not set(METRIC_SOURCES) - used, f"stale: {sorted(set(METRIC_SOURCES) - used)}"
 
 
+# `tab:robust`'s keys are **constructed**, not literal: `pusht_pixel_metrics` builds
+# `f"success_rate{suffix}"` from the suffix `robust_sweep.metric_suffixes` gives the run's cell
+# (report 057). So the grep below cannot see them and correctly reported them as unwritten -- which
+# is a limit of grepping for a name, not a reason to loosen the claim. They are checked by
+# **calling the writer** instead, in the test under this one, which is a stronger check than any
+# pattern: it runs the code that names the key.
+def _constructed_runner_keys() -> set[str]:
+    from latentflow.eval.robust_sweep import cells, metric_suffixes
+    return {f"success_rate{s}" for c in cells() for s in metric_suffixes(c)}
+
+
 @pytest.mark.parametrize("metric",
                          sorted(m for m, owner in METRIC_SOURCES.items() if owner == "runner"))
 def test_a_metric_claimed_to_come_from_the_runner_is_one_the_runner_writes(metric):
@@ -505,11 +516,43 @@ def test_a_metric_claimed_to_come_from_the_runner_is_one_the_runner_writes(metri
     Matched as a dict key or a `metrics[...]` assignment rather than anywhere in the file, so that
     a name appearing only in a comment or a docstring does not satisfy the claim.
     """
+    if metric in _constructed_runner_keys():
+        pytest.skip("constructed key -- checked by calling the writer in the next test")
     patterns = (f'"{metric}":', f'metrics["{metric}"]')
     hits = [w for w in METRIC_WRITERS
             if any(pat in (ROOT / w).read_text() for pat in patterns)]
     assert hits, (f"METRIC_SOURCES calls {metric!r} a runner metric, but none of {METRIC_WRITERS} "
                   f"writes it; the column would stay \\TBD for ever")
+
+
+@pytest.mark.parametrize("metric", sorted(_constructed_runner_keys()))
+def test_a_constructed_runner_key_is_produced_by_calling_the_writer(metric):
+    """The six `tab:robust` keys, verified by running `pusht_pixel_metrics` on the cell's suffix.
+
+    The grep above would pass on a comment; this cannot, because the key has to come back from the
+    function. The outcome is the smallest shape the function reads -- one episode, every array it
+    names -- so the test is about the naming and not about the numbers.
+    """
+    import numpy as np
+
+    from latentflow.eval.pusht_pixel import pusht_pixel_metrics
+    from latentflow.eval.robust_sweep import cells, metric_suffixes
+
+    outcome = {k: np.asarray(v) for k, v in {
+        "success": [True], "log_reward": [0.0], "reward": [1.0], "clipped_fraction": [0.0],
+        "success_noop": [False], "log_reward_noop": [-1.0]}.items()}
+    produced = {k for c in cells() for s in metric_suffixes(c)
+                for k in pusht_pixel_metrics(outcome, s)}
+    assert metric in produced, (
+        f"{metric!r} is declared a runner metric but no cell's call to pusht_pixel_metrics "
+        "produces it")
+
+
+def test_every_declared_robust_column_is_a_constructed_key():
+    """Ties the skip above to the table: if a printed column stops being constructed, it falls
+    back into the grep test rather than out of both."""
+    printed = {c.metric for c in TABLES["tab:robust"].columns}
+    assert printed <= _constructed_runner_keys(), printed - _constructed_runner_keys()
 
 
 @pytest.mark.parametrize("metric",
