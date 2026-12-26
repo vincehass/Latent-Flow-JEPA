@@ -6,7 +6,7 @@ item: "Instruction 042 §2 — triage of all 76 PAPER_TODO rows into applies-now
 status: done
 branch: build/042-paper-triage
 pr: ""
-commit: ""
+commit: f9436ab
 instruction: reports/orchestrator/2026-12-25_042_instruction.md
 tests: "not run — no repo source changed on this branch"
 fir_job_ids: []
