@@ -210,6 +210,20 @@ _SECRET_SHAPES = (
 )
 
 
+# `host` is `platform.node()`, a machine name this project records on purpose -- LUMI's
+# `nid0050xx` is how a run is traced back to the node it ran on. The account-name limb is a plain
+# substring test, so a short account name that happens to be a substring of the machine name is a
+# false positive, and it fails on *every* record that machine writes rather than on one field: this
+# project's own CI is the case, where `$USER` is `runner` and the runner VM's name contains it.
+# Excluded from the substring limb only -- the shape rules still run over `host`, because an
+# allocation id in a machine name would be a real finding whatever the field is called.
+#
+# Named as a field rather than inferred, and kept to one entry, because every exclusion here is a
+# place a secret can hide: `device` carries a GPU model, which is not an identifier, and is not
+# excluded because nothing has needed it to be.
+_MACHINE_NAME_FIELDS = frozenset({"host"})
+
+
 def _walk_strings(node: Any, trail: str = "") -> Iterator[tuple[str, str]]:
     """Every string anywhere in a record, **keys included**, with the path that reaches it.
 
@@ -258,7 +272,7 @@ def residual_secrets(record: dict) -> list[str]:
         for pattern, what in _SECRET_SHAPES:
             if pattern.search(text):
                 problems.append(f"{trail or '<root>'} carries {what}")
-        if user and len(user) > 2 and user in text:
+        if user and len(user) > 2 and trail not in _MACHINE_NAME_FIELDS and user in text:
             problems.append(f"{trail or '<root>'} carries the current account name")
     return problems
 

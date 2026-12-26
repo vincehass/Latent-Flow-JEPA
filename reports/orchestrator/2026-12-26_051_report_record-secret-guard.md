@@ -5,7 +5,7 @@ agent: ORCHESTRATOR
 date: 2026-12-26
 item: a committed record carries no account or allocation identifier, checked over the whole record
 branch: orch/051-record-secret-guard
-tests: tests/test_record_secret_guard.py — 14 passed after VERIFY 075's fix; with test_utils, test_run_end_to_end and test_configs — 140 passed in 330.60s; four deletion checks, all failing on their own tests
+tests: tests/test_record_secret_guard.py — 16 passed; the three files CI failed, under CI's own USER — 59 passed; with test_utils, test_run_end_to_end and test_configs — 140 passed in 330.60s; four deletion checks, all failing on their own tests
 ---
 
 ## 1. What this is, and why it is not fixing a leak
@@ -161,3 +161,46 @@ restored                                                 -> 14 passed in 0.28s
 
 VERIFY also confirms §2's trade independently and adds the sharper statement of its cost: either way
 the price lands in `config_hash` — the field it had already told me not to trust as provenance.
+
+## 8. CI failed on this PR, and the failure is the guard's own
+
+Five tests red at `aec1814` — `test_run_end_to_end.py` at all four methods and
+`test_e5_coordination.py` — all on the same finding:
+
+```
+AssertionError: ['host carries the current account name']
+```
+
+**A true positive in form and a false positive in substance.** `host` is `platform.node()`, a machine
+name this project records on purpose — LUMI's `nid0050xx` is how a run is traced to its node. The
+account-name limb is a plain **substring** test, so a short account name that happens to sit inside
+the machine name fails **every record that machine writes**, not one field. This project's own CI is
+that case: `$USER` is `runner` and the runner VM's name contains it.
+
+**Why I did not see it locally, which is the part worth keeping.** Every local run was
+`USER=verifyuser`, the project's convention for a `USER`-less container, and `verifyuser` is not a
+substring of this container's hostname (`vm`). So the limb could not fire here however many times I
+ran it. **I tested the guard in an environment the guard's own behaviour depends on, and chose that
+environment to make the tests run at all.** The reproduction had to be `USER=runner` with a
+CI-shaped node name before the fault appeared:
+
+```
+USER=runner, host "runnervmabcdef"  -> ['host carries the current account name']
+USER=runner, host "nid005012"       -> []
+```
+
+Fixed by excluding `host` from the **substring limb only** — the shape rules still run over it,
+because an allocation id in a machine name is a real finding whatever the field is called. The
+exclusion is named as a field rather than inferred, and kept to one entry, because **every exclusion
+here is a place a secret can hide**; `device` carries a GPU model, which is not an identifier, and is
+not excluded because nothing has needed it to be.
+
+Two tests state it in both directions, including that `host` still fails on a shape and that the
+exclusion is the field `host` alone and not any field holding a machine-like name.
+
+```
+tests/test_record_secret_guard.py (USER=runner)                        -> 16 passed in 0.46s
+the three files CI failed, USER set as CI sets it                      -> 59 passed in 339.08s
+```
+
+That last run is the one that matters: the same environment, the same tests, from red to green.

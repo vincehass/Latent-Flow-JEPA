@@ -144,3 +144,28 @@ def test_check_record_reports_a_secret_as_a_problem() -> None:
     assert any("LUMI project id" in p for p in problems), problems
     record["extra"] = {"data_root": "$SCRATCH/project_$PROJECT_ID/d"}
     assert check_record(record) == []
+
+
+def test_the_machine_name_is_not_read_as_an_account_name(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """`host` is a machine name recorded on purpose, and the account limb is a substring test.
+
+    This project's CI is the case that found it: `$USER` is `runner` and the runner VM's name
+    contains it, so every record written there was reported as carrying the account name. Excluded
+    from the substring limb only — asserted here in both directions, because an exclusion is a
+    place a secret can hide and this one must not become a hole.
+    """
+    monkeypatch.setenv("USER", "runner")
+    monkeypatch.delenv("LOGNAME", raising=False)
+    assert residual_secrets({"host": "runnervmabcdef", "device": "cpu"}) == []
+    # The shape rules still run over `host`: a machine name is exempt from the substring limb, not
+    # from the guard.
+    assert residual_secrets({"host": "/project/1234567/node"})
+    # And the exclusion is the field `host` alone, not any field holding a machine-like name.
+    assert residual_secrets({"extra": {"host_dir": "/data/runnervmabcdef"}})
+
+
+def test_a_real_cluster_node_name_is_clean(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shape LUMI actually writes, so the exclusion is not carrying the common case."""
+    monkeypatch.setenv("USER", "someaccount")
+    assert residual_secrets({"host": "nid005012", "device": "cuda:AMD Instinct MI250X"}) == []
