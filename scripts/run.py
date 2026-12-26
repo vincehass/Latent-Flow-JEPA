@@ -729,8 +729,9 @@ def main() -> None:
                     help="where training state is saved and resumed from. One directory per RUN; "
                          "phase 1 and phase 2 get subdirectories of it")
     ap.add_argument("--checkpoint-every", type=int, default=200,
-                    help="save every N steps. At 0.2044 s a phase-1 step, 200 steps is ~41 s of "
-                         "work at risk and ~41 s between writes; only used with --checkpoint-dir")
+                    help="save every N steps. At the MEASURED 0.013346 s a phase-1 step on one MI250X GCD "
+                         "(docs/BUDGET.md, LUMI jobs 24566384/85/86), 200 steps is ~2.7 s of "
+                         "work at risk and ~2.7 s between writes; only used with --checkpoint-dir")
     # A chain is submitted as K links with `--dependency=afterany`, and K is an upper bound: the
     # run usually finishes at link 3 of 6. Without this, links 4-6 would each find no checkpoint,
     # train the whole thing again and overwrite the finished record with a fresh one -- the same
