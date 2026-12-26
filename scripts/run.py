@@ -728,6 +728,9 @@ def main() -> None:
     ap.add_argument("--checkpoint-dir", default=None,
                     help="where training state is saved and resumed from. One directory per RUN; "
                          "phase 1 and phase 2 get subdirectories of it")
+    ap.add_argument("--e2-mi-rows", type=int, default=1024,
+                    help="E2: validation plans the per-block InfoNCE bound is estimated on "
+                         "(0 disables it). K is fixed at the pre-registered 256")
     ap.add_argument("--checkpoint-every", type=int, default=200,
                     help="save every N steps. At the MEASURED 0.013346 s a phase-1 step on one MI250X GCD "
                          "(docs/BUDGET.md, LUMI jobs 24566384/85/86), 200 steps is ~2.7 s of "
@@ -2109,6 +2112,40 @@ def main() -> None:
     elif singles_root:
         stage(f"E1 probes: --singles-root is GRN-500's, and this run is {args.task}; skipped")
 
+    # ------------------------------------------- E2: the InfoNCE bound per block (item 10)
+    #
+    # `app:extra` E2: "InfoNCE critic K=256 on blocks", metric "MI estimates vs log 256
+    # ceiling", feeding P2 and P3. Measured on the VALIDATION split, which no phase of
+    # training saw, with a fresh critic per block -- the model's own `self.critic` has only
+    # ever been fitted on the intervention block, so scoring the static block with it would
+    # measure the critic. `latentflow/eval/info_mi.py` carries the reasoning and the
+    # measurement behind the unconditioned estimand.
+    mi_metrics: dict = {}
+    if args.e2_mi_rows > 0 and args.task == "grn500" and val_data is not None:
+        t_mi = time.time()
+        from latentflow.eval.info_mi import INFO_K, block_mi_estimates, e2_metrics
+
+        n_rows = min(int(args.e2_mi_rows), len(val_data))
+        idx = torch.arange(n_rows)
+        rho = val_data.rho_samples(idx, max(model.cfg.action_sizes), INFO_K,
+                                   generator=torch.Generator().manual_seed(args.seed))
+        was_training = model.training
+        model.eval()
+        with torch.no_grad():
+            z0 = model.encode(val_data.batch(idx).to(device).o0)
+        model.train(was_training)
+        estimates = block_mi_estimates(
+            model, z0, rho["rho_action"].to(device), rho["rho_negatives"].to(device),
+            seed=args.seed)
+        mi_metrics = e2_metrics(estimates)
+        mi_metrics["mi_n_rows"] = float(n_rows)
+        stage(f"E2 InfoNCE bound over {n_rows} validation plans at K={INFO_K} "
+              f"(ceiling {mi_metrics['mi_ceiling_nats']:.4f} nats): "
+              f"z_int={mi_metrics['mi_intervention_nats']:.4f} "
+              f"z_s={mi_metrics['mi_static_nats']:.4f} "
+              f"(gap {mi_metrics['mi_gap_nats']:+.4f}), z={mi_metrics['mi_whole_nats']:.4f} "
+              f"in {time.time() - t_mi:.1f}s")
+
     # `tab:ablation`'s Diversity column (M3.4). `app:metrics`: "entropy of the empirical
     # distribution of the first three sub-actions over 1,000 samples from the planner". Every row
     # of that table is an LF-GFN variant, so the 1,000 samples are ONE batched draw from the
@@ -2153,6 +2190,7 @@ def main() -> None:
     metrics = {
         **cipe_metrics,
         **probe_metrics,
+        **mi_metrics,
         **diversity,
         **grn_metrics(outcome,
                       tau=None if calibration is None else calibration.tau,
