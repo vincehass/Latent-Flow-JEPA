@@ -185,7 +185,7 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
     the sentence, agrees with it, and never opens the document named beside it. The check is right
     and the **address** is wrong.
 
-    **Item 14 is this item's special case, not its contrast** (VERIFY 079's required fix; the first
+    **Item 14 is this item's special case, not its contrast** (required by VERIFY's review of this PR, whose report file carries the number; the first
     draft said every other fault in items 12–17 was a check narrower than its name, which is true only
     of 13, 15 and 16). "Check the register that owns the blocker, never the row citing it" *is* follow
     the pointer, with a blocker citation as the pointer. So 18's novelty is not that it differs from

@@ -20,7 +20,7 @@ The check is right and the **address** is wrong, which makes it the only class o
 **review cannot catch by reading** — the reader checks the sentence, agrees with it, and never opens
 the document named beside it. Reading is what confirms it.
 
-**The first draft positioned it by contrast and got the contrast wrong** (VERIFY 079's required fix).
+**The first draft positioned it by contrast and got the contrast wrong** at VERIFY's required fix on this PR -- its review, not report 079, which is instruction 054's.
 It said every other fault in items 12–17 is a check narrower than its name. Only **13, 15 and 16** are
 that family: 12 is a figure recalled rather than copied, 14 is a register row read as evidence about
 its own blocker, 17 is an idiom verified in the wrong shell. VERIFY's own sentence had been scoped to
@@ -87,3 +87,17 @@ place to look is what the summary does not mention — not because the account i
 because **the parts you checked are the parts you were thinking about.** That is the one check a
 report cannot pre-empt, and it found the `PROTOCOL.md line` citations after the #67 merge, which no
 description of mine had mentioned.
+
+## 7. A third fault, in the clause recording the second
+
+The correction above first cited **"VERIFY 079's required fix"**. 079 is instruction 054's review; this
+one is **080**, unwritten at the time. So the item about following pointers carried a pointer to the
+wrong report, inside the clause recording the fix that came from following a pointer — and the reader
+who follows it lands on three citation faults in instruction 054, none of them this one, and concludes
+the item describes something else. Those readers are precisely the ones the item trains to follow
+citations.
+
+The form now used is **"VERIFY's review of this PR"**, with the report file carrying the number. That
+is the safer form while the report is unwritten at all: **a citation to a document that does not exist
+yet cannot resolve, and cite what resolves now** — item 11's fault, which is why the number was not
+simply advanced to 080 either.
