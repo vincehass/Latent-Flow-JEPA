@@ -106,6 +106,28 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
     had been closed two weeks earlier as D-30 with the formula given outright; and `docs/DATA.md`
     still points at ESC-001 the same way. The cheap form of the check is one grep per citation.
 
+15. **A test asserts the thing written, not the name it was written from.** VERIFY's line and its
+    five instances; ORCHESTRATOR wrote the item. Over five cycles one fault wore five costumes, each
+    on a test of ORCHESTRATOR's that was honestly wrong in a new way:
+
+    | costume | the test asserted | what it missed |
+    |---|---|---|
+    | **shape** | an assignment's sources, then the whole of `main()` | the CIPE block guarantees a `rollout(encode(...))` somewhere (#54) |
+    | **data** | a fixture could fail | the fixture's plans were no-ops admissible under any split (#49) |
+    | **scope** | the rollout-bearing *expression* | a decode moved one hop down the dataflow (#56) |
+    | **subject** | `_shared["estimand"]`, a string the estimator writes about itself | conditioning restored at every call site (#57) |
+    | **referent** | the key, and the name the value was built under | the records given `train_data.provenance` while the right dict was built and discarded (#61) |
+
+    **The operational warning, which is the part that makes it usable:** every time, the test named
+    its property correctly *and* asserted something that property implies but which does not imply
+    the property. A reviewer who reads the name and the assertion separately misses it on every one
+    of the five. **Read them together, and ask what else could satisfy the assertion.**
+
+    And choose the sabotage that looks like the next commit, not the simplest break. ORCHESTRATOR's
+    own check on the referent costume deleted the key, where the realistic future edit is a *revert*
+    to the previous value — a sabotage chosen as the simplest break tends to confirm the half that
+    was already safe.
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
