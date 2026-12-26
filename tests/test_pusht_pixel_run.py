@@ -7,6 +7,8 @@ enforces is not a check.
 """
 from __future__ import annotations
 
+import pathlib
+
 import numpy as np
 import pytest
 
@@ -27,13 +29,17 @@ from latentflow.eval.robust_sweep import (
     LEFT_HALF_DEMOS,
     RIGHT_HALF_SIGMA,
     RobustCell,
+    axes_of,
     cells,
     left_half,
     metric_key,
+    metric_suffixes,
     right_half,
     shared_cell,
 )
 from scripts.make_tables import TABLES
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _tab_robust():
@@ -369,3 +375,124 @@ def test_load_pusht_pixel_dataset_is_what_the_run_path_calls(tmp_path):
     direct = load_pusht_pixel_dataset(root, 0.0, 0, "train", max_examples=20)
     through, _, _ = _split_loader()(_Args(action_sigma=0.0, demos=20), {}, root, lambda *_: None)
     assert np.array_equal(direct.episode_index.numpy(), through.episode_index.numpy())
+
+
+# ------------------------------------------------- what the RECORD carries, not what names exist
+#
+# `test_every_printed_column_of_tab_robust_is_filled_by_some_cell` above asserts that the declared
+# columns are a subset of the keys `metric_key` can produce. That is a statement about a naming
+# function. **It passed while `scripts/run.py` wrote none of those keys**, so every column of
+# `tab:robust` would have printed \TBD with all ten seeds present -- the exact failure that test's
+# docstring names. These tests assert the emission instead: what a cell's record is given.
+#
+# PROTOCOL.md item 15. The tests below are read off `scripts/run.py`'s own metrics literal via the
+# AST, not off a mirror kept here, for the reason report 052 gives: a hand-kept mirror of the
+# dispatch is satisfied by a comment.
+
+def _pixel_metrics_literal():
+    """The pixel branch's `metrics = {...}` node.
+
+    Identified by the one call only this branch makes -- `phase2_seconds` and `n_start_latents`
+    are carried by three task branches, so keys do not single it out. If the literal stops calling
+    `pusht_pixel_metrics` at all this raises, which is itself the failure.
+    """
+    import ast
+    tree = ast.parse((ROOT / "scripts/run.py").read_text())
+    found = [n for n in ast.walk(tree) if isinstance(n, ast.Dict)
+             and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                     and c.func.id == "pusht_pixel_metrics" for c in ast.walk(n))]
+    assert len(found) == 1, (
+        f"expected exactly one metrics literal calling pusht_pixel_metrics, found {len(found)}")
+    return found[0]
+
+
+def _suffixed_call_argument():
+    """Resolve what the suffixed `pusht_pixel_metrics(outcome, X)` is actually passed as X.
+
+    Returns `(iterable_function_name, argument_is_the_loop_variable)`.
+
+    **Asserted on the dataflow, not on the presence of a name.** A commit that calls
+    `metric_suffixes` and then discards its value -- `for s in [x and "" for x in
+    metric_suffixes(cell)]` -- writes only bare metrics while every name a shallower test looks
+    for is still in the source. That sabotage passed the first version of this test.
+    """
+    import ast
+    for comp in (n for n in ast.walk(_pixel_metrics_literal())
+                 if isinstance(n, (ast.DictComp, ast.GeneratorExp, ast.ListComp))):
+        for gen in comp.generators:
+            if not isinstance(gen.target, ast.Name):
+                continue
+            inner = [c for c in ast.walk(comp)
+                     if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                     and c.func.id == "pusht_pixel_metrics" and len(c.args) == 2]
+            if not inner:
+                continue
+            arg = inner[0].args[1]
+            iterable = gen.iter
+            name = (iterable.func.id if isinstance(iterable, ast.Call)
+                    and isinstance(iterable.func, ast.Name) else None)
+            return name, isinstance(arg, ast.Name) and arg.id == gen.target.id
+    return None, False
+
+
+def test_the_pixel_record_is_given_suffixed_metrics_and_not_only_bare_ones():
+    """The wiring itself: the suffix passed to the metrics call comes from `metric_suffixes`.
+
+    Asserted on the source rather than on a run because a full pixel run trains a world model.
+    Reverting the wiring removes the call; keeping the call and discarding the suffix changes the
+    iterable, and both fail here.
+    """
+    iterable, arg_is_loop_var = _suffixed_call_argument()
+    assert iterable == "metric_suffixes", (
+        "the suffix the pixel record is built with does not come straight from "
+        f"robust_sweep.metric_suffixes (iterable: {iterable!r}), so the record may carry only the "
+        "bare metric and every tab:robust column would print TBD with all ten seeds present")
+    assert arg_is_loop_var, (
+        "pusht_pixel_metrics is not passed the suffix the comprehension binds, so the suffixes "
+        "are computed and then not used")
+
+
+@pytest.mark.parametrize("cell", cells(), ids=lambda c: f"s{c.sigma}_d{c.n_demos}")
+def test_each_cell_is_named_on_its_own_halves_only(cell):
+    """A left-half cell sits at 500 demonstrations but is NOT the 500-demonstration column.
+
+    This is the wrong-column failure `_pixel_splits` refuses to allow by defaulting an axis, and
+    emitting both keys for every cell would reintroduce it at the metric level.
+    """
+    axes = axes_of(cell)
+    if cell == shared_cell():
+        assert axes == AXES, axes
+    elif cell in left_half():
+        assert axes == ("sigma",), axes
+        assert all("demos" not in s for s in metric_suffixes(cell)), metric_suffixes(cell)
+    else:
+        assert axes == ("demos",), axes
+        assert all("sigma" not in s for s in metric_suffixes(cell)), metric_suffixes(cell)
+
+
+def test_a_cell_outside_the_pre_registered_grid_is_named_on_no_axis():
+    """E-5: an unregistered cell gets no column, rather than borrowing one."""
+    assert axes_of(RobustCell(0.3, 7)) == ()
+    assert metric_suffixes(RobustCell(0.3, 7)) == ()
+
+
+def test_every_declared_column_is_emitted_by_exactly_one_cell():
+    """The claim the older test only looked like it made, now over the emitted keys.
+
+    Each printed column must be produced by one cell and no more, or the table would print one
+    configuration's number in two places without D-59's guarantee that they agree.
+    """
+    from collections import Counter
+    emitted = Counter(f"success_rate{s}" for c in cells() for s in metric_suffixes(c))
+    declared = {c.metric for c in _tab_robust().columns}
+    missing = declared - set(emitted)
+    assert not missing, f"no cell emits {sorted(missing)}"
+    doubled = {k: n for k, n in emitted.items() if k in declared and n > 1}
+    assert not doubled, doubled
+
+
+def test_the_suffix_and_the_column_name_cannot_drift():
+    """`metric_suffixes` is derived from `metric_key`, so the two agree by construction."""
+    for cell in cells():
+        for axis, suffix in zip(axes_of(cell), metric_suffixes(cell)):
+            assert metric_key(cell, axis) == f"success_rate{suffix}"
