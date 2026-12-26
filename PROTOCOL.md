@@ -97,6 +97,15 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
     **dataflow path** — every expression assigned to a name carrying the value forward. A paragraph
     saying a narrowing is safe is not evidence that it is.
 
+14. **A register row is not evidence that its own blocker is open.** A row is written at the moment a
+    question is asked, and nothing rewrites it when the answer lands, because the answer lands in a
+    different file. So a blocker is checked in the register that owns it — `ESCALATIONS.md` for an
+    ESC, `docs/DECISIONS.md` for a D — never in the row that cites it. VERIFY's line, from report 069:
+    *the row is what goes stale when the answer lands.* Two instances: `PAPER_TODO` row 7 was triaged
+    as needing Vincent on the strength of its own "Pending Vincent's answer in ESC-004", where ESC-004
+    had been closed two weeks earlier as D-30 with the formula given outright; and `docs/DATA.md`
+    still points at ESC-001 the same way. The cheap form of the check is one grep per citation.
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
