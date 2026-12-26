@@ -834,3 +834,27 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Paper text to update: `docs/PAPER_TODO.md` — one row per cut, in the limitations text, naming the
   experiment and the reason. A pre-registered experiment that silently disappears is the fault this
   entry exists to prevent.
+
+## DEV-020 — E9 runs on the M1 under `mps`, not on a cluster GPU
+- Item / experiment: E9 (`scripts/run_e9_mirror.py`), P7. 70 runs = 7 arms x 10 seeds on PushT-2.
+- Appendix says: nothing about hardware. `docs/EXPERIMENTS.md` assigns E9 to a cluster, and
+  ORCHESTRATOR instruction 046 §4 rules that "a change of machine is a deviation to file, not a
+  change to the experiment", so it is filed here rather than treated as a free choice.
+- We do instead, and why: all 70 runs on BUILD's M1 under `mps`. Instruction 046 §3 sets the rule
+  --- an experiment measured under ~20 wall-hours runs on the M1 now, because the clusters do not
+  return before 7 January and the results freeze is 11 January. E9 measures at **2.08 wall-hours**
+  with the world-model cache (10 models, one per seed, shared by all 7 arms) and **11.15 h**
+  without it; both are under the bar. Measured, not extrapolated: build report 077 §3.
+- Effect on any number or prediction: **no arm, seed count, population, execution mode or decision
+  rule changes.** P7's verdict is still served by `latentflow/stats/predictions.py` over the same
+  70 records. The exposure is numerical, not procedural: `mps` has no deterministic
+  `embedding_dense_backward_mps`, so these runs are not bit-reproducible, and ROCm's determinism
+  question (instruction 017 §3) is neither answered nor inherited by them. Any later cluster re-run
+  of E9 should be expected to differ in low-order digits, and the paired Welch tests E9 feeds are
+  computed within this set of runs, not across machines.
+- Approved by: **pending** --- filed by BUILD before any result is used, per `prompts/BUILD.md`
+  rule 6. The records may be produced; they may not be read into a table or a verdict until
+  ORCHESTRATOR or Vincent approves this entry.
+- Paper text to update: wherever E9's hardware is stated alongside the other experiments'
+  (`app:common`'s compute paragraph); `docs/PAPER_TODO.md` gains a row if the paper names hardware
+  per experiment rather than once.

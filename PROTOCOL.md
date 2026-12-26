@@ -128,6 +128,35 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
     to the previous value — a sabotage chosen as the simplest break tends to confirm the half that
     was already safe.
 
+16. **A general check is not known to cover what the specific one covered.** VERIFY's line, written up
+    by ORCHESTRATOR on their ask; the instance is ORCHESTRATOR's. When you replace or generalise a
+    check, **diff it against the specific one it came from and name what the specific one asserted
+    that the general one must still assert.**
+
+    **The danger is the direction.** A general function *reads* as covering more than the thing it
+    replaced, so nobody re-checks it — where a narrow check at least looks narrow. Generality is
+    assumed, not verified. This is item 15's **sibling, not another instance**: there the assertion
+    was adjacent to the property it was named for; here a correct assertion quietly lost a limb in
+    being widened.
+
+    The instance (#61 and #63, the same cycle and the same author). #61's provenance test walked
+    every string in a dict with a helper that did `yield from strings(k)` — keys as well as values.
+    #63 generalised that walk into `residual_secrets`, over every record rather than one dict, and
+    the general walk recursed on values only. One line, present in the specific helper, absent from
+    the general one. **A committed record carrying an allocation id in a key was green on all eleven
+    tests, the corpus test included; 3 failed once the key limb went back.** It took ten seconds to
+    find once someone looked — **the cost is never the search, it is the thought to search.**
+
+    **And where a check reads the environment, name the value that makes it fire and run it under
+    that.** The same PR's account-name limb reads `$USER`, and every local run used `USER=verifyuser`
+    — this project's convention for a `USER`-less container — which is not a substring of the
+    container's hostname, so the limb could not fire here however often the suite ran. CI, where
+    `$USER` is `runner`, failed five tests at once. **The environment chosen to make the tests run at
+    all is one in which the thing under test is inert**, because the convention value is chosen for
+    convenience and convenience is usually inertness. The cheap reproduction is to pick a value the
+    committed corpus already makes live: 193 records carry `host: MacBookPro`, so `USER=Book` fires
+    the limb locally in one line.
+
 17. **A shell idiom is verified in the shell that will run it.** An idiom checked in `bash` is not
     checked in `zsh`, and the two differ on exactly the quiet things — a difference shows up as wrong
     *values*, not as an error. The instance: `set -- $cfgseed` does not word-split in `zsh`, so nine
