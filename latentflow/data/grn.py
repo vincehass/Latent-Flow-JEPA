@@ -20,6 +20,7 @@ differ and the world model's `loss` takes both.
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -202,6 +203,32 @@ def _check_sources(sources: dict, graph_seed: int, want: str) -> list:
     return sorted(name for name, src in sources.items() if not src)
 
 
+
+def _bytes_fingerprint(shards: list[Path]) -> tuple[dict, str]:
+    """sha256 of every shard file, and one digest over the set.
+
+    Why the file bytes and not the arrays: build report 076 §6 could not say whether
+    configuration 19's 0.0912 decoder gap was the machine or the dataset, because a training
+    record identified its data only by the **path** of the split file. `split_sha256` says which
+    split was applied; it says nothing about which simulated observations were read, and two
+    datasets generated from the same graph seed on different platforms differ in exactly those
+    bytes while agreeing on every identifier the record carried.
+
+    The cost is one pass over the shards -- about a second for GRN-500's 121 MB -- against a run
+    that trains for minutes, and it is paid once per load.
+    """
+    per_shard = {}
+    for path in shards:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        per_shard[path.name] = h.hexdigest()
+    combined = hashlib.sha256(
+        "\n".join(f"{name}:{sha}" for name, sha in sorted(per_shard.items())).encode()
+    ).hexdigest()
+    return per_shard, combined
+
 def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train",
                      max_examples: int | None = None, split_file=None,
                      n_train: int = N_TRAIN_PLANS,
@@ -289,8 +316,14 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
     if max_examples is not None:
         sel = {k: v[:max_examples] for k, v in sel.items()}
     bare = sorted(name for name, sha in shard_sha.items() if not sha)
+    shard_bytes, data_fingerprint = _bytes_fingerprint(shards)
     provenance = {
         "n_shards": len(shards),
+        "data_root": str(Path(data_root)),
+        "shard_names": sorted(shard_bytes),
+        "shard_bytes_sha256": shard_bytes,
+        # One digest over the shard set, so two records can be compared without reading the files.
+        "data_fingerprint": data_fingerprint,
         "split_sha256_applied": applied_sha,
         "shards_without_split_sha256": len(bare),
         # named, not just counted, so a half-regenerated seed is visible in the record
