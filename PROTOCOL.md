@@ -128,6 +128,21 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
     to the previous value — a sabotage chosen as the simplest break tends to confirm the half that
     was already safe.
 
+17. **A shell idiom is verified in the shell that will run it.** An idiom checked in `bash` is not
+    checked in `zsh`, and the two differ on exactly the quiet things — a difference shows up as wrong
+    *values*, not as an error. The instance: `set -- $cfgseed` does not word-split in `zsh`, so nine
+    probe runs launched with `--seed ''` and died in seven seconds having written nothing (build
+    report 076). Cheap because nothing was contaminated; the same idiom inside a loop that kept going
+    would have written nine records against the wrong seed.
+
+    **This is a second, different `zsh` expansion trap, not a repeat.** The project's only prior
+    `zsh` record is build report 062 line 157 — backtick command substitution inside double quotes —
+    whose fix ("heredocs for anything containing backticks") would not have caught this one. Two
+    different traps in the same shell argue for the general rule more strongly than a repeat would
+    for a specific one. Checked by grepping the register rather than recalled, after a self-report
+    that this trap "had already been recorded" turned out to be about the other one: **a self-report
+    about the register is not a reading of the register** (item 14's cousin).
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
