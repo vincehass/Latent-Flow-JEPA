@@ -106,3 +106,39 @@ The comment the fix adds names VERIFY report 066 as its source, which is correct
 read beside a required fix withdrawing the note's balance. When the fix in §4 lands, that comment
 should say what the bound is (the path) rather than what it is not (the closure), and should keep
 sabotage 4 in it as the reason, so nobody narrows it again on the same reasoning I used.
+
+---
+
+## 7. Addendum, 26 December — required fix applied and checked
+
+`7dbb06a` moves the bound to the dataflow path, as §4 asked. Verified in a clean worktree, not taken
+on the summary.
+
+`_dataflow_sources` now returns `{assigned name: [expressions]}`, and `_rollout_path` takes the fixed
+point of "a name is on the path if something assigned to it calls `rollout()`, or mentions a name
+already on the path". I read that as correct for the shape it has to handle, and the reason it is
+right is worth stating: **`b` is a loop binding assigned nothing at all**, which is exactly why the
+closure reached it (it *appears inside* a collected expression) and the path does not (nothing is
+assigned to it, so it can carry no value forward). Same for `model`, `args`, `cfg` and `device`. The
+distinction the path draws is the one the hypothetical and the hole respectively turned on.
+
+All four sabotages, at `7dbb06a`, `scripts/run.py` restored from a pre-sabotage copy each time:
+
+| sabotage | result | assertion |
+|---|---|---|
+| 1. `model.predict(b.plan)` — no rollout in the chain | 1 failed, 5 passed | positive (`nothing feeding latents calls rollout()`) |
+| 2. `encode(decode(rollout(encode(o_0), plan)))` | 1 failed, 5 passed | absence (`latents passes through decode()`) |
+| 3. `model.encode(b.xT)` | 1 failed, 5 passed | positive |
+| 4. `stacked = model.decode(np.concatenate(z_rows))` | **1 failed, 5 passed** | absence |
+| restored | 6 passed | — |
+
+Sabotage 4 now fails, which is the fix. The two positive and the two absence failures land on
+different assertions, so none of the four is standing in for another. `git status --porcelain` empty
+after each; `tests/test_e1_wiring.py tests/test_e1_probes.py tests/test_configs.py` → **106 passed**
+in 48.38 s here, the same selection and count report 046 now quotes.
+
+`PROTOCOL.md` items 12 and 13 read correctly against what happened. Item 13's last sentence — "a
+paragraph saying a narrowing is safe is not evidence that it is" — is the part that would have caught
+this, and it applies to my own note as much as to the paragraph it names: I asked for the narrowing
+in a paragraph too, and neither of us sabotaged it until it was in. **Verdict stands at
+PASS-WITH-NOTES; the required fix is closed and #56 merges.**
