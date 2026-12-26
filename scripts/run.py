@@ -725,7 +725,8 @@ def main() -> None:
                     help="where training state is saved and resumed from. One directory per RUN; "
                          "phase 1 and phase 2 get subdirectories of it")
     ap.add_argument("--checkpoint-every", type=int, default=200,
-                    help="save every N steps. At 0.2044 s a phase-1 step, 200 steps is ~41 s of "
+                    help="save every N steps. At the PROJECTED 0.2044 s a phase-1 step (docs/BUDGET.md, a "
+                         "figure scaled from 60 steps), 200 steps is ~41 s of "
                          "work at risk and ~41 s between writes; only used with --checkpoint-dir")
     # A chain is submitted as K links with `--dependency=afterany`, and K is an upper bound: the
     # run usually finishes at link 3 of 6. Without this, links 4-6 would each find no checkpoint,
