@@ -10,7 +10,22 @@ no PushT-2 record existed to notice it from. E9's 70 runs are all PushT-2.
 
 These tests read the configs and the dispatch together, so adding a task without its axis, or
 renaming an axis in a config, fails here rather than at the end of a trained run.
+
+**The dispatch is read off the syntax tree, not off the file's text** (VERIFY report 076, and the
+second instance of cycle 24's rule). The first version of this file hand-kept a mirror of the
+dispatch and checked its order with `str.find` over the whole file, which meant: reverting the fix
+failed one of the four tests, not three, because the other two were satisfied by the test's own
+mirror and by a config key that was true while the bug existed; and a **comment** above `main()`
+carrying the branch text made all four pass with the dispatch genuinely broken, since `find`
+searches the whole file and a comment is text. A class of failure that leaves no trace -- the crash
+lands after training and before any file appears, which is why no PushT-2 record ever existed to
+notice it from -- cannot have a guard that passes on a string.
+
+So `_cell_dispatch` locates the `IfExp` chain that builds `extra["cell"]` and returns its branches
+in order, and `AXIS_BY_TASK` is **derived from that chain** rather than mirroring it. Immune to
+comments, to a branch of the same text living in another function, and to reformatting.
 """
+import ast
 from pathlib import Path
 
 import pytest
@@ -18,17 +33,75 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The axis `run.py` reads for each task, mirroring its dispatch. `grn500` has no cell at all --
-# its table has one row per method -- and `pusht_pixel`'s axes come from CLI flags, not the
-# config, so only its presence in the dispatch is checked, not a config key.
-AXIS_BY_TASK = {"maze2d": "n_agents", "pusht2": "n_pushers"}
 NO_CELL = {"grn500"}
 CELL_FROM_CLI = {"pusht_pixel"}
+
+
+def _cell_dispatch():
+    """The `extra["cell"]` conditional, as `[(task or None for the fallback, {key: axis read})]`.
+
+    `None` marks the final `orelse`, the branch every task without one of its own falls through
+    to; that is the branch PushT-2 was reaching.
+    """
+    tree = ast.parse((ROOT / "scripts/run.py").read_text())
+    chains = [v for node in ast.walk(tree) if isinstance(node, ast.Dict)
+              for k, v in zip(node.keys, node.values)
+              if isinstance(k, ast.Constant) and k.value == "cell" and isinstance(v, ast.IfExp)]
+    assert len(chains) == 1, (
+        f"expected exactly one conditional building extra['cell'], found {len(chains)}; "
+        f"run.py's dispatch has moved and this file must follow it"
+    )
+
+    def axes_of(node):
+        """`{record key: the task config key it reads}` for a branch's dict literal."""
+        out = {}
+        if isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                for sub in ast.walk(v):
+                    if (isinstance(sub, ast.Subscript) and isinstance(sub.value, ast.Name)
+                            and sub.value.id == "task" and isinstance(sub.slice, ast.Constant)):
+                        out[k.value] = sub.slice.value
+        return out
+
+    branches, node = [], chains[0]
+    while isinstance(node, ast.IfExp):
+        test, name = node.test, None
+        if (isinstance(test, ast.Compare) and len(test.comparators) == 1
+                and isinstance(test.comparators[0], ast.Constant)):
+            name = test.comparators[0].value
+        branches.append((name, axes_of(node.body)))
+        node = node.orelse
+    branches.append((None, axes_of(node)))
+    return branches
+
+
+def _axis_by_task():
+    """Which config key each task's branch reads, the fallback's named for the task it serves.
+
+    The fallback reads `n_agents`, which only `maze2d` defines, so that is the task it is for.
+    Derived, so a renamed axis or a new branch changes this dict without anyone editing it.
+    """
+    out = {}
+    for name, axes in _cell_dispatch():
+        if not axes:
+            continue
+        (axis,) = set(axes.values())
+        out["maze2d" if name is None else name] = axis
+    return out
+
+
+AXIS_BY_TASK = _axis_by_task()
 
 
 def _task_block(name):
     with open(ROOT / f"configs/tasks/{name}.yaml") as fh:
         return yaml.safe_load(fh)["task"]
+
+
+def test_the_dispatch_was_read_and_is_not_empty():
+    """If the chain stopped being found, every test below would pass vacuously."""
+    assert AXIS_BY_TASK, "no task branch reads a config key; _cell_dispatch found nothing"
+    assert set(AXIS_BY_TASK) == {"maze2d", "pusht2"}, AXIS_BY_TASK
 
 
 @pytest.mark.parametrize("task,axis", sorted(AXIS_BY_TASK.items()))
@@ -52,14 +125,37 @@ def test_every_task_config_is_covered_by_the_dispatch():
     )
 
 
-def test_run_py_dispatches_pusht2_before_the_n_agents_fallback():
-    """The fix is order-sensitive: `pusht2` must be tested before the `n_agents` default."""
-    src = (ROOT / "scripts/run.py").read_text()
-    i_pusht2 = src.find('if args.task == "pusht2" else')
-    i_fallback = src.find('{"n_agents": int(task["n_agents"]), "measurement": measurement}')
-    assert i_pusht2 != -1, "run.py has no pusht2 branch in the cell dispatch"
-    assert i_fallback != -1, "run.py's n_agents fallback is gone; update this test"
-    assert i_pusht2 < i_fallback, (
-        "run.py reaches the n_agents fallback before testing for pusht2, so PushT-2 records "
-        "raise KeyError again"
+def test_pusht2_is_dispatched_before_the_fallback():
+    """Order in the chain, not position in the file: `pusht2` must be tested before the default.
+
+    A conditional's fallback is reached by anything no earlier branch claimed, so this asserts a
+    `pusht2` branch exists *and* that it is not the fallback -- the two halves of the original bug,
+    which was not a missing branch but a branch that came too late to matter.
+    """
+    branches = _cell_dispatch()
+    named = [name for name, _ in branches]
+    assert "pusht2" in named, (
+        "run.py's cell dispatch has no pusht2 branch, so PushT-2 falls through to the fallback "
+        "and raises KeyError after phase 1 has trained"
+    )
+    assert named.index("pusht2") < named.index(None), (
+        "pusht2 is the fallback or sits after it, so PushT-2 records raise KeyError again"
+    )
+
+
+def test_the_fallback_reads_an_axis_no_other_task_defines():
+    """Why the fallback is safe *only* for maze2d, stated so the next task does not inherit it.
+
+    The bug was that the fallback looked general and was not. A new task added with no branch of
+    its own reaches it and reads a key its config does not define -- after training, writing
+    nothing. `test_every_task_config_is_covered_by_the_dispatch` is what catches that, and this
+    test is why that one matters.
+    """
+    fallback_axes = next(axes for name, axes in _cell_dispatch() if name is None)
+    (axis,) = set(fallback_axes.values())
+    defines = {p.stem for p in (ROOT / "configs/tasks").glob("*.yaml")
+               if axis in _task_block(p.stem)}
+    assert defines == {"maze2d"}, (
+        f"the cell dispatch's fallback reads task[{axis!r}], which is defined by {sorted(defines)}; "
+        f"it is only correct as a fallback while maze2d alone defines it"
     )
