@@ -1079,6 +1079,12 @@ def main() -> None:
                                     max_examples=None if split_file is not None else n_val,
                                     **load_kw)
         stage(f"{len(train_data)} train / {len(val_data)} validation plans; building the graph")
+        # Instruction 047 §2 / build report 076 §6: a record used to identify its data only by the
+        # path of the split file, so a run could not be tied to the bytes it consumed and a
+        # cross-machine decoder gap could not be attributed between machine and dataset. Both
+        # splits' provenance travels into every record written below.
+        data_provenance = {"train": dict(train_data.provenance),
+                           "validation": dict(val_data.provenance)}
         # Per-process workdir: the graph itself is a function of the seed alone, but several runs of
         # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
         # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
@@ -1278,6 +1284,11 @@ def main() -> None:
                if rank_fidelity else {}),
         }
         extra = {"device_report": device_report({"world_model": model}), "phase1_only": True,
+                 # Which dataset this model was trained on, by its bytes and not by the name of a
+                 # split (build report 076 §6, instruction 047 §2). Both splits, because the
+                 # decoder R^2 a phase-1 record reports is a validation number.
+                 **({"data_provenance": data_provenance,
+                     "data_root": anonymise_path(data_root)} if is_grn else {}),
                  **({"rank_fidelity": rank_fidelity} if rank_fidelity else {}),
                  # The full per-dimension std vector, so a collapse can be read dimension by
                  # dimension rather than only through its summary.
@@ -2230,7 +2241,9 @@ def main() -> None:
         # nothing (instruction 008 §4.1): a seed loaded from pre-D-22 shards is filtered at load
         # time and is just as valid, but the record has to say so rather than leave it to be
         # inferred from the generation date.
-        "data_provenance": train_data.provenance,
+        # Both splits since instruction 047 §2: the training bytes alone cannot explain a
+        # validation metric, which is what every floor in D-53 is measured on.
+        "data_provenance": data_provenance,
         # Per-step phase-2 series, required for the Fir pilot by VERIFY report 011 note 2 and
         # ORCHESTRATOR instruction 008 §2: beta, TB loss, log Z, the baseline, and the mean
         # residual, so the review can see whether the residual settles.
