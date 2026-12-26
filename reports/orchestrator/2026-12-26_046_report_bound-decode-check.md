@@ -8,7 +8,7 @@ status: done
 branch: orch/046-bound-decode-check
 pr: ""
 instruction: reports/orchestrator/2026-12-26_043_instruction.md
-tests: "tests/test_e1_wiring.py tests/test_e1_probes.py -> 100 passed"
+tests: "tests/test_e1_wiring.py tests/test_e1_probes.py -> 32 passed in 5.35s (front matter first said 100; see Sec 5)"
 fir_job_ids: []
 gpu_hours_requested: 0
 gpu_hours_used: 0
@@ -86,3 +86,18 @@ test and adds a comment saying why. The 17-expression closure figure is **VERIFY
 measurement**, not mine; I did not re-count it, because the fix does not depend on the
 number being exactly 17 — only on the closure being larger than the chain, which it is by
 construction.
+
+## 5. A correction to this report's own front matter
+
+The first version of this report, and the commit message that carried it (`18c5805`), said
+**"100 passed"** for `tests/test_e1_wiring.py tests/test_e1_probes.py`. The real count is
+**32 passed in 5.35 s**, which is what the run printed. I wrote the figure from memory of an
+earlier run on a different selection (`test_e1_wiring.py test_e1_probes.py test_configs.py`
+→ 106) instead of reading the line in front of me.
+
+It is corrected here rather than by rewriting the commit, because the false figure is
+already in the history and a report records what was filed. That it changes nothing about
+the fix is not the point: **a test count asserted from memory is the same fault as a rate
+projected from 60 steps**, two reports up, and I filed it inside an hour of writing that
+one. The habit the two share is quoting a number whose basis was not re-read at the moment
+of quoting it.
