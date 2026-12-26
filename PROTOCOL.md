@@ -131,9 +131,16 @@ BUILD does not wait idle for VERIFY. While a PR is under review, BUILD starts th
 17. **A shell idiom is verified in the shell that will run it.** An idiom checked in `bash` is not
     checked in `zsh`, and the two differ on exactly the quiet things — a difference shows up as wrong
     *values*, not as an error. The instance: `set -- $cfgseed` does not word-split in `zsh`, so nine
-    probe runs launched with `--seed ''` and died in seven seconds having written nothing (build
-    report 076). Cheap because nothing was contaminated; the same idiom inside a loop that kept going
-    would have written nine records against the wrong seed.
+    probe runs launched with `--seed ''` and died in seven seconds having written nothing. Cheap
+    because nothing was contaminated; the same idiom inside a loop that kept going would have written
+    nine records against the wrong seed.
+
+    **This item is the first record of that instance, and it has no report to cite** — nothing was
+    written, so no record exists, and it reached this loop as a relay of BUILD's chat rather than
+    through a report. Said here rather than attached to a plausible report number, because an item
+    about verifying a thing where it will actually run cannot open with a citation that does not
+    resolve (item 12's precedent, and the same fault as citing a sentence that was only ever in a
+    chat paste).
 
     **This is a second, different `zsh` expansion trap, not a repeat.** The project's only prior
     `zsh` record is build report 062 line 157 — backtick command substitution inside double quotes —
