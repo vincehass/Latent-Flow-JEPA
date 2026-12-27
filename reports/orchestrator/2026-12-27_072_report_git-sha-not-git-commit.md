@@ -76,3 +76,34 @@ every experiment is not a finding about provenance; it is a finding about the co
 | draft gate | clean |
 
 No test is owed: the change is prose, and the code it misdescribed was always correct.
+
+## 5. Corrected upward: there is a commit-side limb, and it is a different one
+
+VERIFY's note on this PR, verified at `scripts/make_tables.py` before applying: **§6's conclusion does
+not rest on the seed gate alone.** `build()` at `:762` calls `passing_commits(ledger, table.item)` and
+passes the result into `format_cell` as `verified_commits`; a cell is kept `\TBD` unless its sha
+`startswith` one the **ledger names as passing for that table's item**. No probe sha is named by a
+passing VERIFY report for `tab:collapse`, so the cell is blanked on provenance as well as on seeds.
+
+So §1's withdrawal was right about the field and **understated the repair**: writing "the seed gate
+alone is sufficient" is true, and it reads as though no provenance limb exists. The honest statement
+is that there are two independent gates and the sentence named neither of them correctly — it
+invented a third.
+
+**VERIFY also owns the field name before the sequence does:** its report 088 §2.1 named three gates,
+and the one it counted does not exist. Recorded because the withdrawal would otherwise read as
+mine alone, and the audit that missed it was the review as much as the writing.
+
+**The inverse fault, four files away, in tonight's other PR.** `aggregate.py:44` reads `r["git_sha"]`
+as a **direct subscript**, so a record with no provenance *raises*; `one_device` defaulted the same
+question to `""` and called uniform absence agreement. **Same question, two guards, opposite failure
+modes** — and the strict one is the one whose field name we got wrong, while the permissive one
+passed review. Fixed on #84.
+
+**The rule, with VERIFY's addition, which is the better half.** Mine: where a register says "no
+record has X", ask what X is called in the schema. Theirs: **zero is the only count with no witness
+you can open.** Every other count can be checked by producing a record that has it; a zero count is
+robust to widening its population, so widening the population — the audit I performed — is the one
+audit guaranteed to agree. The check for "no record has X" is therefore not a count but a **positive
+control on the field**: fetch one record that *does* carry X, and if you cannot, the finding is about
+the schema and not about the records. This cycle's positive control, pointed at a noun.
