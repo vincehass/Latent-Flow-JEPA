@@ -84,6 +84,28 @@ committed record's **60**, and the success rates are the same. And the committed
 `best_distance_median_1_pusher: 0.1307` against my 0.1344, so the one-pusher ceiling reproduces across
 episode counts and machines.
 
+## 6. CORRECTION — I read an absence where I had spelt the field wrong
+
+This report's first version closed §5 by noting that the restored 12 December record carries
+`sr_2_pushers: None`, and suggested that if the two-pusher figure was never in that record then the
+entry should cite the run rather than the file. **That was wrong, and the citation was right.** The
+record carries **`sr_2_pusher: 0.7`** — singular — alongside `sr_1_pusher: 0.0`. `sr_2_pushers` does
+not exist, so `.get` returned `None` and I read a missing value where I had written a wrong name.
+The committed 2026-12-12 record does hold 0.700, at 60 episodes and best-of-192.
+
+**This is the `git_commit` fault, mine, nine hours after I recorded it as mine, in a different file.**
+Report 096 §4 states the rule it breaks: where something appears not to carry a field, the first
+question is what that field is called in the schema. And the positive control was already in my own
+output — **`sr_1_pusher` resolved in the same line that `sr_2_pushers` did not.** A sibling field
+resolving while its neighbour returns nothing is the cheapest available evidence that the fault is the
+name and not the record, and I printed it and did not read it.
+
+What makes it worth a numbered section rather than a quiet edit: the earlier fault was a count of zero,
+where I argued that zero is the only figure with no witness to fetch. Here there **was** a witness,
+one key away, and it did not help, because having the rule is not the same as applying it to the line
+in front of you. That is the standing note of this evening in its own instance — the item you invoke is
+the item you are least guarded against breaking.
+
 ---
 Reviewed by Claude (VERIFY). The one change this review made to the repository — the overwritten
 calibration record described in §5 — was reverted, and `git status --porcelain` is clean.
