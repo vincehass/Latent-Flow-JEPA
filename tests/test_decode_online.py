@@ -15,6 +15,8 @@ same read-out on the same target.
 """
 from __future__ import annotations
 
+from unittest import mock
+
 import pytest
 import torch
 
@@ -50,10 +52,21 @@ def test_the_term_is_off_by_default():
     assert _cfg().decode_online_eta == 0.0
 
 
-def test_at_zero_the_loss_is_bit_identical_to_the_published_objective():
-    """Instruction 023 §3: "at `decode_online_eta = 0` tests must assert the loss is byte-identical
-    to today's". Not approximately: every number in reports 032, 035 and 041 was measured under the
-    published objective, and a drift here would silently restate all of them."""
+def test_the_default_and_an_explicit_zero_are_the_same_configuration():
+    """Renamed from `test_at_zero_the_loss_is_bit_identical_to_the_published_objective`, which is
+    what it was asserting and not what it was named for (D-81, `PROTOCOL.md` item 19; required by
+    VERIFY's review of PR #74). `_cfg()`'s `decode_online_eta` **defaults to 0.0** — asserted by
+    `test_the_term_is_off_by_default` above — so the two models below are **one configuration at one
+    seed**, and the equalities compare a run with itself. They cannot fail under any change to the
+    guard, and could not have discriminated the guarded form from `+ 0.0 * term` even in principle,
+    because those two are equal anyway (report 061 §3).
+
+    Kept rather than deleted, for two things it does assert and nothing else does: that the explicit
+    zero is **not** a different path from the default, and that the record carries **no**
+    `decode_online` key — which is what a reverted guard trips over today. The claim the old name
+    made is now made by `test_the_term_is_not_computed_at_zero` and
+    `test_at_zero_the_term_is_in_no_graph`, which observe the guard instead of a configuration.
+    """
     b = _batch()
     off = _model(0).loss(b)
     zero = _model(0, decode_online_eta=0.0).loss(b)
@@ -63,19 +76,53 @@ def test_at_zero_the_loss_is_bit_identical_to_the_published_objective():
     assert "decode_online" not in off[1]
 
 
-def test_at_zero_the_gradients_are_bit_identical_too():
-    """The loss agreeing is not enough: `0.0 * term` would still build the graph and backpropagate
-    through the encoder, so the guard is on the weight and this is what proves it."""
+def test_the_term_is_not_computed_at_zero():
+    """What the old gradient test was named for. `self.encode` is called once for `o_0`; the online
+    decoder term's `self.encode(batch["oT"])` is the second call and must not happen at zero.
+
+    Recorded at the callee with the real function still running, so the term is observed rather than
+    replaced — a guard that computes and discards is caught too.
+    """
     b = _batch()
-    grads = []
-    for eta in (None, 0.0):
-        m = _model(0) if eta is None else _model(0, decode_online_eta=eta)
+    for eta, expected in ((0.0, 1), (1.0, 2)):
+        m = _model(0, decode_online_eta=eta)
+        seen = []
+        real = type(m).encode
+
+        def spy(self, o, _seen=seen, _real=real):      # bound, not captured: ruff B023
+            _seen.append(o.shape)
+            return _real(self, o)
+
+        with mock.patch.object(type(m), "encode", autospec=True, side_effect=spy):
+            m.loss(b)
+        assert len(seen) == expected, f"eta={eta}: {len(seen)} encode call(s), expected {expected}"
+
+
+def test_at_zero_the_term_is_in_no_graph():
+    """The reason the guard exists, measured the way `test_vc_gamma_zero.py` measures it.
+
+    `0.0 * term` has the same **value** as an excluded term, so no comparison of losses or gradients
+    can separate them — the old `test_at_zero_the_gradients_are_bit_identical_too` compared one
+    configuration with itself and passed with the guard reverted. **Graph membership** is the only
+    observable: a zero tensor added to `encode(o_T)` leaves the value untouched and the edge intact,
+    so autograd reports the leaf **unused** exactly when the term is out of the graph. Reverted to
+    `total + eta * decode_online`, this returns a zero tensor rather than `None`.
+    """
+    b = _batch()
+    m = _model(0, decode_online_eta=0.0)
+    leaf = torch.zeros(_cfg().dim_static + _cfg().dim_int, requires_grad=True)
+    real = type(m).encode
+
+    def spy(self, o):
+        out = real(self, o)
+        return out + leaf if o is b["oT"] else out
+
+    with mock.patch.object(type(m), "encode", autospec=True, side_effect=spy):
         total, _ = m.loss(b)
-        total.backward()
-        grads.append([p.grad.clone() for p in m.parameters() if p.grad is not None])
-    assert len(grads[0]) == len(grads[1])
-    for a, c in zip(grads[0], grads[1]):
-        assert torch.equal(a, c)
+
+    assert total.requires_grad, "the rest of the objective must still carry a graph"
+    assert torch.autograd.grad(total, leaf, allow_unused=True)[0] is None, (
+        "the online decoder term is an ancestor of the total at decode_online_eta = 0.0")
 
 
 def test_a_non_zero_weight_changes_the_loss_and_logs_the_term():
