@@ -84,6 +84,32 @@ class WorldModelConfig:
     # explanation of report 041's 0.42 R² gap and of the rank-43-of-128 target latent, and is a
     # property of the pre-registered objective rather than a bug in it.
     decode_online_eta: float = 0.0
+    # D-71 (ORCHESTRATOR instruction 034 §2, activated 2026-12-27 on Vincent's choice of the fourth
+    # ESC-016 lever). Weight on a THIRD decoder term, taken on the **rollout** rather than on any
+    # encoding of the real `o_T`:
+    #
+    #     decode_rollout_eta * E|| D rollout(f(o_0), a) - x_T ||^2
+    #
+    # Default 0.0. Same decoder `D` as both terms above -- no second decoder and no new parameters,
+    # so `val_decoder_r2` keeps measuring the same read-out and the floor's numbers stay comparable
+    # with reports 032, 035, 041, 076 and 078.
+    #
+    # What distinguishes it from `decode_online_eta` is the argument, and that is the whole point.
+    # `decode_online_eta` decodes `f(o_T)`, an encoding of the **real** end observation;
+    # this decodes `rollout(f(o_0), a)`, the **predicted** latent. The planner's reward is
+    # `R_hat = exp(-|| D z_T_hat - x* ||^2)` over exactly that composition (`log_reward`), and no
+    # term of the pre-registered objective trains it: the end-point term matches the prediction to
+    # the target **in latent space**, and both decoder terms read out the real `o_T`. That gap is
+    # the measured one -- decoder R2 reaching 0.2894, and 0.4374 with `decode_online_eta`, against
+    # rollout R2 of 0.0584 to 0.1456 -- and it is the quantity nothing optimises.
+    #
+    # **The objection, which the draft states rather than hides:** with this term the model is
+    # partly a direct regressor from `(o_0, a)` to `x_T`. `prop:endpoint`(a) licenses that as the
+    # identification target; the term makes the decodable part of the interventional mean explicit
+    # instead of hoping latent L2 delivers it. The partition, the InfoNCE term and the VC penalty
+    # still shape the latent, and E1/E2 still test whether the intervention block carries graph
+    # structure. It changes a pre-registered equation, so it carries DEV-021.
+    decode_rollout_eta: float = 0.0
     vc_gamma: float = 1.0                   # search {0.1, 1, 10}
     vc_std_target: float = 1.0              # VICReg hinge target
     info_lambda: float = 0.1                # search {1e-3, 1e-2, 1e-1, 1}; prelim. 1e-1
@@ -558,6 +584,22 @@ class WorldModel(nn.Module):
                              ).sum(dim=-1).mean()
             total = total + c.decode_online_eta * decode_online
             logs["decode_online"] = float(decode_online.detach())
+
+        if c.decode_rollout_eta != 0.0:
+            # D-71. `z_T_hat` is REUSED from the end-point term above rather than rolled out again:
+            # one rollout, so the gradient from this term and from the end-point term reach the
+            # encoder and the predictor through the same graph, which is what makes this train the
+            # composition rather than a second copy of it. Decoding a re-rolled latent would be the
+            # same number and a different gradient.
+            #
+            # Guarded on `!= 0.0` for the reason that stands for all four optional terms (D-81,
+            # `PROTOCOL.md` item 19): at zero the multiplied form would still build the graph and
+            # backpropagate for a term contributing nothing. Bit-identity at zero holds either way
+            # and is **not** the reason -- this term is a squared error, hence finite by
+            # construction, so `0.0 *` it is positive zero and `x + 0.0` is `x` to the bit.
+            decode_rollout = ((self.decode(z_T_hat) - batch["xT"]) ** 2).sum(dim=-1).mean()
+            total = total + c.decode_rollout_eta * decode_rollout
+            logs["decode_rollout"] = float(decode_rollout.detach())
 
         if c.info_lambda != 0.0 and "rho_action" in batch:
             info = self.info_nce(z0, batch["rho_action"], batch["rho_negatives"])

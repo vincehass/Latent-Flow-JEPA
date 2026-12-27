@@ -858,3 +858,71 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Paper text to update: wherever E9's hardware is stated alongside the other experiments'
   (`app:common`'s compute paragraph); `docs/PAPER_TODO.md` gains a row if the paper names hardware
   per experiment rather than once.
+
+## DEV-021 — a third decoder term, taken on the rollout, enters eq. (wmloss)
+- Item / experiment: the world-model objective itself, so Main-1, Main-2, `tab:grn`, `tab:cipe`,
+  `tab:ablation`, `tab:collapse` and P1. Filed under D-71.
+- Appendix says: eq. (wmloss) (`app:model`) has three terms — the end-point term, one decoder term
+  on `D sg[f_target(o_T)]`, and the VC penalty, plus the InfoNCE term at `info_lambda`. D-64 added
+  a fourth, `decode_online_eta * E|| D f(o_T) - x_T ||^2`, which is also filed as a deviation.
+  **Neither reads the predicted latent.**
+- We do instead, and why: a fifth, gated term,
+  `decode_rollout_eta * E|| D rollout(f(o_0), a) - x_T ||^2`, default **0.0**. The planner's reward
+  is `R_hat = exp(-|| D z_T_hat - x* ||^2)` over exactly that composition (`log_reward`), and no
+  pre-registered term trains it: the end-point term matches the prediction to the target **in latent
+  space**, and both decoder terms read out the **real** `o_T`. The measured gap is the evidence —
+  decoder R² reaches 0.2894, and 0.4374 with `decode_online_eta`, while **rollout R² is 0.0584 to
+  0.1456** — and D-53's floor fails on the rollout limb in every configuration tried. Three levers
+  have now missed it (reports 032, 076, 078) and this is the fourth and last pre-specified one
+  (instruction 034 §2, written before any of the three missed).
+- Effect on any number or prediction: **none while `decode_rollout_eta` is 0.0**, which is the
+  default in all eleven method configs and in `WorldModelConfig`, so every number in reports 032,
+  035, 041, 076 and 078 reproduces unchanged. `tests/test_decode_rollout.py` holds the default and
+  the guard. If the probe clears D-53's floor and the term goes into Main-1, the model is **partly a
+  direct regressor from `(o_0, a)` to `x_T`** — which `prop:endpoint`(a) licenses as the
+  identification target, and which the draft must state in one sentence rather than leave for a
+  reviewer to find. The partition, the InfoNCE term and the VC penalty still shape the latent, and
+  E1/E2 still test whether the intervention block carries graph structure.
+- Approved by: **ORCHESTRATOR, 2026-12-27**, on Vincent's choice of the fourth lever on the ESC-016
+  card (option A, "Try the fourth lever, then decide"). The term may be **probed** on that warrant.
+  It may not enter Main-1 until the probe is read against the decision rule below, which is fixed
+  here **before the runs** rather than after them. **Corrected on VERIFY's required fix, 27 Dec: the
+  rule as first written named two conditions and called them "both limbs of D-53", which substituted
+  the rollout read-out for the rank floor and silently dropped two eligibility conditions — and the
+  ones dropped are precisely those that catch the failure mode this escalation is about.** There are
+  **four**, each attributed to the row that rules it:
+
+  1. **Effective rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)** — D-53(b), first limb.
+  2. **Linear decoder gene-space R² of `D z_T` against `x_T` ≥ 0.5** — D-53(b), second limb.
+  3. **`val_target_effective_rank` ≥ 0.1·d** — **D-56**, the same floor on the EMA target a
+     configuration is scored against, because D-53(a)'s denominator *is* the target's variance, so a
+     collapsed target shrinks numerator and denominator together and the ratio stops being evidence.
+  4. **Rollout R² ≥ 0.3** — **not** a limb of D-53. It is D-70's pre-committed reading through
+     instruction 022 §5.1, whose three-part reference measurement rules that a trained read-out
+     clearing 0.5 while the rollout stays at 0.02–0.06 is **not** a pass.
+
+  **All four, at full budget, in one configuration.** Why the rank limbs are not a formality here,
+  **over the 30 records at tuning seeds 107, 116 and 119 — the three configurations this probe runs
+  on, which is the population the claim is about**: `val_effective_rank` is **below 13 in 18 of the
+  30**, with 1.04, 1.05, 1.10, 1.14 and 1.44 among the lowest against a 13-of-128 floor, and
+  `val_target_effective_rank` is below floor in **8 of 30**. Widening to every `method=world_model`
+  record in the repository it is **35 of 49** and **23 of 49**, so the reading does not depend on the
+  cut. A configuration reaching decoder 0.5 and rollout 0.3 **on a rank-1.04 latent** would have
+  passed the rule as first written while failing D-53(b) and D-56 — and `tab:collapse`, the table
+  this probe feeds, is built on the rank limbs. Eligibility is a conjunction and is checked as one.
+
+  (**The population is named because the first version's was not** — VERIFY's second fix on this
+  entry. "33 probe records carrying a `vc_gamma`" selected on a field's *presence in a config*, which
+  swept in `lf_cem` and `lf_gfn` records and matches no set a reader would reconstruct. That is
+  cycle 37's fault again: **a config declaring a field is not a statement about what the runs
+  varied.** The conclusion was if anything understated, which is exactly why it went unchecked.)
+
+  **The illustrative example is withdrawn too**, same family: the rule cited report 041's 0.4374 as an
+  instance of "clearing the decoder limb alone". **It cleared no limb** — D-65 says of that grid "it
+  clears neither", 0.4374 against 0.5 and 0.1456 against 0.3 — so the example did not instantiate the
+  rule it was offered for. Instruction 022 §5.1 carries the ruling without it.
+
+  On a miss the choice between selecting the best model with a stated caveat and reporting the null
+  returns to Vincent.
+- Paper text to update: eq. (wmloss) and `app:model`'s surrounding text; the one-sentence statement
+  of the direct-regressor objection; `docs/PAPER_TODO.md` row 59 if the ablation gains an arm.
