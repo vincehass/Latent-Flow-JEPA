@@ -74,9 +74,11 @@ class WorldModelConfig:
     #
     # Default 0.0, and the loss is then bit-identical to the published objective -- which
     # `tests/test_decode_online.py` asserts, because `app:model` is what every number so far was
-    # measured under. Why it exists: the existing decoder term is `D sg[f_target(o_T)]`, and
-    # `target_encode` is `@torch.no_grad` by construction, so that term's gradient reaches `D` and
-    # nothing else, while the target encoder is an EMA copy and is never trained. No term in
+    # measured under. (That identity is **true and is not what the guard below is for**: see
+    # the withdrawal beside the guard. D-81, PROTOCOL item 19.) Why it exists: the existing
+    # decoder term is `D sg[f_target(o_T)]`, and `target_encode` is `@torch.no_grad` by
+    # construction, so that term's gradient reaches `D` and nothing else, while the target
+    # encoder is an EMA copy and is never trained. No term in
     # eq. (wmloss) asks the representation of `o_T` to be linearly decodable to gene space, so `D`
     # is fitted to whatever code the other terms happen to produce -- which is a complete
     # explanation of report 041's 0.42 R² gap and of the rank-43-of-128 target latent, and is a
@@ -533,9 +535,25 @@ class WorldModel(nn.Module):
             # decoder, no new parameters -- so `val_decoder_r2` keeps measuring the same read-out
             # on the same target and the floor's numbers stay comparable with reports 032 and 035.
             #
-            # Guarded by `!= 0.0` rather than always added: at eta = 0 the published objective must
-            # be bit-identical, and `0.0 * term` is not bit-identical when the term is non-finite,
-            # nor free -- it would still build the graph and backpropagate through the encoder.
+            # Guarded by `!= 0.0` rather than always added. **The first of the two reasons this
+            # comment used to give is withdrawn** (D-81, `PROTOCOL.md` item 19); it is kept in place
+            # rather than deleted, because instruction 058, instruction 059, VERIFY reports 083-085
+            # and D-81 all cite it and a silent deletion would leave those pointing at text that no
+            # longer contains what they cite. Withdrawn wording:
+            #
+            #   > at eta = 0 the published objective must be bit-identical, and `0.0 * term` is not
+            #   > bit-identical when the term is non-finite
+            #
+            # **It binds for none of the three optional terms.** Each is finite by construction -- a
+            # squared error here, a `logsumexp` difference for `info_nce`, a `relu` plus a sum of
+            # squares for `vc_loss` -- so `0.0 *` it is positive zero and `x + 0.0` is `x` to the
+            # bit. Measured on all three by building the guarded total and the multiplied form and
+            # comparing with `torch.equal`: equal in every case. So bit-identity holds at zero
+            # **either way**, and cannot be a reason to prefer one form.
+            #
+            # **The reason that stands, and it does so for all three:** `0.0 * term` is not free --
+            # it would still build the graph and backpropagate through the encoder for a term
+            # contributing nothing. That is what the guard is for.
             decode_online = ((self.decode(self.encode(batch["oT"])) - batch["xT"]) ** 2
                              ).sum(dim=-1).mean()
             total = total + c.decode_online_eta * decode_online
