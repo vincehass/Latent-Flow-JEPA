@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-19)
+### Review lessons (items 8-20)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -228,6 +228,26 @@ items 1-7 and are cited by that number.
 
     Each cost one grep. **Nobody spends the grep, because the claim reads true.**
 
+    **And the drift has a direction** (VERIFY's addition, ORCHESTRATOR's sentence and instance, report
+    066). The three above read as random slips. They are not reliably random: **a paraphrase of a rule
+    tends to drift toward the interest of whoever is writing it.** DEV-021 restated D-53's floor as
+    *"both limbs — decoder R² ≥ 0.5 and rollout R² ≥ 0.3"*, which **dropped the two rank limbs**
+    (D-53(b)'s own first limb, and D-56's on the target) and so made the floor easier in exactly the
+    direction the probe being gated by it benefits from. The same entry's supporting count, *"22 of
+    33"*, was **understated** against the 35 of 49 it stood in for — favourable to the argument, so
+    nobody audited the denominator, and no population a reader tried reproduced it.
+    **So: of your own paraphrases, distrust first the ones that came out convenient.** A paraphrase
+    that makes your case harder gets checked by you; one that makes it easier gets checked by nobody.
+
+    **And it recurs at one address.** The third row of the table above is `D-56` cited for a ≥ 13 rank
+    limb that is `D-53(b)`'s. DEV-021's fault is **at the same three rows and is not the same fault** —
+    it attributed to D-53 a limb that is D-70's (the rollout read-out, through instruction 022 §5.1) and
+    omitted D-53(b)'s rank limb and D-56's altogether. **Three rows rule four limbs, and both faults are
+    a misattribution among those three**, one day apart (instruction 054, 26 December; DEV-021, 27
+    December), the second by the author of this item. The precise claim is the weaker and checkable one:
+    not that the same confusion repeated, but that **a floor split across three rows is where paraphrase
+    reliably goes wrong**, so a conjunction's limbs are counted and attributed one by one.
+
     **Where to point, and why it is a rule rather than a habit — the asymmetry.** A line number in a
     **report** is stable, because reports are never edited. A line number in a **register** rots
     silently, because registers grow. So: cite the **symbol or the section** in a register, and the
@@ -295,6 +315,45 @@ items 1-7 and are cited by that number.
     the bit in every case. **The reason never bound anywhere in that function, and the two of us
     inherited it by quotation three times between us without either deriving it once.** The question is
     answered, not open — an item that ships with an open question gets cited with it.
+
+20. **A rule fixed before the runs is only as sound as its quotation, and the timestamp vouches for
+    the wrong thing.** VERIFY's line and its ruling that this earns a number rather than appending to
+    18; ORCHESTRATOR's instance, which is its own (report 065's DEV-021). **Pre-commitment is this
+    repository's main hygiene device** — D-65's three branches, D-70's reading, instruction 022 §5.1's
+    reference measurement, DEV-021 itself — and every one of them works by writing the acceptance rule
+    down *before* the numbers exist, so that no criterion can be chosen to suit a result.
+
+    **The failure this item names is that an early rule can be loosened in the writing, and reads as
+    more rigorous than a late one rather than less.** DEV-021 fixed its rule before the runs, said so,
+    and stated the floor as *"both limbs of D-53 — decoder R² ≥ 0.5 and rollout R² ≥ 0.3"*. There are
+    **four** limbs: D-53(b) is *rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)* **and** *decoder R² ≥ 0.5*;
+    **D-56** adds `val_target_effective_rank` ≥ 0.1·d; and **rollout R² ≥ 0.3 is not D-53's at all**,
+    it is D-70's pre-committed reading through instruction 022 §5.1. So the pair substituted one limb
+    for another and dropped two — **and the two dropped were the rank floors, which are the limbs that
+    detect the collapse the escalation exists to resolve.** Over the three configurations the probe
+    runs on, `val_effective_rank` is below 13 in 18 of 30 records: the rule as written would have
+    admitted a model on a **rank-1.04** latent.
+
+    **The teeth, so this is not a maxim.** When a rule is fixed before the runs:
+
+    - every floor in it is **quoted from the row that rules it**, with that row named beside the
+      figure — not restated from memory of what the floor is *for*;
+    - a conjunction **states its arity**: "all four of", never "both limbs of". **The arity clause is
+      what catches this one on its face**, because "both" was already wrong before any single limb had
+      been checked against its row;
+    - any count offered as support **names its population**, since an unstated denominator is where a
+      convenient number stops being checkable by anyone else.
+
+    **Why not item 18 alone** (VERIFY's reasoning, recorded because it drew a boundary I had drawn
+    wrongly — I guessed this appended to 18). The pointer half *does* belong to 18 and is appended
+    there: a floor restated from memory of its purpose is a pointer read rather than followed. But
+    **this item is not about pointers.** It is about what a pre-commitment's own timestamp is taken to
+    vouch for, and nothing else in this register carries it. An early rule is read as more careful,
+    which is the whole reason the device is worth having and exactly why a defect inside one survives
+    review.
+
+    **Cost, under item 19's standing rule:** one sentence per pre-committed rule, in the handful of
+    places a month where one gets written. Cheaper than item 12 and narrower than 14.
 
 ## 6. How VERIFY signs off or rejects
 
