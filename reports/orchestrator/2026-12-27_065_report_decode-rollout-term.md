@@ -1,0 +1,124 @@
+---
+kind: report
+number: 065
+date: 2026-12-27
+agent: orchestrator
+item: "D-71 — ESC-016's fourth lever, activated on Vincent's card"
+branch: orch/065-decode-rollout-term
+---
+
+## 1. Why this exists now
+
+Vincent answered the ESC-016 card at 01:18 UTC with option A, "Try the fourth lever, then decide".
+Three levers have missed D-53's floor: the original sweep at decoder R² 0.2800 (report 032), the
+`vc_gamma` grid at 0.2781 (076, where weakening the term proved monotonically worse and 10.0 came
+out the optimum of its own grid), and the EMA grid at 0.2894 (078, a real lever at +0.1189 and still
+short). D-64's gated online decoder reached 0.4374 (report 041) and is the closest, and report 041's
+exact least-squares ceiling on that latent is **0.4942** — already under the 0.5 floor, so more of
+that term cannot clear it.
+
+The fourth lever is D-71, pre-specified in instruction 034 §2 on 18 December, **before any of the
+three missed**. It was not implemented: nothing in `latentflow/` or `configs/` mentioned
+`decode_rollout_eta` until this branch. That makes it a code-only item, so it is written here rather
+than queued for BUILD, and the probe can start on the next paste instead of waiting for one.
+
+## 2. The term
+
+```
+decode_rollout_eta * E|| D rollout(f(o_0), a) - x_T ||^2        # default 0.0
+```
+
+Same decoder `D` as both existing decoder terms, no new parameters, so `val_decoder_r2` keeps
+measuring the same read-out on the same target and the floor's numbers stay comparable with reports
+032, 035, 041, 076 and 078.
+
+**What distinguishes it from D-64's term is the argument, and that is the whole point.**
+`decode_online_eta` decodes `f(o_T)`, an encoding of the **real** end observation. This decodes
+`rollout(f(o_0), a)`, the **predicted** latent. The planner's reward is
+`R̂ = exp(−‖D ẑ_T − x*‖²)` over exactly that composition, and no pre-registered term trains it: the
+end-point term matches the prediction to the target **in latent space**, and both decoder terms read
+out the real `o_T`. The measured gap is the evidence — decoder R² reaching 0.2894, and 0.4374 with
+D-64's term, against **rollout R² of 0.0584 to 0.1456** — and D-53 fails on the rollout limb in every
+configuration ever run.
+
+`z_T_hat` is **reused** from the end-point term rather than rolled out again. One rollout, so this
+term's gradient and the end-point term's reach the encoder and predictor through the same graph.
+Decoding a re-rolled latent gives the same number and a different gradient, which is why the tests
+below record the call at the callee rather than checking the loss.
+
+## 3. The decision rule, fixed before the runs
+
+DEV-021 states it: the term enters Main-1 **only if some configuration clears both limbs of D-53 at
+full budget — decoder R² ≥ 0.5 and rollout R² ≥ 0.3.** Clearing the decoder limb alone is a miss.
+That is not a new standard; it is what instruction 022 §5.1's three-part reference measurement
+already ruled, and it is what report 041's 0.4374 was.
+
+Written here rather than after the results because the three previous levers taught the lesson
+twice: a criterion chosen once the numbers are in is selection, and the one place post-hoc axis
+choice is harmless is against an **absolute** floor, which is VERIFY's reason from instruction 047
+and better than the one I gave at the time.
+
+## 4. Checks
+
+`tests/test_decode_rollout.py`, 9 tests. **236 passed** on the loss neighbourhood
+(`test_decode_rollout + test_decode_online + test_vc_gamma_zero + test_world_model + test_baselines +
+test_dino_wm + test_data_and_wm_training + test_configs`) in 3:00.
+
+Sabotages, each shaped like a plausible next edit rather than a plain break:
+
+| | edit | result |
+|---|---|---|
+| S1 | the term removed outright | **5 failed** |
+| S2 | rolled out again instead of reusing `z_T_hat` (same loss, different graph) | 1 failed |
+| S3 | the rollout detached before decoding | 2 failed |
+| S4 | `f(o_T)` decoded instead of the rollout, i.e. D-64's term renamed | 3 failed |
+| S5 | the guard reading `decode_online_eta` | **6 failed** |
+| S6 | computed unconditionally, added conditionally | 1 failed |
+| S7 | the default flipped to 1.0 | 1 failed |
+
+Restored: 9 passed.
+
+The positive-control discipline from VERIFY's fix on #75 is carried in: every absence assertion is
+paired with a presence assertion at a nonzero weight and the pairing is asserted, so a spy that
+stops reaching its call site says so instead of reporting a pass. One absence claim is **weaker than
+it looks and is written as what it is**: at `eta = 0` a gradient still reaches the rollout, because
+the end-point term puts it there, so the test compares the two gradients rather than asserting an
+absence it cannot show.
+
+## 5. The test that was already there, and it would have cost a night
+
+`tests/test_configs.py::test_every_coefficient_the_objective_reads_is_declared_in_the_config` went
+**red on all eleven method files** the moment the field existed, before I had thought about YAML at
+all. Its docstring says why it exists: this is exactly how D-64's `decode_online_eta` "reached LUMI
+as six jobs that each died in eleven seconds" (report 044), because a coefficient can be a
+`WorldModelConfig` field, reach `world_model_kwargs`, reach the cache key and change the loss, and
+still be unaddressable from the command line. Every test that constructs the config directly passes;
+only a real run fails, at argument-parsing time, before anything is logged.
+
+I would have written the field, the term, the tests and the report, handed BUILD a probe command,
+and watched six jobs die. **The test caught it in 27 seconds.** `decode_rollout_eta: 0.0` is now
+declared in all eleven files and `test_configs.py` is **74 passed**.
+
+Worth recording as the general form: the useful regression test is the one standing where the
+**previous** mistake happened, and it does not need to be about the thing you are building. This one
+is about a class of mistake, and the class recurred on its next member.
+
+## 6. Registers
+
+`docs/DEVIATIONS.md` gains **DEV-021**, approved by me on the card's warrant for the **probe only**,
+with §3's rule in it. `docs/DECISIONS.md` **D-71** moves from conditional to activated, keeping its
+original conditional wording in place beneath rather than overwriting it, because instruction 034 and
+reports 041 and 063 cite it. DECISIONS 81 rows / 0 malformed, `PAPER_TODO` 78 / 0, counted by
+splitting on unescaped pipes only.
+
+## 7. What BUILD does next
+
+Six runs: configurations 7, 16, 19 (seeds 107, 116, 119) × `decode_rollout_eta ∈ {1, 10}`, full
+budget, on top of the incumbent `vc_gamma = 10.0` and the EMA each configuration already carries.
+At GRN-500's measured 23.628 s per 1,000 steps that is 7.88 M1-minutes a run, **≈ 48 minutes** plus
+overhead. The η = 0 control needs no new run: the existing records at those three configurations are
+it.
+
+## 8. Escalations
+
+None. ESC-016 stays open until the probe is read.

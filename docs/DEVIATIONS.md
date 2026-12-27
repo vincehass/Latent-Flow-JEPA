@@ -858,3 +858,38 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Paper text to update: wherever E9's hardware is stated alongside the other experiments'
   (`app:common`'s compute paragraph); `docs/PAPER_TODO.md` gains a row if the paper names hardware
   per experiment rather than once.
+
+## DEV-021 — a third decoder term, taken on the rollout, enters eq. (wmloss)
+- Item / experiment: the world-model objective itself, so Main-1, Main-2, `tab:grn`, `tab:cipe`,
+  `tab:ablation`, `tab:collapse` and P1. Filed under D-71.
+- Appendix says: eq. (wmloss) (`app:model`) has three terms — the end-point term, one decoder term
+  on `D sg[f_target(o_T)]`, and the VC penalty, plus the InfoNCE term at `info_lambda`. D-64 added
+  a fourth, `decode_online_eta * E|| D f(o_T) - x_T ||^2`, which is also filed as a deviation.
+  **Neither reads the predicted latent.**
+- We do instead, and why: a fifth, gated term,
+  `decode_rollout_eta * E|| D rollout(f(o_0), a) - x_T ||^2`, default **0.0**. The planner's reward
+  is `R_hat = exp(-|| D z_T_hat - x* ||^2)` over exactly that composition (`log_reward`), and no
+  pre-registered term trains it: the end-point term matches the prediction to the target **in latent
+  space**, and both decoder terms read out the **real** `o_T`. The measured gap is the evidence —
+  decoder R² reaches 0.2894, and 0.4374 with `decode_online_eta`, while **rollout R² is 0.0584 to
+  0.1456** — and D-53's floor fails on the rollout limb in every configuration tried. Three levers
+  have now missed it (reports 032, 076, 078) and this is the fourth and last pre-specified one
+  (instruction 034 §2, written before any of the three missed).
+- Effect on any number or prediction: **none while `decode_rollout_eta` is 0.0**, which is the
+  default in all eleven method configs and in `WorldModelConfig`, so every number in reports 032,
+  035, 041, 076 and 078 reproduces unchanged. `tests/test_decode_rollout.py` holds the default and
+  the guard. If the probe clears D-53's floor and the term goes into Main-1, the model is **partly a
+  direct regressor from `(o_0, a)` to `x_T`** — which `prop:endpoint`(a) licenses as the
+  identification target, and which the draft must state in one sentence rather than leave for a
+  reviewer to find. The partition, the InfoNCE term and the VC penalty still shape the latent, and
+  E1/E2 still test whether the intervention block carries graph structure.
+- Approved by: **ORCHESTRATOR, 2026-12-27**, on Vincent's choice of the fourth lever on the ESC-016
+  card (option A, "Try the fourth lever, then decide"). The term may be **probed** on that warrant.
+  It may not enter Main-1 until the probe is read against the decision rule below, which is fixed
+  here **before the runs** rather than after them: the term enters Main-1 only if some configuration
+  clears **both** limbs of D-53 at full budget — decoder R² ≥ 0.5 **and** rollout R² ≥ 0.3. Clearing
+  the decoder limb alone is a miss, which is what instruction 022 §5.1's three-part reference
+  measurement already ruled and what report 041's 0.4374 was. On a miss the choice between selecting
+  the best model with a stated caveat and reporting the null returns to Vincent.
+- Paper text to update: eq. (wmloss) and `app:model`'s surrounding text; the one-sentence statement
+  of the direct-regressor objection; `docs/PAPER_TODO.md` row 59 if the ablation gains an arm.
