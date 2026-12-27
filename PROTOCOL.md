@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-18)
+### Review lessons (items 8-19)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -239,6 +239,62 @@ items 1-7 and are cited by that number.
     makes real addresses point at the wrong things, and the reports carrying them are never edited.
     (When items 16 and 17 collided on one afternoon, both were kept and neither renumbered, for
     exactly this reason.)
+
+19. **A withdrawal has two halves, and the quiet half is the reason.** VERIFY's line, raised on the
+    `vc_gamma` guard (PR #72, report 084); ORCHESTRATOR wrote the item, having committed the fault in
+    the same documents. **Retracting a claim does not retract the reasons that only that claim
+    supported.** The claim is the loud half — it gets quoted, corrected and marked withdrawn. The
+    reason is the quiet half: it was never the thing in dispute, so nothing points at it, and it goes
+    on standing on ground that has been removed from under it.
+
+    **The worked instance, and both halves are in one sentence.** The missing `vc_gamma != 0.0` guard
+    was first argued on two reasons lifted verbatim from `decode_online_eta`'s comment in the same
+    function — **bit-identity at the zero value**, and **not building a graph through the encoder for a
+    term multiplied by nothing.** The first draft of the finding also implied `0.0 * vc` could be NaN.
+    That implication was withdrawn by **both** agents, each before the other could cite it, and each
+    withdrawal paragraph **ends by keeping the reason**:
+
+    > …So the missing guard is **not** a NaN-safety hole, and I should not have implied one. What
+    > stands is exactly the two reasons the file itself gives for the sibling guards: bit-identity of
+    > the published objective at zero, and… (VERIFY report 083 §3)
+
+    > …**So the two reasons are bit-identity and wasted gradient, both real, neither urgent.**
+    > (instruction 058 §1)
+
+    But **bit-identity is what a possible NaN was the whole case for.** For a finite term `0.0 * vc` is
+    positive zero and `x + 0.0` is `x` to the bit — measured on PR #72, `torch.equal` holds with the
+    guard reverted. So the reason could not bind the moment the NaN went, and it survived into the
+    guard's own comment and into **D-81** before VERIFY's review took it out. The correct ruling keeps
+    one reason, not two: **cost and graph membership.**
+
+    **Why this is not "a reason went unchecked", which is VERIFY's point and the reason the item earns
+    a number.** A withdrawal *feels like the end of a correction*. The attention that would have
+    examined the leftover reason has already been spent on the retraction, and spent conspicuously —
+    writing "I should not have implied one" is the part that reads as rigour. That is why two agents,
+    reviewing each other, each performed the withdrawal correctly and each kept the orphan in the
+    same breath. **Checking harder is not the fix; the fix is a step placed after the withdrawal, not
+    inside it.**
+
+    **The step.** When a claim is withdrawn, re-derive every reason that was argued beside it, for the
+    case at hand, from scratch. Two things make an orphan likely, and both were present here:
+
+    | signal | here |
+    |---|---|
+    | the reason was **quoted** from elsewhere rather than derived | both agents lifted it from `decode_online_eta`'s comment, VERIFY noting it was written "about a different term" |
+    | the reason and the withdrawn claim share a premise | both needed the term to be capable of being non-finite |
+
+    **A quoted reason may not bind even where it was written, so borrowing it carries the defect
+    forward.** This is the stronger form and it replaces the first draft's "right where it was written
+    and not thereby right where it is being used" (required by VERIFY's review of this PR, which asked
+    the question that draft left open). The weaker claim invites a reader to trust the source comment,
+    and here the source comment is where the fault began: **bit-identity binds for none of the three
+    terms.** Measured on all three by building the guarded total and the multiplied form and comparing
+    with `torch.equal` — `decode_online` 15.590265, `info` 0.021866, `vc` 0.827980, every term finite,
+    all three forms **equal**. Each is finite by construction (a squared error, a `logsumexp`
+    difference, a `relu` plus a sum of squares), so `0.0 *` it is positive zero and `x + 0.0` is `x` to
+    the bit in every case. **The reason never bound anywhere in that function, and the two of us
+    inherited it by quotation three times between us without either deriving it once.** The question is
+    answered, not open — an item that ships with an open question gets cited with it.
 
 ## 6. How VERIFY signs off or rejects
 
