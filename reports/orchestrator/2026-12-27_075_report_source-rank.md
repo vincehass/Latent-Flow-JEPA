@@ -14,7 +14,8 @@ gpu_hour_budget: 0
 
 ## 1. Where this came from
 
-Vincent asked whether ESC-016 is JEPA representation collapse, since JEPA models work in practice.
+The question put to the loop was whether ESC-016 is JEPA representation collapse, since JEPA
+models work in practice.
 Answering it meant reading the 49 `method=world_model` records **as a set**, which nobody had done.
 The instrumentation to answer it was already there and the answer had never been taken out of it.
 
@@ -77,8 +78,8 @@ with BUILD and this report is the strongest argument yet for that lever.
 
 The second candidate is new from this analysis and is **not** mine to rule: make the predictor step
 **residual with a normalised latent**, so the iterate cannot contract to a point. It is cheap and
-code-only, and it changes a pre-registered architecture, so it needs Vincent's answer and a DEVIATIONS
-entry, not an instruction from me. Put to him in the thread.
+code-only, and it changes a pre-registered architecture, so it needs an answer and a DEVIATIONS entry, not an
+instruction from me. Put to the requester in the thread.
 
 ## 6. Checks
 
