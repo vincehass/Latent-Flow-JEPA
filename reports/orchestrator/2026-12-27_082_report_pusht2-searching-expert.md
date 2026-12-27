@@ -93,4 +93,34 @@ if E9 re-runs at zero on data that succeeds at 0.65, **the zero is then about th
 the data** — a result, and a publishable one. Nothing here makes that outcome less likely; it makes it
 interpretable.
 
+## 7. The commands, for BUILD
+
+Run **after** the residual/normalised predictor probe of report 079 §3, which is already queued and
+answers a different question. ≈3 h on the M1 in all, of which ≈46 min is CPU-only generation.
+
+**(1) Generate, into a data root of its own.**
+
+```
+python scripts/gen_pusht2_data.py --n-pushers 2 --best-of 192 \
+    --data-root data/pusht2_k192 --results-root results/_smoke/pusht2_k192
+```
+
+**The separate `--data-root` is deliberate.** The generator writes
+`<root>/n_2/shard_0.npz`, keyed on the pusher count and the shard alone, so running it over
+`data/pusht2` would **replace the corpus every existing PushT-2 record was trained on** — the same
+hazard the calibration script was taught to refuse four hours ago, except that here overwriting is
+half-intended, which makes it the easier one to walk into. `--best-of 1` reproduces the old shard bit
+for bit, so nothing is lost in principle; keeping both on disk means nothing has to be reproduced to
+compare them.
+
+**Check before training on it** — the shard record under `results/_smoke/pusht2_k192/` must carry
+`expert_best_of: 192.0` and a `success_rate_goal_directed_quantised` near **0.65**. If it reads ≈0.26
+the search did not run, and the retrain must not start.
+
+**(2) Retrain the world model and (3) re-run E9** against `data/pusht2_k192`, unchanged in every other
+respect: same seeds, same arms, same floors, same P7 rule. **Nothing about the eligibility limbs, the
+goal band, the success radius or the decision rules moves** (DEV-025), so a re-run that still returns
+zero is a statement about the method, and one that separates from the no-op is the first evidence P7
+has had either way.
+
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
