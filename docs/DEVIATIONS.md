@@ -875,7 +875,25 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   tests are computed within them and **no cluster re-run of E9 may be pooled with them**, since
   `mps` has no deterministic `embedding_dense_backward_mps` and the low-order digits will differ.
   A later cluster E9 is a separate measurement reported as such. (2) The hardware is stated in the
-  paper wherever the other experiments' is. (3) Three things about the **cost** figure that this
+  paper wherever the other experiments' is.
+
+  **Condition (1) is executed, not only written** (VERIFY's note on PR #80, closed on #84).
+  `latentflow/stats/predictions.py::one_device` refuses a prediction set spanning two machines,
+  names this entry in the refusal, and refuses an empty set separately. It is the **first** call on
+  E9's seventy records rather than a check afterwards, because with this entry approved it is what
+  decides whether they may be pooled at all. **The guard exists because a condition stated in a
+  register is executed by nothing** — the same shape as DEV-023, from the other end.
+  - **What the guard got wrong on its first pass, and the structural reason it cannot recur.**
+    `r.get("device", "")` turned a missing key into a value, so seventy records with **no** `device`
+    had exactly one "device", cleared the count check, and returned `''` **as the machine the
+    prediction ran on** — it manufactured an answer rather than withholding one. Absence is now
+    refused **in its own right, ahead of the count**, and the order is load-bearing: a set both
+    absent and mixed must name the absence, where "2 devices ['', 'mps']" sends a reader hunting a
+    second machine. The ordering is **not** a convention a later editor can quietly invert, because
+    the count now reads `str(r["device"])` as a **direct subscript** — moved ahead of the absence
+    check it raises `KeyError` rather than agreeing. Stated here because *"the order is
+    deliberate"* is exactly the sort of comment a tidying edit deletes, and the subscript is what
+    makes the claim enforced rather than asserted. (3) Three things about the **cost** figure that this
   entry's own text quotes, to be carried into E9's report rather than discovered later: **2.08
   wall-hours is a weighted mix and not a per-run rate** (ten `cem_mean_pop512` runs carry 77 % of
   it, so 2.08 ÷ 70 = 106.97 s is a mean over unlike arms, never a rate); its three inputs have
@@ -1039,3 +1057,92 @@ fixes what may differ, as an exact set, so the exclusion is a carve-out and not 
 **Not run.** The arm needs its own phase-1 selection whose search space contains `partition: false`;
 that is compute nobody has approved, so `tab:cipe`'s row and P2's input stay `\TBD` — as a missing
 **run** rather than a missing **arm**.
+
+## DEV-024 — the reward may be taken in latent space, with no decoder on the planner's path
+
+- Item / experiment: the **reward**, so every planner that calls `log_reward` — Main-1, Main-2,
+  `tab:grn`, `tab:cipe`, `tab:ablation`, `tab:collapse`, E5, and P1. Flag `world_model.latent_reward`,
+  default **false**. ESC-016's first lever; report 078.
+- Appendix says: `prop:endpoint`(c) and `ex:bias` are both stated **in measurement space**. The
+  reward is `R_hat = exp(-|| M (D z_T - x*) ||^2)`, the variance-aware form subtracts
+  `tr(D Sigma_omega D^T)`, and `ex:bias` works the bias through the decoder `D`. D-73's mask `M`
+  selects the measurement slots a task scores.
+- We do instead, and why: at `latent_reward: true` the reward becomes
+  `log R_hat = -|| z_T_hat - sg[f_target(x*)] ||^2`, with `tr(Sigma_omega)` as the variance term —
+  **the end-point training term of eq. (wmloss) evaluated at the goal.** The decoder leaves the
+  planner's path entirely.
+
+  **The measurement that motivates it is F-14, not a preference.** Over all 49 `method=world_model`
+  records the encoder's own representation has median effective rank **20.04** while the rolled-out
+  prediction has **5.23**, lower within the same run in **47 of 49** (median ratio 0.486), and the
+  same decoder scores median R² **0.1807** on a real embedding against **0.0118** on the predicted
+  latent, worse on the prediction in 46 of 49. The planner's reward is the one quantity that reads
+  the composition `D rollout(f(o_0), a)`, and that composition is the weakest thing in the model.
+  **Nobody asks a published JEPA to decode a rolled-out prediction back to observation space** — we
+  ask one thing more than the literature does, and D-71 pays for it with a third decoder term where
+  this removes the requirement instead.
+
+- Effect on any number or prediction: **none at the default**, which is bit-identical — asserted in
+  `tests/test_latent_reward.py` against an explicit reconstruction of the formula rather than
+  against `log_reward` calling itself. At `true` it changes **what the planner ranks**, so it is a
+  paper-level change and not a tuning knob:
+  - `prop:endpoint`(c) and `ex:bias` must be **restated in latent space**, with `tr(Sigma_omega)`
+    in place of `tr(D Sigma_omega D^T)` — the same derivation with the identity for `D`.
+  - **It moves the decodability problem rather than removing it.** A latent distance is meaningful
+    only where `f` separates measurements that differ, and the decoder R² was the *evidence* for
+    that — which is what D-53(b)'s floor is built on. So `val_decoder_r2` and both rank columns stay
+    as **diagnostics** under this flag, the floor is neither relaxed nor replaced, and the paper owes
+    a sentence on what makes the latent distance meaningful.
+
+    **The direction, which VERIFY supplied and which this entry understated in its own favour.**
+    "Moves rather than removes" is right and says nothing about *which way*. F-14 measured the
+    rolled-out latent at median effective rank **5.23** against the encoder's **20.04**, so a plan can
+    match `f_target(x*)` **inside the rollout's own degenerate subspace** while `D z_T_hat` is nowhere
+    near `x*`. **The latent reward is satisfiable in exactly the subspace F-14 shows is collapsed** —
+    the planner is then optimising a distance the predictor has already made cheap. That is the
+    concrete failure mode this flag must be probed against, and it is why the decoder and rank columns
+    are not optional diagnostics but the only thing that would detect it.
+  - **It does not generalise across tasks**, so every table produced under it must say which reward
+    produced it. See the two refusals below.
+  - **`PAPER_TODO` row 26's scope moves with it** (VERIFY's required fix on PR #91). D-39/DEV-004
+    points the per-gene division at `app:notation`, `app:impl` and `tab:grn`'s and `tab:cipe`'s
+    captions, and under this flag that division is by the **latent width, 128**, where every GRN-500
+    config divides by G = 500: **the same plan's reported log-reward differs by 3.906x between the
+    two rewards, in the captions row 26 governs.** Rows 79 and 80 do not reach it — 79 is the bound
+    and 80 is which reward produced which table — so row 26 is amended rather than a third row added.
+    The flag is **not** renamed; see the note on `log_reward_per_gene` below.
+- Approved by: **Vincent, 2026-12-27** ("yes I agree go ahead", 16:06 UTC), on ORCHESTRATOR's
+  statement of the costs above. The flag was his call rather than ORCHESTRATOR's precisely because
+  it restates a proposition.
+
+**What is refused rather than silently degraded, and this is half the item.**
+1. **A reward mask.** D-73's `M` indexes *measurement* slots; a latent coordinate is not one and
+   there is no correspondence to mask through. A dropped mask would score every slot the task
+   ignores and say nothing about it, so `log_reward` and `model_log_reward` both raise.
+2. **A task whose `x*` is not an observation.** The flag *encodes* `x*`, so it needs `x*` to be
+   something `f` has seen. It holds on **GRN-500**, where `GRNEndPointDataset.batch` sets
+   `x_T = o_T` and `measure_dim` is left unset — which is why the main task needs no new machinery.
+   It does **not** hold on PushT-2 or pixel Push-T, where `measure_dim = 9` and `x*` is a block
+   pose: those need a goal encoder that does not exist, or they keep the measurement-space reward.
+   `reward_target` raises on `measure_dim is not None`.
+3. The goal is embedded by the **target** encoder, not the online one, for the same reason the
+   end-point term is: the reward has to be the training objective evaluated at the goal, and
+   `encode` would make it a different quantity whose difference is invisible at convergence.
+
+**Every caller lands on the deep guard, and D-72's reward is refused twice over.** VERIFY traced the
+callers on #91: `goal_conditioned_log_reward` (`latentflow/planners/interface.py:180,205`),
+`latent_log_reward` (`latentflow/baselines/__init__.py:148`) and `WorldModel.reward` (`:575`) all
+reach `log_reward`, so the refusals hold on every path and not only the two that raise by name. The
+strength not claimed when this was written: `goal_conditioned_log_reward` builds its mask
+**unconditionally**, so under the flag it raises on the mask as well as on `measure_dim` — **D-72's
+per-episode goal reward is refused by two independent routes**, which is the shape to prefer, since
+either one alone would be a single point of failure for a silent change of quantity.
+
+**One consequence worth stating because it moves `beta`.** `planner.log_reward_per_gene` (D-39)
+divides by the width of the vector whose squared norm was taken — the measurement under the decoded
+reward, the **latent dimension** under this one. That is one rule, not two, but the flag's *name*
+misleads here and is not changed, because it appears in every GRN-500 LF-GFN config and in D-39.
+
+**Not run.** No record has been produced under this flag. Nothing may be read into a table from it
+until a decision rule is fixed in a further entry, as DEV-022 does for the residual step, since
+choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §5.6's fault.
