@@ -6,7 +6,7 @@ item: "Instruction 063: E9 on the M1, and the body restructured onto the target'
 status: done
 branch: build/063-e9-mirror
 pr: ""
-commit: 6515b11
+commit: 7c73019
 instruction: reports/orchestrator/2026-12-27_063_instruction.md
 tests: "104 passed (test_e9_mirror, test_run_cell_axes, test_configs)"
 fir_job_ids: []
