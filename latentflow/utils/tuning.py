@@ -163,6 +163,63 @@ def latent_floor_violations(record: dict) -> list[str]:
     return out
 
 
+# D-64's rollout bar, which is NOT part of the validity floor above and must not be folded into it.
+# The floor (D-53(b), D-56) is an eligibility test for *selection*: it asks whether a latent is a
+# latent at all, and every caller of `select_world_model` applies it. The rollout bar is the
+# adoption rule for ESC-016's probes (D-64 branches (a) and (b), restated by D-70 and DEV-021): it
+# asks whether a candidate objective trains the composition the reward consumes. Adding it to
+# `latent_floor_violations` would silently retighten selection for every existing caller, so it
+# lives here, beside the floor and separate from it, and `esc016_probe_violations` is the
+# conjunction a probe record is judged by.
+#
+# **The bar is STRICTLY above 0.3, and the register disagrees with itself about that.** D-64 rules
+# it in two halves: (a) "decoder R^2 >= 0.5 **and** rollout R^2 > 0.3 => adopted", (b) "decoder
+# R^2 >= 0.5 with rollout <= 0.3 => **not a pass**". Branch (b) is explicit that 0.3 itself fails.
+# D-70's cell restates it as "rollout R2 >= 0.3" and DEV-021 inherited that restatement, which is a
+# boundary moved from strict to non-strict in the quoting, not by any ruling. D-64 is the row that
+# rules it, so the strict form governs and `>= 0.3` is the drift (PROTOCOL.md §5.20). Nothing
+# measured so far sits at 0.3 -- the best rollout read-out anywhere on D-65's closed grid is 0.1456
+# -- which is exactly why the drift survived three documents unnoticed.
+ROLLOUT_R2_BAR = 0.3
+ROLLOUT_R2_KEY = "val_decoder_r2_rollout"
+
+
+def rollout_bar_violations(record: dict) -> list[str]:
+    """Why this record fails D-64's rollout bar; empty means it clears it.
+
+    A record that does not carry the rollout read-out fails, for `latent_floor_violations`'s reason:
+    not measured is not fine. In practice `scripts/run.py` writes `val_decoder_r2_rollout` in the
+    same dict literal as `val_decoder_r2` (`:354`, `:1274`), so a record carrying one carries the
+    other -- 53 of 53 in `results/` at the time of writing -- but the guard does not depend on that
+    staying true, because the whole point of the floor is that a missing diagnostic is a miss.
+    """
+    m = record.get("metrics") or {}
+    value = m.get(ROLLOUT_R2_KEY)
+    if value is None:
+        return [(f"no rollout read-out in the record ({ROLLOUT_R2_KEY} absent): D-64 judges the "
+                 f"probe on the ROLLOUT and not the trained read-out, so this is a miss and not a "
+                 f"record to be read on its decoder limb alone")]
+    r2 = float(value)
+    if not math.isfinite(r2) or r2 <= ROLLOUT_R2_BAR:
+        return [(f"rollout gene-space R^2 {r2:.3g} is not above {ROLLOUT_R2_BAR} (D-64 branch (b): "
+                 f"at or below the bar is not a pass, whatever the trained read-out scores)")]
+    return []
+
+
+def esc016_probe_violations(record: dict) -> list[str]:
+    """Every limb DEV-021's adoption rule requires, with the row ruling each; empty means a pass.
+
+    Four limbs, three rows. **D-53(b)**: effective rank of `z_T` >= 0.1 d, and decoder R^2 >= 0.5.
+    **D-56**: the EMA target's effective rank >= 0.1 d. **D-64**: rollout R^2 strictly above 0.3.
+    DEV-021 once stated this as "both limbs of D-53 -- decoder R^2 >= 0.5 and rollout R^2 >= 0.3",
+    which substituted one limb for another and dropped the two rank floors, i.e. the two that detect
+    the collapse ESC-016 is about; a configuration at decoder 0.5 and rollout 0.3 on a rank-1.04
+    latent passed that wording. This function is that conjunction executed rather than restated,
+    which is the half a register cannot do for itself.
+    """
+    return latent_floor_violations(record) + rollout_bar_violations(record)
+
+
 def partition_by_latent_floor(records: Iterable[dict]) -> tuple[list[dict], list[tuple[dict, list[str]]]]:
     """`(eligible, [(record, reasons), ...])` under the validity floor."""
     eligible, rejected = [], []
