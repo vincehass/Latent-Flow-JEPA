@@ -23,11 +23,34 @@ def load(path):
 
 def test_every_lf_method_shares_one_world_model_block():
     """The LF variants are "single-component substitutions" (main.tex, Methods): only the planner
-    differs, so an edit to one method's encoder or lambda would make the comparison meaningless."""
+    differs, so an edit to one method's encoder or lambda would make the comparison meaningless.
+
+    **`lf_no_partition` is excluded, and the exclusion is the arm's whole content.** It is
+    `tab:cipe`'s "No partition (same d)" row and P2's `cipe_no_partition` input: a row that exists
+    precisely to change one world-model field, so it cannot share the block by definition, and it
+    needs its own phase-1 selection rather than the shared `selected.json` (report 077). Excluded
+    by name rather than by a pattern, so that a second LF method cannot drift out of the comparison
+    by being named to match.
+    """
     assert len(LF_METHODS) >= 5
     reference = load(ROOT / "configs/methods/lf_gfn.yaml")["world_model"]
     for path in LF_METHODS:
+        if path.stem == "lf_no_partition":
+            continue
         assert load(path)["world_model"] == reference, f"{path.name} has its own world model"
+
+
+def test_the_no_partition_arm_differs_from_the_shared_block_in_exactly_one_field():
+    """The other half of the exclusion above, without which it is a hole rather than a carve-out.
+
+    Skipping a file in a sameness test and asserting nothing about it is how an arm drifts. This
+    says what the difference is allowed to be, as an exact set.
+    """
+    reference = load(ROOT / "configs/methods/lf_gfn.yaml")["world_model"]
+    arm = load(ROOT / "configs/methods/lf_no_partition.yaml")["world_model"]
+    differing = {k for k in set(reference) | set(arm) if reference.get(k) != arm.get(k)}
+    assert differing == {"partition"}, sorted(differing)
+    assert arm["partition"] is False
 
 
 def test_the_world_model_block_is_the_prelim_column_of_tab_hparams():
@@ -208,7 +231,13 @@ def _coefficients_the_loss_reads():
 # that remain are a separate question nobody has asked him.
 #
 # The list is asserted to be MINIMAL below, so an entry cannot rot into a blanket exemption.
-KNOWN_UNDECLARED = frozenset({"partition", "vc_std_target", "info_sigma"})
+# **Empty since report 077, and that is the point of keeping the list.** The three it held --
+# `partition`, `vc_std_target`, `info_sigma` -- are declared in all eleven method files at the values
+# they already resolved to, so `world_model.partition=false` can be set from the command line and
+# `tab:cipe`'s no-partition row has a runnable arm. Kept as an empty frozenset rather than deleted
+# with its tests: the next field read one call deep from `loss` needs somewhere to be recorded, and
+# an empty list with a minimality test is a weaker exemption than a deleted mechanism.
+KNOWN_UNDECLARED: frozenset[str] = frozenset()
 
 
 def _config_fields_the_model_reads():
