@@ -16,7 +16,7 @@ gpu_hour_budget: 0
 
 Two flags, **both defaulting to `false`**, at which the loss is bit-identical to the published
 objective: `predictor_residual` makes `step` return `z + g(z, a)`, and `predictor_norm` puts a
-`LayerNorm` on the step's output. Vincent approved probing them on a decision card (option A, "Try
+`LayerNorm` on the step's output. The probe was approved on a decision card (option A, "Try
 it, probe at two seeds first"); the reason is report 075's F-14, and DEV-022 carries the entry with
 the decision rule fixed before the runs.
 
@@ -35,7 +35,7 @@ to the direct call it replaces, which is the problem**: the two paths agree nume
 **The flags were refused from the command line and `tests/test_configs.py` was green.** Measured
 before fixing: `apply_override(cfg, "world_model.predictor_residual=true")` raised `KeyError`
 — "names a key no config file declares" — while `world_model.vc_gamma=1.0` was accepted. So the
-probe Vincent had just approved **could not have been launched**, and this is exactly the class of
+probe that had just been approved **could not have been launched**, and this is exactly the class of
 fault `test_every_coefficient_the_objective_reads_is_declared_in_the_config` was written for after
 D-64's `decode_online_eta` "reached LUMI as six jobs that each died in eleven seconds" (report 044).
 
