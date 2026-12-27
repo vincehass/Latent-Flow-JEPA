@@ -901,13 +901,21 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
      instruction 022 §5.1, whose three-part reference measurement rules that a trained read-out
      clearing 0.5 while the rollout stays at 0.02–0.06 is **not** a pass.
 
-  **All four, at full budget, in one configuration.** Why the rank limbs are not a formality here:
-  across the 33 probe records carrying a `vc_gamma`, `val_effective_rank` runs **1.04 to 30.55 and is
-  below 13 in 22 of them**, with 1.04, 1.05, 1.10, 1.14 and 1.44 among the lowest, and
-  `val_target_effective_rank` is below the floor in **13 of 33**. A configuration reaching decoder
-  0.5 and rollout 0.3 **on a rank-1.04 latent** would have passed the rule as first written while
-  failing D-53(b) and D-56 — and `tab:collapse`, the table this probe feeds, is built on the rank
-  limbs. Eligibility is a conjunction and is checked as one.
+  **All four, at full budget, in one configuration.** Why the rank limbs are not a formality here,
+  **over the 30 records at tuning seeds 107, 116 and 119 — the three configurations this probe runs
+  on, which is the population the claim is about**: `val_effective_rank` is **below 13 in 18 of the
+  30**, with 1.04, 1.05, 1.10, 1.14 and 1.44 among the lowest against a 13-of-128 floor, and
+  `val_target_effective_rank` is below floor in **8 of 30**. Widening to every `method=world_model`
+  record in the repository it is **35 of 49** and **23 of 49**, so the reading does not depend on the
+  cut. A configuration reaching decoder 0.5 and rollout 0.3 **on a rank-1.04 latent** would have
+  passed the rule as first written while failing D-53(b) and D-56 — and `tab:collapse`, the table
+  this probe feeds, is built on the rank limbs. Eligibility is a conjunction and is checked as one.
+
+  (**The population is named because the first version's was not** — VERIFY's second fix on this
+  entry. "33 probe records carrying a `vc_gamma`" selected on a field's *presence in a config*, which
+  swept in `lf_cem` and `lf_gfn` records and matches no set a reader would reconstruct. That is
+  cycle 37's fault again: **a config declaring a field is not a statement about what the runs
+  varied.** The conclusion was if anything understated, which is exactly why it went unchecked.)
 
   **The illustrative example is withdrawn too**, same family: the rule cited report 041's 0.4374 as an
   instance of "clearing the decoder limb alone". **It cleared no limb** — D-65 says of that grid "it

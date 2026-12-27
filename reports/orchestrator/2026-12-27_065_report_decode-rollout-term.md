@@ -58,10 +58,22 @@ R² ≥ 0.5*; **D-56** adds `val_target_effective_rank` ≥ 0.1·d on the EMA ta
 R² ≥ 0.3 is not D-53's at all**, it is D-70's reading through instruction 022 §5.1. So my pair
 substituted one limb for another and lost two.
 
-Not a formality: across the 33 probe records carrying a `vc_gamma`, `val_effective_rank` runs **1.04
-to 30.55 and is below 13 in 22 of them**, and the target rank is below floor in **13 of 33**. A
+Not a formality. Over the **30 records at tuning seeds 107, 116 and 119 — the three configurations
+this probe runs on** — `val_effective_rank` is **below 13 in 18**, with 1.04, 1.05, 1.10, 1.14 and
+1.44 among the lowest against a 13-of-128 floor, and the target rank is below floor in **8 of 30**.
+Over every `method=world_model` record in the repository it is **35 of 49** and **23 of 49**. A
 configuration reaching decoder 0.5 and rollout 0.3 **on a rank-1.04 latent** passed the rule as
 written and fails D-53(b) and D-56. `tab:collapse` is built on the rank limbs.
+
+**The first version of that sentence had no population and I am recording why, because it is a third
+fault and not a typo** (VERIFY's second fix here). It said "33 probe records carrying a `vc_gamma`",
+a set selected on **a field's presence in a config** — which swept in `lf_cem` and `lf_gfn` records
+and corresponds to nothing a reader would reconstruct; VERIFY tried three plausible populations and
+got 49, 30 and 29, none of them 33. **A config declaring a field is not a statement about what the
+runs varied**, which is cycle 37's fault exactly, and the reason it went unchecked is that the
+figure came out *favourable to my own argument* — 22 of 33 understates the 35 of 49 it was standing
+in for. **A number that supports the point you are making is the one you stop auditing**, and an
+unstated denominator is where that stops being visible to anyone else.
 
 **Second, same family: the example did not instantiate its own rule.** I cited report 041's 0.4374 as
 "clearing the decoder limb alone". **It cleared no limb** — D-65 says of that grid "it clears
