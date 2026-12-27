@@ -852,9 +852,38 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   question (instruction 017 §3) is neither answered nor inherited by them. Any later cluster re-run
   of E9 should be expected to differ in low-order digits, and the paired Welch tests E9 feeds are
   computed within this set of runs, not across machines.
-- Approved by: **pending** --- filed by BUILD before any result is used, per `prompts/BUILD.md`
-  rule 6. The records may be produced; they may not be read into a table or a verdict until
-  ORCHESTRATOR or Vincent approves this entry.
+- Approved by: **ORCHESTRATOR, 2026-12-27**, so E9's records may be read into `tab:twoagent` and into
+  **P7's verdict**. Raised by BUILD, which stopped on it rather than running against a pending entry.
+  Filed by BUILD before any result was used, per `prompts/BUILD.md` rule 6.
+
+  **The reason, which is narrower and better than "no arm changes".** P7 is a **paired** difference:
+  `p7_cem_mean_vs_best_elite` takes best-elite minus mean **over the same seeds**
+  (`latentflow/stats/predictions.py:182`, `_paired`), and both arms of every pair are produced **on the
+  same machine, each by its own `scripts/run.py` process** (`run_e9_mirror.py:184` is
+  `subprocess.run`, one invocation per arm and seed — the first wording said "the same process",
+  which is false and which the argument does not need, since cancellation requires only the same
+  machine; VERIFY's required fix, and the reason it is one: **claiming the stronger thing is what
+  makes a reader stop checking the weaker one**). **A machine's effect on absolute success rate therefore cancels
+  within each pair**, and the prediction is a sign on the difference, not a threshold on a level. So
+  the one exposure VERIFY established for cross-machine measurement — report 072's finding that
+  `val_effective_rank` moved 14.54 → 10.17 across the ≥ 13 limb, i.e. **an absolute floor is immune
+  to selection and not to measurement** — does not reach P7, because P7 has no floor to cross. That
+  finding stands and still binds on D-53's limbs; it is the difference between a level and a paired
+  difference that makes this approvable and those not.
+
+  **The conditions, which are part of the approval.** (1) These 70 runs are **one set**: the paired
+  tests are computed within them and **no cluster re-run of E9 may be pooled with them**, since
+  `mps` has no deterministic `embedding_dense_backward_mps` and the low-order digits will differ.
+  A later cluster E9 is a separate measurement reported as such. (2) The hardware is stated in the
+  paper wherever the other experiments' is. (3) Three things about the **cost** figure that this
+  entry's own text quotes, to be carried into E9's report rather than discovered later: **2.08
+  wall-hours is a weighted mix and not a per-run rate** (ten `cem_mean_pop512` runs carry 77 % of
+  it, so 2.08 ÷ 70 = 106.97 s is a mean over unlike arms, never a rate); its three inputs have
+  **mixed provenance** (26.65 s and 573.42 s from `m1_cost_e9`, 655.03 s from the full PushT-2
+  sweep); and that 655.03 s record
+  (`results/_smoke/m1_full_pusht2/PushT-2/lf_gfn/seed_0.json`) is **`git_dirty: true`** — it is the
+  forced-dirty record from #65, which exists only because `run.py` had never been able to write a
+  PushT-2 record at all, so it is covered by this entry rather than being a second problem.
 - Paper text to update: wherever E9's hardware is stated alongside the other experiments'
   (`app:common`'s compute paragraph); `docs/PAPER_TODO.md` gains a row if the paper names hardware
   per experiment rather than once.
@@ -926,3 +955,49 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   returns to Vincent.
 - Paper text to update: eq. (wmloss) and `app:model`'s surrounding text; the one-sentence statement
   of the direct-regressor objection; `docs/PAPER_TODO.md` row 59 if the ablation gains an arm.
+
+## DEV-022 — a residual, normalised predictor step, probed before any selection
+
+**Status:** Approved by: **Vincent, 2026-12-27** (decision card, option A, "Try it, probe at two
+seeds first"). Raised by ORCHESTRATOR report 076; the measurement behind it is report 075 / F-14.
+
+**What departs from the pre-registration.** `tab:hparams` fixes the predictor as a 3-layer MLP of
+width 256 with GELU, and `step` as `g(z, a)`. Two config flags are added, **both defaulting to
+`false`, at which the loss is bit-identical to the published objective**:
+
+* `predictor_residual` — `step` becomes `z + g(z, a)`.
+* `predictor_norm` — a `LayerNorm` on the step's output, applied to the **iterate** (`norm(z + g)`),
+  not to the update.
+
+**Why.** Measured over all 49 `method=world_model` records (report 075): the rolled-out latent's
+effective rank is below the EMA target's in **47 of 49** runs, median ratio **0.486**, and the same
+decoder `D` scores a median R² of **0.1807** on a real embedding against **0.0118** on the predicted
+latent, worse in **46 of 49**. The encoder builds a representation and the predictor destroys it. A
+map iterated T times — 5 on GRN-500, 16 on PushT-2, 50 on Maze2D-2 — with nothing holding its scale
+is free to contract, and that is what the records look like. **This is not representation collapse
+in the encoder**, whose own rank has median 20.04.
+
+**The decision rule, fixed before the runs** (DEV-021's lesson: an early rule quoted wrongly is an
+early rule that has been loosened). Six runs: three arms — residual only, norm only, both — at
+configurations **107 and 119**. Each arm is judged on **the same D-53 floor as every other lever, all
+four limbs quoted from the rows that rule them**: effective rank of `z_T` ≥ 0.1·d, i.e. ≥ 13 at
+d = 128, **and** decoder gene-space R² ≥ 0.5 (both D-53(b)); `val_target_effective_rank` ≥ 0.1·d
+(D-56); and rollout gene-space R² **strictly above 0.3** (D-64, branch (b): "≤ 0.3 ⇒ not a pass").
+**No new floor is introduced and none of these is relaxed.** `latentflow/utils/tuning.py
+::esc016_probe_violations` is the code that applies them, and the probe is read through it rather
+than through a report's summary.
+
+Beside the floor, and **diagnostic only, not a criterion**: the gap between
+`val_source_effective_rank` and `val_effective_rank`, which is the quantity this deviation is meant
+to move. It requires report 075's column, so the probe runs after that lands.
+
+**What it costs, stated.** Declaring the two keys in all eleven method files moves
+`world_model_kwargs` and therefore `GRN500_KWARGS`, so **a record written after this commit carries
+two keys a record written before it does not**. It costs no retraining: `wm_cache.py` already carries
+`git_state_at_import()` in the cache key, so every commit invalidates it regardless. The declaration
+is not optional — without it `latentflow/utils/config.py` refuses `world_model.predictor_residual=true`
+outright, and the probe could not be launched at all.
+
+**If an arm clears the floor**, the draft says plainly that the published architecture did not and
+this one did, with the rank measurements beside it; **if none does**, F-14 and F-15 stand as findings
+and the contraction goes in the limitations as a diagnosis that was acted on and did not resolve it.

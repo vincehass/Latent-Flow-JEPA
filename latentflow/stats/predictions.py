@@ -28,6 +28,7 @@ from latentflow.stats.aggregate import ALPHA, N_BOOT, paired_difference_ci, rati
 
 __all__ = [
     "RULES",
+    "one_device",
     "p1_cost_parity",
     "p2_partition_lowers_cipe",
     "p3_interaction_latent_probes",
@@ -41,6 +42,54 @@ __all__ = [
 # The minimum step-time advantage P1 asks for. Not a tuning knob: it is the ">= 10x" in the
 # prediction's own text and in prop:cost, and the table's "Supported if" repeats it.
 P1_TIME_RATIO = 10.0
+
+
+def one_device(records: Sequence[Mapping], what: str) -> str:
+    """The single `device` every record in a prediction set was produced on, or an error.
+
+    **DEV-020's condition (1), enforced rather than written down.** E9's 70 runs are on BUILD's M1
+    under `mps`, approved on the ground that P7 is a *paired* difference, so a machine's effect on
+    absolute success rate cancels within each pair. That argument holds only while **one** machine
+    produced the set: `mps` has no deterministic `embedding_dense_backward_mps`, so a later cluster
+    re-run differs in low-order digits, and pooling it with these would break the cancellation the
+    approval rests on.
+
+    The condition was stated in prose and enforced by nothing, which is the shape of fault
+    `docs/DEVIATIONS.md` DEV-020 and report 067 §3 are most exposed to: **pooling is what an
+    aggregator does by default, and the entry licensing the read is not in its path.** VERIFY's
+    note on #80, acted on rather than filed, on the reasoning that settled #63 — where a check over
+    every committed record beat a call inside `save_result`, because it covers what is already
+    written and not only the next thing written.
+
+    Raises rather than warns: a mixed set is not a worse measurement, it is a different one.
+    """
+    if not records:
+        raise ValueError(f"{what}: no records, so no device to check")
+    # Absence is refused in its own right, BEFORE the count, and the order is the whole of it.
+    # `r.get("device", "")` turns a missing key into a value, so a set in which *every* record lacks
+    # one has exactly one "device" and passes a count check -- returning `''` as the machine the
+    # prediction ran on. That is "not measured" read as "fine", which is the fault
+    # `latent_floor_violations` was built to refuse, and it is worse here: the function does not
+    # withhold an answer, it manufactures one, and a set with no provenance comes back named.
+    # VERIFY's required fix on #84, reproduced before applying -- seventy records with no key were
+    # ACCEPTED as `''`, and so were seventy with `device: ""`. The mixed case was already refused,
+    # which is why a test named for absence passed: disagreement was doing the work.
+    missing = [i for i, r in enumerate(records) if not str(r.get("device", "")).strip()]
+    if missing:
+        raise ValueError(
+            f"{what}: {len(missing)} of {len(records)} records carry no `device` (first at index "
+            f"{missing[0]}). A record with no device has no provenance for the machine it ran on, "
+            f"and DEV-020 approves E9 on the ground that one machine produced the whole set -- so "
+            f"this is a miss, not a set that agrees. Re-score the records, do not assume them.")
+    devices = sorted({str(r["device"]) for r in records})
+    if len(devices) != 1:
+        raise ValueError(
+            f"{what}: records from {len(devices)} devices {devices}. A prediction whose rule is a "
+            f"paired difference is computed within one machine's runs -- DEV-020 approves E9 on "
+            f"BUILD's M1 on exactly that ground, and names as its first condition that these runs "
+            f"are one set and no cluster re-run is pooled with them. Report the second machine as a "
+            f"separate measurement.")
+    return devices[0]
 
 
 def _paired(a: Sequence[float], b: Sequence[float], what: str) -> tuple[np.ndarray, np.ndarray]:
