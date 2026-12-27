@@ -145,7 +145,18 @@ class Column:
 
     header: str
     metric: str
-    better: str = "up"              # "up" | "down" | "none"
+    better: str = "up"              # "up" | "down" | "none" -- which way is better, for BOLDFACE
+    # Whether `rendered_header` prints the arrow. Split from `better` on VERIFY's required fix to
+    # #77: one field was carrying two questions and the answers differ. `TAB_ROBUST`'s six columns
+    # are all `success_rate_*`, where up plainly is better, and they were set to `"none"` for the
+    # only reason that field then had -- to suppress an arrow in a header that is a sigma value or a
+    # demonstration count, where "$0.1 \uparrow$" would read as a claim about 0.1. The side effect
+    # was that `apply_boldface` opted the whole table out, so the one robustness table in the body
+    # got no boldface and no caption sentence, and **nobody decided that**: it fell out of a
+    # typographic choice made before the boldface pass existed. Flipping those six to `"up"` would
+    # have put six arrows back. So the questions are separated, and a column that genuinely has no
+    # direction still says `better="none"`.
+    arrow: bool = True
     task: str | None = None         # for grouped tables, which task this column reads
     digits: int = 3
     # Overrides `METRIC_SOURCES[metric]` for THIS column. METRIC_SOURCES is keyed by metric alone,
@@ -159,7 +170,8 @@ class Column:
         return self.source or METRIC_SOURCES[self.metric]
 
     def rendered_header(self) -> str:
-        arrow = {"up": r" $\uparrow$", "down": r" $\downarrow$", "none": ""}[self.better]
+        arrow = ({"up": r" $\uparrow$", "down": r" $\downarrow$", "none": ""}[self.better]
+                 if self.arrow else "")
         return f"{self.header}{arrow}"
 
 
@@ -298,12 +310,12 @@ TAB_ROBUST = Table(
     default_task="pusht_pixel",
     groups=(("action noise $\\sigma$", 3), ("end-point demos", 3)),
     columns=(
-        Column("0", "success_rate_sigma0.0", "none"),
-        Column("0.1", "success_rate_sigma0.1", "none"),
-        Column("0.5", "success_rate_sigma0.5", "none"),
-        Column("1", "success_rate_demos1", "none"),
-        Column("5", "success_rate_demos5", "none"),
-        Column("500", "success_rate_demos500", "none"),
+        Column("0", "success_rate_sigma0.0", "up", arrow=False),
+        Column("0.1", "success_rate_sigma0.1", "up", arrow=False),
+        Column("0.5", "success_rate_sigma0.5", "up", arrow=False),
+        Column("1", "success_rate_demos1", "up", arrow=False),
+        Column("5", "success_rate_demos5", "up", arrow=False),
+        Column("500", "success_rate_demos500", "up", arrow=False),
     ),
     rows=(
         Row("LF-GFN", "lf_gfn"),

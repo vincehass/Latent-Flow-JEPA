@@ -130,3 +130,52 @@ def test_the_caption_says_nothing_about_boldface_when_nothing_is_bold():
     out = _render([None, None])
     assert r"\textbf{" not in out
     assert "Boldface" not in out
+
+
+# ---------------------------------------------------------------- the two questions `better` had
+def test_tab_robust_is_not_opted_out_of_boldface():
+    """VERIFY's required fix on this PR, and the regression it is for.
+
+    All six `tab:robust` columns are `success_rate_*`, where up is better. They declared
+    `better="none"` for the only reason that field then had — to keep an arrow out of a header that
+    is a sigma value. `apply_boldface` reads `better`, so the whole table silently opted out: the
+    one robustness table in the body got no boldface and no caption sentence, and nobody chose that.
+    """
+    robust = mk.TABLES["tab:robust"]
+    assert robust.columns, "tab:robust declares no columns"
+    for col in robust.columns:
+        assert col.better == "up", (
+            f"{col.header} is {col.metric}, where up is better; `better` is the boldface direction "
+            f"and `arrow` is the typography — see the note on `Column.arrow`")
+
+
+def test_tab_robust_prints_no_arrows_in_its_headers():
+    """The other half of the same fix: separating the questions must not add six arrows.
+
+    `$0.1 \\uparrow$` reads as a claim about 0.1. This is what would break if someone later
+    "simplified" `arrow` away by folding it back into `better`.
+    """
+    for col in mk.TABLES["tab:robust"].columns:
+        assert col.arrow is False
+        assert r"\uparrow" not in col.rendered_header()
+        assert r"\downarrow" not in col.rendered_header()
+        assert col.rendered_header() == col.header
+
+
+def test_arrow_and_better_are_independent_in_both_directions():
+    """Neither field may be derived from the other, which is the whole point of splitting them."""
+    assert mk.Column("h", "m", "up", arrow=False).rendered_header() == "h"
+    assert mk.Column("h", "m", "up").rendered_header() == r"h $\uparrow$"
+    assert mk.Column("h", "m", "down", arrow=False).rendered_header() == "h"
+    assert mk.Column("h", "m", "none").rendered_header() == "h"
+    # and a column with the arrow suppressed still takes part in boldface
+    got = _run([_s(0.9, 0.85, 0.95), _s(0.2, 0.15, 0.25)])
+    cells = [["c0"], ["c1"]]
+    out = mk.apply_boldface(cells, [[_s(0.9, 0.85, 0.95)], [_s(0.2, 0.15, 0.25)]],
+                            [mk.Column("h", "m", "up", arrow=False)])
+    assert [r[0] for r in out] == got == [r"\textbf{c0}", "c1"]
+
+
+def test_a_column_with_no_direction_still_says_so():
+    """`better="none"` must keep meaning "no direction", or the opt-out has nowhere to live."""
+    assert _run([_s(0.9, 0.85, 0.95), _s(0.2, 0.15, 0.25)], better="none") == ["c0", "c1"]
