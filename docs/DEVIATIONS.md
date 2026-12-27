@@ -1146,3 +1146,53 @@ misleads here and is not changed, because it appears in every GRN-500 LF-GFN con
 **Not run.** No record has been produced under this flag. Nothing may be read into a table from it
 until a decision rule is fixed in a further entry, as DEV-022 does for the residual step, since
 choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §5.6's fault.
+## DEV-025 — PushT-2's demonstrator becomes a best-of-K search, as GRN-500's expert already is
+
+- Item / experiment: PushT-2's training data, so Main-3's PushT-2 column, `tab:twoagent`'s second
+  group, E9 and **P7**. `scripts/gen_pusht2_data.py`, the `goal_directed_fraction` half.
+- Appendix says: `app:tasks` describes the data as half uniform and half **"from the expert"**, and
+  D-76 mirrors that onto PushT-2 as `envs.pusht.reference_plan` — a single scripted three-phase push
+  with **no search**, whose own docstring calls it "a data-coverage device and a calibration probe,
+  not an oracle".
+- We do instead, and why: the goal-directed half is drawn as a **best-of-K search over perturbed
+  reference plans, scored by the true simulator**, K to be fixed in the instruction that orders the
+  run. `reference_plan` already takes `epsilon` and an `rng`, and `scripts/diagnose_pusht.py
+  --mode sr` already performs exactly this search.
+
+  **The measurement, report 080.** On identical committed constants a best-of-192 search reaches
+  **success rate 0.700** with two pushers and **0.000** with one — precisely what D-27 calibrated for
+  — while the data the scripted demonstrator generates reaches **0.1905** on its goal-directed half
+  and **0.090** overall, with a median block displacement of **0.0058** against the roughly 0.08 that
+  success needs. **E9's seventy runs then reproduce the data's modal episode**: median displacement
+  0.0042 and a realised end-state distance of 0.1503, the middle of the goal band, i.e. the block
+  finishes where it started, which is why no arm separates from the no-op.
+
+  **Two qualifications, both VERIFY's and both load-bearing.** (a) **0.1503 is a derivation, not a
+  recorded field**: no E9 record carries an end-state distance, and `sqrt(-median(mean_log_reward))`
+  is a distance in the block's units **only because `log_reward_per_gene` is 0.0 in all seventy** --
+  and DEV-024 has just made that field's space configurable, so under `latent_reward` the same square
+  root is not a distance in the block's units at all. (b) **"No arm separates from the no-op" is a
+  fact about these seventy records, not about the method.** This entry's own diagnosis is why: the
+  planner was trained on data whose modal episode does not move the block, so the comparison was
+  **uninformative about the arm rather than unfavourable to it**, and the paper must not write the
+  stronger sentence.
+
+  **Why this is a correction rather than a new licence.** `app:tasks` calls both halves "the expert",
+  and **GRN-500's expert is a greedy oracle search over the simulator** (DEV-001). PushT-2's is a
+  single scripted attempt. The 0.19-against-0.70 gap is exactly that asymmetry, so this makes the two
+  task families' experts the **same kind of object** the appendix already describes them as.
+- Effect on any number or prediction: **every PushT-2 number is reproduced from new data**, so
+  Main-3's column, `tab:twoagent`'s PushT-2 group and E9's seventy runs are re-run. **No floor,
+  threshold, metric, seed set or decision rule moves** — not the success radius, not the goal band,
+  not D-53's limbs, not P7's rule. §5.6 is untouched: this changes what the model is **shown**, not
+  what counts as succeeding, and the direction was fixed by a calibration record that **predates any
+  new data** (`straight_push_sr_T16_f4_d20_k4.3_g0.13-0.17`, committed 2026-12-12).
+- **What it does not promise, stated before the runs.** It raises what the model is trained on; it
+  does not guarantee the planner clears the radius. **If E9 re-runs at zero on data that succeeds
+  50 %, the zero is then about the method rather than the data** — which is a result, and a
+  publishable one. The present seventy records cannot answer P7 either way, and that is unchanged.
+- Approved by: **pending — the principal's**, because D-76 mirrors a sentence of `app:tasks` and this
+  departs from it (E-5). Put with report 080's numbers on 2026-12-27. **No data is regenerated and no
+  PushT-2 number is reproduced until it is approved.**
+- Paper text to update: `app:tasks`'s PushT-2 data paragraph, wherever D-76's mixture is stated, and
+  `tab:twoagent`'s caption; `docs/PAPER_TODO.md` row 81 carries the independent quantisation ceiling.
