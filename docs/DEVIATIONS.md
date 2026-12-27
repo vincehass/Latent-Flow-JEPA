@@ -1191,8 +1191,26 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   does not guarantee the planner clears the radius. **If E9 re-runs at zero on data that succeeds
   50 %, the zero is then about the method rather than the data** — which is a result, and a
   publishable one. The present seventy records cannot answer P7 either way, and that is unchanged.
-- Approved by: **pending — the principal's**, because D-76 mirrors a sentence of `app:tasks` and this
-  departs from it (E-5). Put with report 080's numbers on 2026-12-27. **No data is regenerated and no
-  PushT-2 number is reproduced until it is approved.**
+- **K is fixed at 192 and the perturbation at 0.35, by the calibration record and not by this
+  measurement.** Those are `straight_push_sr_T16_f4_d20_k4.3_g0.13-0.17`'s own settings, committed
+  **2026-12-12**, where the 0.700 was measured. Choosing K from the new data's success rate is how a
+  deviation becomes selection on favourability; the K that was already written down is the one that
+  cannot be.
+- **The search scores the QUANTISED plan, which is the one design decision not implied by "add a
+  search".** The shard stores `quantise(cont)` and the end state `rollout_discrete` reaches from it,
+  and `median_quantisation_block_gap` is 0.0579 against a 0.050 radius, so a search optimising the
+  continuous plan hands its winner to a quantiser able to push it back out of the goal. Measured over
+  forty seeds at K=8, the two scores pick **different** candidates on **21**; at seed 8 the continuous
+  winner ends **0.1388** from the goal after quantisation against the quantised winner's **0.0504**.
+- **Measured effect on the data, K=1 against K=192 on the same 120 episodes** (report 082): the
+  goal-directed half's success rate goes **0.2586 → 0.6552**, against the **0.700** the 2026-12-12
+  calibration record measured — so the regenerated data reaches the task's calibrated ceiling, and
+  the shortfall that remains is sampling on 58 directed episodes. Overall shard success goes
+  **0.1250 → 0.3167**, which is the mixture's ceiling: D-76 draws half the episodes uniformly at
+  random and those succeed essentially never, by construction and not by fault.
+- Approved by: **Vincent, 2026-12-27** (decision card, "Regenerate with best-of-K search"), as E-5
+  required, D-76 mirroring a sentence of `app:tasks`. Put to him with report 080's numbers the same
+  day; the search was implemented and measured only after the card was answered, and **K=1 is
+  bit-identical to the shards that predate it**, so nothing already generated changes meaning.
 - Paper text to update: `app:tasks`'s PushT-2 data paragraph, wherever D-76's mixture is stated, and
   `tab:twoagent`'s caption; `docs/PAPER_TODO.md` row 81 carries the independent quantisation ceiling.
