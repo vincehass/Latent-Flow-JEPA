@@ -338,18 +338,26 @@ def _parsed_probe_overrides(items) -> list[str]:
 
 
 def _collapse_metrics(health: dict | None) -> dict:
-    r"""`latent_health`'s three columns under the names the phase-1 sweep already records.
+    r"""Every `val_` name a latent-health measurement is recorded under -- the ONLY such mapping.
 
     `tab:collapse` (instruction 034 §3) reads one metric name per column across all nine methods,
     so a full run must spell them the way a `--phase1-only` record does -- otherwise the table
     would need two spellings of one measurement and a baseline's row could silently read `\TBD`
     while the number was in the record under another key. `{}` when there is no validation split,
     which is the same thing the sweep records: absent, not zero.
+
+    **It is the only mapping because it was not, and that cost report 075's column.** The
+    `--phase1-only` path held a second copy of these names, so `source_effective_rank` was added to
+    `latent_health` and recorded by neither path: computed on every run, present in no record, and
+    named as DEV-022's diagnostic while nothing wrote it. The docstring above already claimed one
+    spelling per column; a second list is what made that a promise rather than a fact. **Add a
+    column here and both paths record it; there is nowhere else to add it.**
     """
     if not health:
         return {}
     return {"val_effective_rank": health["effective_rank"],
             "val_target_effective_rank": health["target_effective_rank"],
+            "val_source_effective_rank": health["source_effective_rank"],
             "val_decoder_r2": health["decoder_r2"],
             "val_decoder_r2_rollout": health["decoder_r2_rollout"],
             "val_latent_dim": health["latent_dim"],
@@ -1268,14 +1276,12 @@ def main() -> None:
                 "val_end_point_relative": val["end_point_relative"],
                 "val_target_sq_norm": val["target_sq_norm"],
                 "val_target_var": val["target_var"]} if val else {}),
-            **({"val_effective_rank": health["effective_rank"],
-                "val_target_effective_rank": health["target_effective_rank"],
-                "val_decoder_r2": health["decoder_r2"],
-                "val_decoder_r2_rollout": health["decoder_r2_rollout"],
-                "val_latent_dim": health["latent_dim"],
-                "val_per_dim_std_min": health["per_dim_std_min"],
-                "val_per_dim_std_median": health["per_dim_std_median"],
-                "val_per_dim_std_max": health["per_dim_std_max"]} if health else {}),
+            # One mapping, not two: this path used to hold its own copy of the eight `val_`
+            # names, so report 075's `source_effective_rank` was added to `latent_health` and
+            # reached NEITHER list. `_collapse_metrics` already existed to make a full run spell
+            # these the way a `--phase1-only` record does; a second copy here is the thing that
+            # claim cannot survive. It returns `{}` when `health` is None, as this did.
+            **_collapse_metrics(health),
             "train_end_point": train_ep["end_point"],
             "train_end_point_relative": train_ep["end_point_relative"],
             "wm_train_seconds": wm_seconds, "wm_steps": wm_out["steps"],
