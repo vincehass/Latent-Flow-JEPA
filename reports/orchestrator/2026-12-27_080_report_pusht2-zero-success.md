@@ -56,6 +56,22 @@ environment's log-reward is `−‖x_T − x*‖²`, that is an end-state distan
 middle of the goal band `[0.13, 0.17]`, i.e. **the block finishes where it started**. The no-op's figure is
 −0.022381, the same quantity to three decimals, which is why no arm separates from doing nothing.
 
+**The 0.1503 is a DERIVATION, not a recorded field** (VERIFY's note on #94, a forward hazard rather
+than a fault). No E9 record carries an end-state distance key; the figure is
+`sqrt(-median(mean_log_reward))` = `sqrt(0.022584)`, and it is a distance **in the block's units only
+because `log_reward_per_gene` is 0.0 in all seventy**, so that field is the raw `-||block - goal||^2`.
+**PR #91 has just made the thing it derives from configurable:** under `latent_reward` the same field
+is a squared distance in latent space and this square root silently stops being a distance in the
+block's units at all. Anyone recomputing it on later records checks both flags first.
+
+**"No arm separates from doing nothing" is a fact about these seventy records and not about the
+method** (VERIFY's correction on its own #93 finding, carried here because this report repeats the
+observation). Section 5's diagnosis is why: the planner was trained on data whose modal episode does
+not move the block, so **the comparison with the no-op was uninformative about the arm rather than
+unfavourable to it**. The sentence that would be wrong is "the two-agent planner does not beat doing
+nothing"; the right one is "on data that succeeds 9 % of the time, nothing here could have told us
+either way".
+
 **Stated precisely, because the looser version is tempting and I used it first:** what is measured is
 that the *realised* end state does not move and that this matches the data's modal episode. That the
 *model* predicts no movement for every plan is a reading consistent with it, not a measurement —

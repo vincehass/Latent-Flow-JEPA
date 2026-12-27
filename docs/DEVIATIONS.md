@@ -1167,6 +1167,16 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   0.0042 and a realised end-state distance of 0.1503, the middle of the goal band, i.e. the block
   finishes where it started, which is why no arm separates from the no-op.
 
+  **Two qualifications, both VERIFY's and both load-bearing.** (a) **0.1503 is a derivation, not a
+  recorded field**: no E9 record carries an end-state distance, and `sqrt(-median(mean_log_reward))`
+  is a distance in the block's units **only because `log_reward_per_gene` is 0.0 in all seventy** --
+  and DEV-024 has just made that field's space configurable, so under `latent_reward` the same square
+  root is not a distance in the block's units at all. (b) **"No arm separates from the no-op" is a
+  fact about these seventy records, not about the method.** This entry's own diagnosis is why: the
+  planner was trained on data whose modal episode does not move the block, so the comparison was
+  **uninformative about the arm rather than unfavourable to it**, and the paper must not write the
+  stronger sentence.
+
   **Why this is a correction rather than a new licence.** `app:tasks` calls both halves "the expert",
   and **GRN-500's expert is a greedy oracle search over the simulator** (DEV-001). PushT-2's is a
   single scripted attempt. The 0.19-against-0.70 gap is exactly that asymmetry, so this makes the two
