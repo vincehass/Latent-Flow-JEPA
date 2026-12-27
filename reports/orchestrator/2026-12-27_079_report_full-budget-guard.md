@@ -96,7 +96,29 @@ being a history** — BUILD's wording, and it is right. They are now refused by 
 to read them against DEV-021, which is the correct outcome: visible and inert.
 
 **One ruling the next report needs, stated now so it is not made after the numbers land.** If the
-fourth lever misses, DEV-021 returns the choice between a caveated selection and the null to Vincent.
+fourth lever misses, DEV-021 returns the choice between a caveated selection and the null to the principal.
 **The residual/normalised probe runs first**: it is already approved, costs about 50 M1 minutes, and
-its result changes what that choice is between — asking him to choose while an approved, cheap,
+its result changes what that choice is between — putting that choice up while an approved, cheap,
 pending measurement bears on it would be asking the wrong question. The card goes up after both.
+
+## 7. VERIFY's note on #92, taken with its bound
+
+**The no-`tune` branch is an assumption, not a measurement.** VERIFY measured it: **1,258 of 1,326
+records carry no `extra.tune`, and only 36 of those carry `wm_history_tail`** — for 1,222 there is no
+executed-step evidence in the record at all. So the branch is **forced rather than lazy**, and VERIFY
+explicitly did not ask for a check on what is not there. What it asked for, and what is now in the
+docstring, is that the branch **say** so: a final run launched with `--wm-steps` below its configured
+budget satisfies this function while leaving no trace, so **a clean budget limb on a final run must
+never be read as having measured one.** Harmless for the probe, which is a tuning run and carries
+the field.
+
+**Why this earns a paragraph rather than a word.** The whole fault this report closes is a qualifier
+that read as checked because the limbs beside it were. A branch returning `[]` for *no evidence
+either way* sits one step from a branch returning `[]` for *evidence of compliance*, and nothing in
+the return value distinguishes them. The distinction now lives where the next reader of the function
+will be.
+
+VERIFY also verified that the limb reads `extra.tune.wm_steps` — what ran — rather than
+`config.train.steps`, and that `run.py` is not the defect: the scaling at `:1035-1042` is deliberate
+and documented. **DEV-021's "at full budget" was the qualifier with no executable counterpart**,
+which is report 069 §4's shape exactly.

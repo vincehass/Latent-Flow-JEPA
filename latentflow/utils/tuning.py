@@ -260,6 +260,14 @@ def full_budget_violations(record: dict) -> list[str]:
     and defaulting it to full would make this function agree with exactly the records it cannot see.
     A record with **no** `tune` block at all is a final run, which is full budget by construction,
     and that is stated rather than inferred from a missing key.
+
+    **That branch is an ASSUMPTION, not a measurement, and the bound is worth having** (VERIFY's note
+    on PR #92). **1,258 of 1,326 records carry no `extra.tune`, and only 36 of those carry
+    `wm_history_tail`** — so for 1,222 there is no executed-step evidence in the record at all. The
+    branch is forced rather than lazy: there is nothing to check. But a final run launched with
+    `--wm-steps` below its configured budget satisfies this function while leaving no trace, so a
+    clean budget limb on a final run must never be read as having measured one. Harmless for the
+    probe, which is a tuning run and carries the field.
     """
     tune = (record.get("extra") or {}).get("tune")
     if tune is None:
