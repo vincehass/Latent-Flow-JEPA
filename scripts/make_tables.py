@@ -145,7 +145,18 @@ class Column:
 
     header: str
     metric: str
-    better: str = "up"              # "up" | "down" | "none"
+    better: str = "up"              # "up" | "down" | "none" -- which way is better, for BOLDFACE
+    # Whether `rendered_header` prints the arrow. Split from `better` on VERIFY's required fix to
+    # #77: one field was carrying two questions and the answers differ. `TAB_ROBUST`'s six columns
+    # are all `success_rate_*`, where up plainly is better, and they were set to `"none"` for the
+    # only reason that field then had -- to suppress an arrow in a header that is a sigma value or a
+    # demonstration count, where "$0.1 \uparrow$" would read as a claim about 0.1. The side effect
+    # was that `apply_boldface` opted the whole table out, so the one robustness table in the body
+    # got no boldface and no caption sentence, and **nobody decided that**: it fell out of a
+    # typographic choice made before the boldface pass existed. Flipping those six to `"up"` would
+    # have put six arrows back. So the questions are separated, and a column that genuinely has no
+    # direction still says `better="none"`.
+    arrow: bool = True
     task: str | None = None         # for grouped tables, which task this column reads
     digits: int = 3
     # Overrides `METRIC_SOURCES[metric]` for THIS column. METRIC_SOURCES is keyed by metric alone,
@@ -159,7 +170,8 @@ class Column:
         return self.source or METRIC_SOURCES[self.metric]
 
     def rendered_header(self) -> str:
-        arrow = {"up": r" $\uparrow$", "down": r" $\downarrow$", "none": ""}[self.better]
+        arrow = ({"up": r" $\uparrow$", "down": r" $\downarrow$", "none": ""}[self.better]
+                 if self.arrow else "")
         return f"{self.header}{arrow}"
 
 
@@ -298,12 +310,12 @@ TAB_ROBUST = Table(
     default_task="pusht_pixel",
     groups=(("action noise $\\sigma$", 3), ("end-point demos", 3)),
     columns=(
-        Column("0", "success_rate_sigma0.0", "none"),
-        Column("0.1", "success_rate_sigma0.1", "none"),
-        Column("0.5", "success_rate_sigma0.5", "none"),
-        Column("1", "success_rate_demos1", "none"),
-        Column("5", "success_rate_demos5", "none"),
-        Column("500", "success_rate_demos500", "none"),
+        Column("0", "success_rate_sigma0.0", "up", arrow=False),
+        Column("0.1", "success_rate_sigma0.1", "up", arrow=False),
+        Column("0.5", "success_rate_sigma0.5", "up", arrow=False),
+        Column("1", "success_rate_demos1", "up", arrow=False),
+        Column("5", "success_rate_demos5", "up", arrow=False),
+        Column("500", "success_rate_demos500", "up", arrow=False),
     ),
     rows=(
         Row("LF-GFN", "lf_gfn"),
@@ -595,44 +607,102 @@ def recompute(cell: dict, label: str) -> dict:
 
 def format_cell(summary: dict | None, row: Row, col: Column, table: Table,
                 verified_commits: list[str], allow_unverified: bool,
-                diagnostics: list[str]) -> str:
-    r"""One cell: `--`, `\TBD`, or `IQM [lo, hi]`."""
+                diagnostics: list[str]) -> tuple[str, dict | None]:
+    r"""One cell: `--`, `\TBD`, or `IQM [lo, hi]`, and the stats behind it when there are any.
+
+    The second element is what `apply_boldface` needs. It is returned rather than parsed back out
+    of the string: a reader of `12.300 [11.1, 13.5]` has to re-derive three floats that this
+    function already holds, and a formatting change would then silently stop the boldface working.
+    """
     if col.metric in row.absent:
-        return ABSENT
+        return ABSENT, None
     task = col.task or row.task or table.default_task
     if summary is None or task is None:
-        return TBD
+        return TBD, None
 
     cell = cell_value(summary, task, row.method, col.metric)
     if cell is None:
-        return TBD
+        return TBD, None
 
     seeds = cell.get("_seeds")
     if seeds != list(EVAL_SEEDS):
         diagnostics.append(
             f"{table.label} {row.label} / {col.header}: seeds {seeds} != 0..9, kept as TBD")
-        return TBD
+        return TBD, None
 
     shas = [s.lower() for s in (cell.get("_git_sha") or [])]
     if len(set(shas)) != 1:
         diagnostics.append(
             f"{table.label} {row.label} / {col.header}: {len(set(shas))} commits in one cell, "
             f"kept as TBD")
-        return TBD
+        return TBD, None
 
     if not allow_unverified:
         if not verified_commits:
-            return TBD
+            return TBD, None
         if not any(shas[0].startswith(c) for c in verified_commits):
             diagnostics.append(
                 f"{table.label} {row.label} / {col.header}: produced at {shas[0][:7]}, which no "
                 f"passing VERIFY report for {table.item} names, kept as TBD")
-            return TBD
+            return TBD, None
 
     stats = recompute(cell, f"{table.label} {row.label} / {col.header}")
     d = col.digits
-    return (f"{stats['iqm']:.{d}f} [{stats['ci_low']:.{d}f}, {stats['ci_high']:.{d}f}]")
+    return (f"{stats['iqm']:.{d}f} [{stats['ci_low']:.{d}f}, {stats['ci_high']:.{d}f}]", stats)
 
+
+
+BOLDFACE_NOTE = (" Boldface marks every method whose interval overlaps the best in its "
+                 "column, so it reads as a set and not a winner.")
+
+
+def _has_boldface(cells: list[list[str]]) -> bool:
+    r"""Whether anything in the table is bold.
+
+    The caption's sentence is emitted from this rather than from the fact that the pass ran, so a
+    table in which nothing is bold -- every cell `\TBD`, which is every table on main today -- does
+    not carry a sentence explaining a convention the reader cannot see.
+    """
+    return any(c.startswith(r"\textbf{") for rowc in cells for c in rowc)
+
+
+def apply_boldface(cells: list[list[str]], stats: list[list[dict | None]],
+                   columns: list[Column]) -> list[list[str]]:
+    r"""Bold, in each column, every cell whose interval overlaps the best cell's interval.
+
+    The target template bolds "at or above 95 % of the best value in the column", which is a rule
+    about a ratio. Our columns are not all ratios: `decoder_r2` and `optimality_gap_log` take
+    negative values and several columns are best at zero, where a 95 % band is either the whole
+    real line or nothing at all. So the rule here is the one that fraction was standing in for --
+    **not distinguishable from the best** -- read off the intervals the cells already print. On a
+    non-negative up-is-better column it marks very nearly the same cells; everywhere else it is the
+    one of the two that means anything.
+
+    `better = "none"` opts a column out, which is right for a column that is a description rather
+    than a score. A column with fewer than two numbers is left alone: there is no "best" to be at
+    or near, and bolding the only value in a column says nothing.
+
+    The best cell needs no special case: `ci_low <= ci_high` holds for anything
+    `latentflow.stats.aggregate` produces, so its interval overlaps itself and the same test bolds
+    it. An `i == best` disjunct was written here first and removed -- with it present the whole
+    suite passed when it was taken away again, which is what dead code looks like from the outside.
+    The comparison must stay non-strict for that to hold.
+    """
+    out = [list(row) for row in cells]
+    for j, col in enumerate(columns):
+        if col.better not in ("up", "down"):
+            continue
+        rows = [i for i in range(len(stats)) if stats[i][j] is not None]
+        if len(rows) < 2:
+            continue
+        pick = max if col.better == "up" else min
+        best = pick(rows, key=lambda i: stats[i][j]["iqm"])
+        blo, bhi = stats[best][j]["ci_low"], stats[best][j]["ci_high"]
+        for i in rows:
+            lo, hi = stats[i][j]["ci_low"], stats[i][j]["ci_high"]
+            if lo <= bhi and blo <= hi:
+                out[i][j] = r"\textbf{" + out[i][j] + "}"
+    return out
 
 # --------------------------------------------------------------------------------------------
 # rendering
@@ -654,7 +724,7 @@ def render(table: Table, cells: list[list[str]], unverified: bool) -> str:
     lines += [
         r"\begin{table}[h]",
         r"\centering\small",
-        f"\\caption{{{table.caption}}}",
+        f"\\caption{{{table.caption}{BOLDFACE_NOTE if _has_boldface(cells) else ''}}}",
         f"\\label{{{table.label}}}",
         f"\\begin{{tabular}}{{l{'c' * n}}}",
         r"\toprule",
@@ -691,9 +761,12 @@ def build(table: Table, root: Path, ledger: dict, allow_unverified: bool) -> tup
     summary = load_summary(root, table.experiment)
     commits = passing_commits(ledger, table.item)
     diagnostics: list[str] = []
-    cells = [[format_cell(summary, row, col, table, commits, allow_unverified, diagnostics)
+    built = [[format_cell(summary, row, col, table, commits, allow_unverified, diagnostics)
               for col in table.columns] for row in table.rows]
-    flat = [c for rowc in cells for c in rowc]
+    plain = [[c for c, _ in rowc] for rowc in built]
+    cell_stats = [[s for _, s in rowc] for rowc in built]
+    cells = apply_boldface(plain, cell_stats, table.columns)
+    flat = [c for rowc in plain for c in rowc]
     stats = {
         "label": table.label,
         "experiment": table.experiment,
