@@ -886,10 +886,35 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Approved by: **ORCHESTRATOR, 2026-12-27**, on Vincent's choice of the fourth lever on the ESC-016
   card (option A, "Try the fourth lever, then decide"). The term may be **probed** on that warrant.
   It may not enter Main-1 until the probe is read against the decision rule below, which is fixed
-  here **before the runs** rather than after them: the term enters Main-1 only if some configuration
-  clears **both** limbs of D-53 at full budget — decoder R² ≥ 0.5 **and** rollout R² ≥ 0.3. Clearing
-  the decoder limb alone is a miss, which is what instruction 022 §5.1's three-part reference
-  measurement already ruled and what report 041's 0.4374 was. On a miss the choice between selecting
-  the best model with a stated caveat and reporting the null returns to Vincent.
+  here **before the runs** rather than after them. **Corrected on VERIFY's required fix, 27 Dec: the
+  rule as first written named two conditions and called them "both limbs of D-53", which substituted
+  the rollout read-out for the rank floor and silently dropped two eligibility conditions — and the
+  ones dropped are precisely those that catch the failure mode this escalation is about.** There are
+  **four**, each attributed to the row that rules it:
+
+  1. **Effective rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)** — D-53(b), first limb.
+  2. **Linear decoder gene-space R² of `D z_T` against `x_T` ≥ 0.5** — D-53(b), second limb.
+  3. **`val_target_effective_rank` ≥ 0.1·d** — **D-56**, the same floor on the EMA target a
+     configuration is scored against, because D-53(a)'s denominator *is* the target's variance, so a
+     collapsed target shrinks numerator and denominator together and the ratio stops being evidence.
+  4. **Rollout R² ≥ 0.3** — **not** a limb of D-53. It is D-70's pre-committed reading through
+     instruction 022 §5.1, whose three-part reference measurement rules that a trained read-out
+     clearing 0.5 while the rollout stays at 0.02–0.06 is **not** a pass.
+
+  **All four, at full budget, in one configuration.** Why the rank limbs are not a formality here:
+  across the 33 probe records carrying a `vc_gamma`, `val_effective_rank` runs **1.04 to 30.55 and is
+  below 13 in 22 of them**, with 1.04, 1.05, 1.10, 1.14 and 1.44 among the lowest, and
+  `val_target_effective_rank` is below the floor in **13 of 33**. A configuration reaching decoder
+  0.5 and rollout 0.3 **on a rank-1.04 latent** would have passed the rule as first written while
+  failing D-53(b) and D-56 — and `tab:collapse`, the table this probe feeds, is built on the rank
+  limbs. Eligibility is a conjunction and is checked as one.
+
+  **The illustrative example is withdrawn too**, same family: the rule cited report 041's 0.4374 as an
+  instance of "clearing the decoder limb alone". **It cleared no limb** — D-65 says of that grid "it
+  clears neither", 0.4374 against 0.5 and 0.1456 against 0.3 — so the example did not instantiate the
+  rule it was offered for. Instruction 022 §5.1 carries the ruling without it.
+
+  On a miss the choice between selecting the best model with a stated caveat and reporting the null
+  returns to Vincent.
 - Paper text to update: eq. (wmloss) and `app:model`'s surrounding text; the one-sentence statement
   of the direct-regressor objection; `docs/PAPER_TODO.md` row 59 if the ablation gains an arm.

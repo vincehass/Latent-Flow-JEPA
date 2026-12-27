@@ -48,15 +48,40 @@ below record the call at the callee rather than checking the loss.
 
 ## 3. The decision rule, fixed before the runs
 
-DEV-021 states it: the term enters Main-1 **only if some configuration clears both limbs of D-53 at
-full budget — decoder R² ≥ 0.5 and rollout R² ≥ 0.3.** Clearing the decoder limb alone is a miss.
-That is not a new standard; it is what instruction 022 §5.1's three-part reference measurement
-already ruled, and it is what report 041's 0.4374 was.
+DEV-021 states it, and **it stands there in its corrected form after VERIFY's required fix** — what
+I first wrote was weaker than the floor it claimed to restate, in the one place that matters.
+
+I named two conditions and called them "both limbs of D-53". **There are four**, and the two I
+dropped are the rank floors — the conditions that catch representation collapse, which is the whole
+subject of this escalation. D-53(b) reads *effective rank of `z_T` ≥ 0.1·d (≥ 13) **and** decoder
+R² ≥ 0.5*; **D-56** adds `val_target_effective_rank` ≥ 0.1·d on the EMA target; and **rollout
+R² ≥ 0.3 is not D-53's at all**, it is D-70's reading through instruction 022 §5.1. So my pair
+substituted one limb for another and lost two.
+
+Not a formality: across the 33 probe records carrying a `vc_gamma`, `val_effective_rank` runs **1.04
+to 30.55 and is below 13 in 22 of them**, and the target rank is below floor in **13 of 33**. A
+configuration reaching decoder 0.5 and rollout 0.3 **on a rank-1.04 latent** passed the rule as
+written and fails D-53(b) and D-56. `tab:collapse` is built on the rank limbs.
+
+**Second, same family: the example did not instantiate its own rule.** I cited report 041's 0.4374 as
+"clearing the decoder limb alone". **It cleared no limb** — D-65 says of that grid "it clears
+neither", 0.4374 against 0.5 and 0.1456 against 0.3. Withdrawn; instruction 022 §5.1 carries the
+ruling on its own.
+
+**The shape, and it points the opposite way to §5's:** there a test standing where an old mistake
+happened caught me for free. Here I restated a floor from memory of its *purpose* rather than from
+the rows that rule it, and the restatement came out easier in exactly the direction my own probe
+benefits from — with nothing standing where that mistake would land, because a rule written into a
+register is not executed by anything. **A floor is quoted from the register that owns it, limb by
+limb, with each limb's row named.** That is `PROTOCOL.md` item 18 applied to a conjunction, and item
+14 is the reason: the document citing a floor is not the document ruling it.
 
 Written here rather than after the results because the three previous levers taught the lesson
 twice: a criterion chosen once the numbers are in is selection, and the one place post-hoc axis
 choice is harmless is against an **absolute** floor, which is VERIFY's reason from instruction 047
-and better than the one I gave at the time.
+and better than the one I gave at the time. **Writing the rule early is necessary and was not
+sufficient — an early rule quoted wrongly is an early rule that has been loosened, and the loosening
+is harder to see than a late one because the timestamp vouches for it.**
 
 ## 4. Checks
 
