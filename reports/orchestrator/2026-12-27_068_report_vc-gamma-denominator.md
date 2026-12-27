@@ -21,7 +21,8 @@ holds over any superset, so the denominator is load-bearing for nothing.
 ## 2. Where 84 came from, which is not what I first wrote
 
 My first draft of this correction said 84 "is not the count of anything". **That is false, and I
-measured it before committing rather than after.** Over `results/` (1,325 records parsed):
+measured it before committing rather than after.** Over `results/` (**1,326** JSON files, all
+parsing as objects):
 
 | selection | count |
 |---|---|
@@ -53,6 +54,14 @@ unreachable denominator. The field is **top-level `method`**, not a config key, 
 exactly **49** (next largest: `greedy_oracle` 1,001, `lf_gfn_product` 65, `reference_plan` 50). So
 DEV-021's population reproduces as written and needs no change. Recorded because a reader repeating
 my first attempt gets 0 and would conclude the opposite.
+
+VERIFY 090 caught a third number in the paragraph above: I wrote **1,325 records parsed** and it
+counts 1,326. VERIFY is right, and the cause is this report's own subject a third time. 1,325 is the
+count of records carrying a **top-level `method` key** — the figure my second probe happened to print
+while locating that field — and I reported it as the count of files parsed. The gap is one file,
+`results/e5/figure_data.json`, which carries no `method` because it is **not a run record**: it is E5
+figure data. So: 1,326 files, 1,325 run records, and the `vc_gamma` counts above are unaffected,
+since figure data carries no config.
 
 ## 4. Checks
 
