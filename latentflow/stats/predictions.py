@@ -63,9 +63,25 @@ def one_device(records: Sequence[Mapping], what: str) -> str:
 
     Raises rather than warns: a mixed set is not a worse measurement, it is a different one.
     """
-    devices = sorted({str(r.get("device", "")) for r in records})
     if not records:
         raise ValueError(f"{what}: no records, so no device to check")
+    # Absence is refused in its own right, BEFORE the count, and the order is the whole of it.
+    # `r.get("device", "")` turns a missing key into a value, so a set in which *every* record lacks
+    # one has exactly one "device" and passes a count check -- returning `''` as the machine the
+    # prediction ran on. That is "not measured" read as "fine", which is the fault
+    # `latent_floor_violations` was built to refuse, and it is worse here: the function does not
+    # withhold an answer, it manufactures one, and a set with no provenance comes back named.
+    # VERIFY's required fix on #84, reproduced before applying -- seventy records with no key were
+    # ACCEPTED as `''`, and so were seventy with `device: ""`. The mixed case was already refused,
+    # which is why a test named for absence passed: disagreement was doing the work.
+    missing = [i for i, r in enumerate(records) if not str(r.get("device", "")).strip()]
+    if missing:
+        raise ValueError(
+            f"{what}: {len(missing)} of {len(records)} records carry no `device` (first at index "
+            f"{missing[0]}). A record with no device has no provenance for the machine it ran on, "
+            f"and DEV-020 approves E9 on the ground that one machine produced the whole set -- so "
+            f"this is a miss, not a set that agrees. Re-score the records, do not assume them.")
+    devices = sorted({str(r["device"]) for r in records})
     if len(devices) != 1:
         raise ValueError(
             f"{what}: records from {len(devices)} devices {devices}. A prediction whose rule is a "
