@@ -226,8 +226,65 @@ def esc016_probe_violations(record: dict) -> list[str]:
     the collapse ESC-016 is about; a configuration at decoder 0.5 and rollout 0.3 on a rank-1.04
     latent passed that wording. This function is that conjunction executed rather than restated,
     which is the half a register cannot do for itself.
+
+    **Fifth limb, added by report 079 after BUILD's first six rollout-decoder runs: the budget.**
+    DEV-021 requires the four limbs **at full budget**, which is D-55, and nothing executed that
+    either. See `full_budget_violations` for why a half-budget record cannot be read against this
+    rule at all.
     """
-    return latent_floor_violations(record) + rollout_bar_violations(record)
+    return (full_budget_violations(record)
+            + latent_floor_violations(record)
+            + rollout_bar_violations(record))
+
+
+def full_budget_violations(record: dict) -> list[str]:
+    """D-55's budget limb: a record read against DEV-021's rule must be a FULL-budget run.
+
+    **Why this exists, and it is the half-budget trap BUILD walked into on 2026-12-27.**
+    `configs/base.yaml` sets `protocol.tuning_budget_fraction: 0.5` and `scripts/run.py:1038-1042`
+    applies it **after** any `--wm-steps` override, deliberately, "so that a pilot's budget is halved
+    too rather than ignored". So the obvious command line for a probe at a sampled configuration --
+    `tune.config_index` set, `--wm-steps 20000` -- silently trains **10,000** steps, and no flag on
+    the runner changes it; the probe needs `protocol.tuning_budget_fraction=1.0`, which is how report
+    041's `decode_online` probe reached 20,000 at these same configurations.
+
+    **The record does not say the two differ, which is why this is a guard and not a convention.**
+    `config.train.steps` reads 20000 in a half-budget record and a full-budget one alike -- it is the
+    budget *configured*. What ran is `extra.tune.wm_steps`, and the evidence it ran is the last
+    `step` in `wm_history_tail`. A reader comparing `train.steps` across two probes sees one budget
+    where there are two. BUILD caught it from **wall time** (266 s a run against GRN-500's measured
+    23.628 s per thousand steps), not from the record.
+
+    **Absence is refused in its own right, ahead of the comparison** -- `one_device`'s ordering, for
+    the same reason: a record whose `tune` block carries no `budget_fraction` has no budget to check,
+    and defaulting it to full would make this function agree with exactly the records it cannot see.
+    A record with **no** `tune` block at all is a final run, which is full budget by construction,
+    and that is stated rather than inferred from a missing key.
+
+    **That branch is an ASSUMPTION, not a measurement, and the bound is worth having** (VERIFY's note
+    on PR #92). **1,258 of 1,326 records carry no `extra.tune`, and only 36 of those carry
+    `wm_history_tail`** — so for 1,222 there is no executed-step evidence in the record at all. The
+    branch is forced rather than lazy: there is nothing to check. But a final run launched with
+    `--wm-steps` below its configured budget satisfies this function while leaving no trace, so a
+    clean budget limb on a final run must never be read as having measured one. Harmless for the
+    probe, which is a tuning run and carries the field.
+    """
+    tune = (record.get("extra") or {}).get("tune")
+    if tune is None:
+        return []                      # not a tuning run: full budget by construction
+    if "budget_fraction" not in tune:
+        return [("the record is a tuning run whose `extra.tune` carries no `budget_fraction`, so "
+                 "there is no budget to check against D-55; DEV-021 requires all four limbs at full "
+                 "budget and a record that cannot state its own budget cannot be read against it")]
+    fraction = float(tune["budget_fraction"])
+    if fraction != 1.0:
+        steps = tune.get("wm_steps", "unknown")
+        return [(f"D-55 (DEV-021: all four limbs AT FULL BUDGET): this run trained at "
+                 f"`budget_fraction` {fraction}, i.e. {steps} world-model steps, not the full "
+                 f"budget. `config.train.steps` is the budget CONFIGURED and reads the full figure "
+                 f"in a half-budget record too, so it is not the field to check. Re-run with "
+                 f"`protocol.tuning_budget_fraction=1.0`")]
+    return []
 
 
 def partition_by_latent_floor(records: Iterable[dict]) -> tuple[list[dict], list[tuple[dict, list[str]]]]:

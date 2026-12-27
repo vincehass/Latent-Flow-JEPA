@@ -35,6 +35,25 @@ ROOT_CONFIGS = ("configs/base.yaml", "configs/methods/world_model.yaml")
 
 # Captured from the working tree at commit 7604a40, before this module existed, by calling
 # `world_model_kwargs(cfg, task["n_genes"], task["horizon"])` exactly as `run.py` did.
+# **Moved twice on 2026-12-27, each time deliberately. Report 077 added `partition`,
+# `vc_std_target` and `info_sigma`** at the values they already resolved to, so that `tab:cipe`'s
+# "LF, no partition (same d)" row has a runnable arm: without a declaration
+# `latentflow/utils/config.py` refuses `world_model.partition=false` outright, and a row the paper
+# reports could be produced only by editing a YAML by hand. **No resolved value changes** -- each was
+# checked against its dataclass default before committing. Report 076 added the two below.
+#
+# **Report 076.** `predictor_residual` and
+# `predictor_norm` were added at `false` in all eleven method files so that the residual/normalised
+# step Vincent approved can be set from the command line -- without a declaration
+# `latentflow/utils/config.py` refuses `world_model.predictor_residual=true` outright and the probe
+# could not be launched at all. A key present at its default is a different cache key from a key
+# absent, which is why this dict is pinned, and the pin did its job: both tests below went red on
+# the YAML edit before anything was committed.
+#
+# The movement costs no retraining -- `wm_cache.py` already carries `git_state_at_import()` in the
+# key, so every commit invalidates the cache regardless. What it does cost is that a record written
+# after this commit carries two keys a record written before it does not, which is a fact about the
+# records and is stated in DEV-022 rather than hidden by leaving the flags unreachable.
 GRN500_KWARGS = {
     "action_sizes": (501,),
     "decode_online_eta": 0.0,
@@ -47,11 +66,16 @@ GRN500_KWARGS = {
     "info_k": 64,
     "info_lambda": 0.1,
     "info_sigma": 0.1,
+    "latent_reward": False,
     "obs_dim": 500,
+    "partition": True,
     "predictor_layers": 3,
+    "predictor_norm": False,
+    "predictor_residual": False,
     "predictor_width": 256,
     "variance_head": False,
     "vc_gamma": 1.0,
+    "vc_std_target": 1.0,
 }
 
 

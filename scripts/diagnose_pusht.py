@@ -28,6 +28,8 @@ Written under `results/_smoke/`: a calibration, not an experiment.
 from __future__ import annotations
 
 import argparse
+import json
+import pathlib
 import time
 from dataclasses import replace
 
@@ -139,6 +141,10 @@ def main() -> None:
     ap.add_argument("--goal-min", type=float, default=None)
     ap.add_argument("--goal-max", type=float, default=None)
     ap.add_argument("--results-root", default="results/_smoke")
+    ap.add_argument("--overwrite", action="store_true",
+                    help="replace an existing calibration record for these constants. NOT --force, "
+                         "which already overrides `pusher_force` -- the collision is why this flag "
+                         "is spelt out")
     args = ap.parse_args()
     base = PushTConfig()
     for field, value in (("horizon", args.horizon), ("pusher_force", args.force),
@@ -207,6 +213,32 @@ def main() -> None:
                   f"{two[f'displacement_median_{tag2}']:9.4f} "
                   f"{two[f'displacement_min_{tag2}']:9.4f} "
                   f"({lo:.3f}, {hi:.3f}) {'OPEN' if lo < hi else 'empty':>5}", flush=True)
+
+    # **Refuse to overwrite a committed calibration** (VERIFY on PR #94, and it bit both of us
+    # within an hour). The results path is keyed on the CONSTANTS alone -- mode, horizon, force,
+    # damping, frictionloss and the goal band -- and not on `--episodes`, `--best-of`, the date or
+    # the machine. So anyone who reproduces a figure from this script by running the documented
+    # command **silently replaces the record it came from**, and a reproduction at lower power
+    # replaces a stronger measurement with a weaker one that agrees, which is the version of
+    # PROTOCOL.md 5.12 that leaves no trace because the number does not change. D-27's calibration
+    # record was created on 2026-12-12 at 60 episodes and best-of-192 and is cited by report 080 and
+    # DEV-025; it is not a scratch file.
+    out = (pathlib.Path(args.results_root) / "pusht-calibration" / "PushT-2"
+           / (f"straight_push_{args.mode}_T{base.horizon}"
+              f"_f{base.pusher_force:g}_d{base.block_damping:g}"
+              f"_k{base.block_frictionloss:g}"
+              f"_g{base.goal_min:g}-{base.goal_max:g}") / "seed_0.json")
+    if out.exists() and not args.overwrite:
+        prior = json.loads(out.read_text())
+        raise SystemExit(
+            f"refusing to overwrite {out}\n"
+            f"  it holds a calibration created {prior.get('created')} at "
+            f"episodes={prior.get('config', {}).get('episodes')} "
+            f"best_of={prior.get('config', {}).get('best_of')}, against this run's "
+            f"episodes={args.episodes} best_of={args.best_of}.\n"
+            f"  The path is keyed on the constants alone, so a reproduction lands on the same file.\n"
+            f"  Compare the printed numbers with that record and leave it alone, or pass\n"
+            f"  --results-root somewhere else. --overwrite replaces it deliberately.")
 
     path = save_result(args.results_root, "pusht-calibration", "PushT-2",
                        f"straight_push_{args.mode}_T{base.horizon}"

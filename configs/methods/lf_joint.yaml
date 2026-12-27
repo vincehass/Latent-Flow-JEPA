@@ -11,7 +11,14 @@ world_model:
   predictor: {layers: 3, width: 256, activation: gelu}
   decoder_weight_eta: 1.0
   decode_online_eta: 0.0    # D-64: a SECOND decoder term, on the online encoder. 0.0 = eq. (wmloss) exactly.
+  partition: true           # tab:cipe's "LF, no partition (same d)" row sets this false. D-12.
+  vc_std_target: 1.0        # VICReg hinge target in L_VC. tab:hparams.
   decode_rollout_eta: 0.0   # D-71: a THIRD decoder term, on the ROLLOUT. 0.0 = eq. (wmloss) exactly.
+  predictor_residual: false # report 076: step is `z + g(z,a)` instead of `g(z,a)`. false = tab:hparams exactly.
+  latent_reward: false      # report 078: the reward stays in measurement space,
+                           # `-||D z_T - x*||^2`. true makes it `-||z_T - f_target(x*)||^2`,
+                           # with no decoder on the planner's path (DEV-024, ESC-016 lever 1).
+  predictor_norm: false     # report 076: LayerNorm on each step's output. false = tab:hparams exactly.
   vc_gamma: 1.0
   info_lambda: 0.1
   info_k: 64                # total candidates: 1 positive + 63 negatives from rho

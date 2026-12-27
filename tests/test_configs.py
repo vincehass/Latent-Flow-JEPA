@@ -23,11 +23,38 @@ def load(path):
 
 def test_every_lf_method_shares_one_world_model_block():
     """The LF variants are "single-component substitutions" (main.tex, Methods): only the planner
-    differs, so an edit to one method's encoder or lambda would make the comparison meaningless."""
+    differs, so an edit to one method's encoder or lambda would make the comparison meaningless.
+
+    **The exception is DEV-023, not this docstring.** It was recorded here alone until VERIFY's
+    required fix on PR #90: a register rule with a code-level exception the register does not know
+    about, which is DEV-020 inverted. Read the entry, not this paragraph.
+
+    **`lf_no_partition` is excluded, and the exclusion is the arm's whole content.** It is
+    `tab:cipe`'s "No partition (same d)" row and P2's `cipe_no_partition` input: a row that exists
+    precisely to change one world-model field, so it cannot share the block by definition, and it
+    needs its own phase-1 selection rather than the shared `selected.json` (report 077). Excluded
+    by name rather than by a pattern, so that a second LF method cannot drift out of the comparison
+    by being named to match.
+    """
     assert len(LF_METHODS) >= 5
     reference = load(ROOT / "configs/methods/lf_gfn.yaml")["world_model"]
     for path in LF_METHODS:
+        if path.stem == "lf_no_partition":
+            continue
         assert load(path)["world_model"] == reference, f"{path.name} has its own world model"
+
+
+def test_the_no_partition_arm_differs_from_the_shared_block_in_exactly_one_field():
+    """The other half of the exclusion above, without which it is a hole rather than a carve-out.
+
+    Skipping a file in a sameness test and asserting nothing about it is how an arm drifts. This
+    says what the difference is allowed to be, as an exact set.
+    """
+    reference = load(ROOT / "configs/methods/lf_gfn.yaml")["world_model"]
+    arm = load(ROOT / "configs/methods/lf_no_partition.yaml")["world_model"]
+    differing = {k for k in set(reference) | set(arm) if reference.get(k) != arm.get(k)}
+    assert differing == {"partition"}, sorted(differing)
+    assert arm["partition"] is False
 
 
 def test_the_world_model_block_is_the_prelim_column_of_tab_hparams():
@@ -183,6 +210,96 @@ def _coefficients_the_loss_reads():
     return read & set(WorldModelConfig.__dataclass_fields__)
 
 
+# Fields the model reads that NO config file declares, so they cannot be set from the command line.
+# Measured, not guessed: `partition` and `vc_std_target` are absent from all eleven method files and
+# from `configs/base.yaml`, and `info_sigma` from five. **`partition` is the worst of them** -- it is
+# the switch for `tab:cipe`'s "LF, no partition (same d)" row, a row the paper reports, and it cannot
+# be set without editing a YAML by hand.
+#
+# They are listed rather than fixed here because declaring a key changes `world_model_kwargs`, which
+# **is** the world-model cache key (`latentflow/utils/wm_cache.py` hashes `dict(wm_kwargs)`), and
+# `world_model_kwargs`'s own docstring records that "a key present with its default value is a
+# *different* cache key from a key absent". It also moves `GRN500_KWARGS`, which
+# `tests/test_task_dims.py` pins precisely so the movement is visible.
+#
+# **What that cost is NOT, measured rather than assumed:** it is not M1 retraining time. The cache
+# key already carries `git_state_at_import()`, so **every commit invalidates it anyway** -- this
+# change invalidates nothing a commit did not. The real cost is to comparability of the recorded
+# kwargs, which is a decision about records and not about compute. An earlier draft of this comment
+# said "the one-line fix retrains every cached world model"; that was wrong and is corrected here
+# rather than deleted, because the wrong version is the one that makes the gap look expensive to
+# close and so the one that would have kept it open.
+#
+# `predictor_residual` and `predictor_norm` came off this list on 2026-12-27 when Vincent answered
+# the card: they are declared in all eleven method files so the probe can be launched. The three
+# that remain are a separate question nobody has asked him.
+#
+# The list is asserted to be MINIMAL below, so an entry cannot rot into a blanket exemption.
+# **Empty since report 077, and that is the point of keeping the list.** The three it held --
+# `partition`, `vc_std_target`, `info_sigma` -- are declared in all eleven method files at the values
+# they already resolved to, so `world_model.partition=false` can be set from the command line and
+# `tab:cipe`'s no-partition row has a runnable arm. Kept as an empty frozenset rather than deleted
+# with its tests: the next field read one call deep from `loss` needs somewhere to be recorded, and
+# an empty list with a minimality test is a weaker exemption than a deleted mechanism.
+KNOWN_UNDECLARED: frozenset[str] = frozenset()
+
+
+def _config_fields_the_model_reads():
+    """Every `WorldModelConfig` field reachable from `loss`, following calls on `self`.
+
+    `_coefficients_the_loss_reads` walks the source of `WorldModel.loss` **and stops there**, so a
+    field read by a method that `loss` *calls* is invisible to it. That is the same silence the test
+    below exists to prevent, one call deep, and it is not hypothetical: `predictor_residual` is read
+    in `step`, which `rollout` calls, which `loss` calls, and the lexical rule reported nothing.
+    Measured difference on 2026-12-27 -- lexical gives 5 fields, the closure gives 10, and the five
+    it adds are `dim_static`, `info_sigma`, `partition`, `predictor_residual` and `vc_std_target`.
+
+    **What this still does not cover, stated rather than special-cased.** A field read only at
+    construction is invisible here: `predictor_norm` is read in `__init__` to build a `LayerNorm`
+    and as `self.cfg.predictor_norm` nowhere else, so the closure cannot see it. Including
+    `__init__` was tried and is too broad in the other direction -- it pulls in `obs_dim`,
+    `action_sizes`, `encoder_width` and five more, which `world_model_kwargs` sets from the task's
+    own dimensions and which no YAML should declare. There is no scope that is right for both, so
+    the construction-time case is on `KNOWN_UNDECLARED` by name.
+    """
+    import ast
+    import inspect
+    import textwrap
+
+    from latentflow.models.world_model import WorldModel, WorldModelConfig
+
+    def scan(fn):
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        read, calls = set(), set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                base = node.value
+                if ((isinstance(base, ast.Name) and base.id == "c")
+                        or (isinstance(base, ast.Attribute) and base.attr == "cfg")):
+                    read.add(node.attr)
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "self"):
+                calls.add(node.func.attr)
+        return read, calls
+
+    seen, queue, found = {"loss"}, ["loss"], set()
+    while queue:
+        fn = getattr(WorldModel, queue.pop(), None)
+        if not callable(fn):
+            continue
+        try:
+            read, calls = scan(fn)
+        except (OSError, TypeError):
+            continue
+        found |= read
+        for name in calls:
+            if name not in seen and callable(getattr(WorldModel, name, None)):
+                seen.add(name)
+                queue.append(name)
+    return found & set(WorldModelConfig.__dataclass_fields__)
+
+
 def _declared_world_model_keys(path):
     wm = load(path)["world_model"]
     declared = set(wm)
@@ -212,3 +329,52 @@ def test_every_coefficient_the_objective_reads_is_declared_in_the_config(path):
     assert not missing, (
         f"{path.name}'s world_model block does not declare {missing}, so "
         f"`--method {path.stem} world_model.{missing[0]}=...` cannot be set from the command line")
+
+
+@pytest.mark.parametrize("path", METHOD_FILES, ids=lambda p: p.stem)
+def test_every_field_the_model_reads_is_declared_or_on_the_known_list(path):
+    """The rule one call deeper than `test_every_coefficient_the_objective_reads_...`.
+
+    That test reads only `WorldModel.loss`'s own source, which is why `predictor_residual` --
+    read in `step`, called by `rollout`, called by `loss` -- was added, reached the cache key and
+    changed the rollout while being refused from the command line, with the test green. The gap is
+    the test's SCOPE being narrower than its name, which is the fault it was written to catch.
+
+    New gaps fail here. **`KNOWN_UNDECLARED` is now empty** -- report 077 declared the three it held
+    (`partition`, `vc_std_target`, `info_sigma`) in all eleven method files at the values they
+    already resolved to, so there is no standing exemption and
+    `test_the_known_undeclared_list_is_minimal` keeps it that way. The sentence this replaces said
+    *five* pre-existing gaps were on the list; it was written when the list held three and left
+    standing when report 077 emptied it, so it contradicted the definition six lines above in both
+    the count and the fact. Caught while merging main into this branch after #89 squashed.
+    """
+    if "world_model" not in load(path):
+        pytest.skip(f"{path.name} declares no world model block")
+    gap = _config_fields_the_model_reads() - _declared_world_model_keys(path) - KNOWN_UNDECLARED
+    assert not gap, (
+        f"{path.name}'s world_model block does not declare {sorted(gap)}, so it cannot be set from "
+        f"the command line. Declare it, or add it to KNOWN_UNDECLARED with a reason.")
+
+
+def test_the_known_undeclared_list_is_minimal():
+    """An exemption that no longer exempts anything must not stay on the list.
+
+    Without this, `KNOWN_UNDECLARED` becomes a blanket the next field hides under: a name on it is
+    never checked again, and nothing notices when the gap it names has been closed.
+    """
+    declared_everywhere = set.intersection(
+        *[set(_declared_world_model_keys(p)) for p in METHOD_FILES if "world_model" in load(p)])
+    stale = sorted(KNOWN_UNDECLARED & declared_everywhere)
+    assert not stale, f"{stale} is declared by every method file now; take it off KNOWN_UNDECLARED"
+
+
+def test_the_closure_sees_more_than_the_lexical_rule():
+    """The positive control on the closure itself.
+
+    `_config_fields_the_model_reads` returning exactly `_coefficients_the_loss_reads` would mean the
+    call-following did nothing, and every test above would still pass. This is the case that fails.
+    """
+    lexical = _coefficients_the_loss_reads()
+    closure = _config_fields_the_model_reads()
+    assert lexical < closure, "the closure found no field the lexical rule missed"
+    assert "predictor_residual" in closure and "predictor_residual" not in lexical

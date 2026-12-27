@@ -1,0 +1,69 @@
+# LF, no partition (same d) -- `tab:cipe`'s and `tab:ablation`'s "No partition" row, and
+# **P2's `cipe_no_partition` input** (`prediction_verdicts.py` INPUTS["P2"]).
+#
+# Why this file exists (ORCHESTRATOR report 077, from F-16). `world_model.partition` was declared in
+# **no** config file -- zero occurrences across all 17 -- existing only as a dataclass default, while
+# three table rows and one of the seven pre-registered predictions read a method key
+# `lf_no_partition` that nothing produced. A row with no arm reads as cosmetic; **a prediction with
+# no arm does not.**
+#
+# What it is: `lf_gfn.yaml` with `world_model.partition: false` and nothing else changed -- same
+# total latent width (`dim_static + dim_int` = 128, which is what "same d" means in the row label),
+# same budget, same planner, same search space. `world_model.py:28-33` fixes the semantics: with
+# `partition: false` the whole latent plays both roles and InfoNCE applies to all of it
+# (`Pi = identity`), which is what keeps this row distinct from the `lambda = 0` row beside it.
+#
+# **It is NOT runnable against the shared world model, and that is the point to carry forward.**
+# `configs/methods/world_model.yaml` selects one world model for all five LF methods (DEV-008), and
+# `selected_wm.py::refuse_hand_typed_world_model_overrides` refuses a `world_model.*` override on a
+# planner sweep because phase 1 is fixed by `selected.json`. `tab:cipe`'s cell is a planner metric.
+# So this arm needs **its own phase-1 selection** whose search space contains `partition: false`:
+# the field being settable is necessary and not sufficient, and the sweep that produces the model a
+# table reads is the thing that has to be able to select it. Specified here, not run -- the
+# selection is compute nobody has approved.
+method:
+  name: lf_no_partition
+  variant: centralised      # centralised | product | joint
+  execution: [S, B]
+  rule_b_k: 32
+world_model:
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  decode_online_eta: 0.0    # D-64: a SECOND decoder term, on the online encoder. 0.0 = eq. (wmloss) exactly.
+  partition: false          # THE one difference from lf_gfn.yaml. D-12, tab:cipe.
+  vc_std_target: 1.0        # VICReg hinge target in L_VC. tab:hparams.
+  decode_rollout_eta: 0.0   # D-71: a THIRD decoder term, on the ROLLOUT. 0.0 = eq. (wmloss) exactly.
+  predictor_residual: false # report 076: step is `z + g(z,a)` instead of `g(z,a)`. false = tab:hparams exactly.
+  latent_reward: false      # report 078: the reward stays in measurement space,
+                           # `-||D z_T - x*||^2`. true makes it `-||z_T - f_target(x*)||^2`,
+                           # with no decoder on the planner's path (DEV-024, ESC-016 lever 1).
+  predictor_norm: false     # report 076: LayerNorm on each step's output. false = tab:hparams exactly.
+  vc_gamma: 1.0
+  info_lambda: 0.1
+  info_k: 64                # total candidates: 1 positive + 63 negatives from rho
+  info_sigma: 0.1
+  ema: 0.996
+  variance_head: false
+planner:
+  # D-39 (ESC-006 answered, instruction 011): the model log-reward is divided by the number of
+  # genes, `log R_hat = -||D z_T - x*||^2 / G`, so that beta in [1,16] acts on a dynamic range of
+  # order 1. A strictly monotone transform, so no plan's rank changes; only the GFlowNet's
+  # sampling temperature does. DEV-004. `false` is the appendix's literal reward, kept runnable
+  # for the ablation and for the superseded pilot, but it is no longer the default.
+  log_reward_per_gene: true
+  steps: 2000               # phase-2 TB steps. NOT in tab:hparams: a BUILD budget (D-21),
+                            # the same for every method and every seed.
+  heads: {layers: 2, width: 256}
+  logz_lr: 1.0e-3
+  explore_eps: 0.05
+  beta: {start: 1, end: 16, schedule: linear}
+  prior_beta0: 0.0          # main results use no prior (E3 varies this)
+search_space:               # tuned, app:impl Table tab:hparams
+  # The five `world_model.*` keys that used to be here are tuned once, for all five LF methods
+  # together, in `configs/methods/world_model.yaml` (ORCHESTRATOR instruction 013, DEV-008). What
+  # is left is this method's own planner block, which is what "a single-component substitution"
+  # means: the comparison in `tab:grn` is between planners on a common world model.
+  planner.logz_lr: [1.0e-2, 1.0e-3]
+  planner.explore_eps: [0.05, 0.1]
