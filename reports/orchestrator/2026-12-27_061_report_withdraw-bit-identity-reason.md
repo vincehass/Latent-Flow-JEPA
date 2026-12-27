@@ -85,21 +85,39 @@ graph-membership test be the pattern for what the guard is actually for.
 re-measure the paragraph I had edited. Rewrapped by hand to the file's own width, the whole paragraph
 rather than the one line, so the break does not land inside the `D sg[f_target(o_T)]` code span (my
 first two attempts at this left a ragged line and then split that span; `textwrap` at a width copied
-from the neighbours does neither). **`ruff check` now passes on the file**, and the diff is still
-**0 non-comment changed lines**.
+from the neighbours does neither). **No line in the file exceeds 110**, measured directly, and the
+diff is still **0 non-comment changed lines**.
 
-VERIFY's observation beside it is this cycle's own subject and it checks out, with numbers: **`ruff`
-is configured and invoked nowhere** — `grep -rln ruff .github/ tests/ Makefile` returns nothing, so
-no workflow and no test runs it. The declared limit has no mechanism, which is how a 130-character
-line lands in a documentation PR reviewed by two agents and passes CI.
+**This paragraph first cited `ruff check` as the verification, which could not see the defect**
+(required by VERIFY's review, which measured it). At `63eee92`, with the 130-character line present,
+`ruff check latentflow/models/world_model.py` returns **All checks passed, exit 0**; only
+`--select E501` reports it, and there it is 1 error. The cause is in the block I had quoted for its
+`line-length`: **`[tool.ruff]` sets `line-length = 110` and no `select`**, so ruff's default rule set
+applies and **E501 is not in it**. So the declaration fails to bind **twice over** — not run, and not
+selected even when run — and I verified a rewrap with a command that passes either way.
 
-**And it is not one line.** Repo-wide, `ruff check .` reports **19 errors, 10 of them E501** — mine
-was one of the ten and the others are spread over `scripts/make_tables.py` (3), `scripts/aggregate.py`
-(2), `latentflow/envs/pusht.py`, `tests/test_submit_sh.py`, `tests/test_make_tables.py` and
-`tests/test_esc014_references.py`. **Those eighteen are not fixed here.** VERIFY is explicitly not
-asking for a lint gate three weeks from the deadline and I am not building one; the number is recorded
-so that whoever does has the size of it, and so that this PR's line is visibly one instance of a
-standing condition rather than a new defect.
+VERIFY's observation beside it is this cycle's own subject: **`ruff` is configured and invoked
+nowhere** — `grep -rln ruff .github/ tests/ Makefile` returns nothing. A declared limit with no
+mechanism is how a 130-character line lands in a documentation PR reviewed by two agents and passes
+CI.
+
+**And it is not one line. The two counts are disjoint, not nested**, which my first version got wrong
+in the direction that understated the total:
+
+| | |
+|---|---|
+| `ruff check .` (default rules) | **19**, of which **zero are E501**: I001 6, RUF046 4, F401 2, RUF100 2, then SIM102, SIM114, UP035, PLR0402, F841 |
+| `ruff check --select E501 .` | **10** more — `scripts/make_tables.py` 3, `scripts/aggregate.py` 2, `latentflow/envs/pusht.py`, `tests/test_submit_sh.py`, `tests/test_make_tables.py`, `tests/test_esc014_references.py`, and mine |
+| total | **29** |
+
+**None of the other twenty-eight is fixed here.** VERIFY is explicitly not asking for a lint gate three
+weeks from the deadline and I am not building one; the figure is recorded so that whoever does has the
+size of it, and so this PR's line reads as one instance of a standing condition rather than a new
+defect.
+
+**And the practice I adopted in report 062 needed the same correction**: "run `ruff check` on the files
+I touch" would not have caught a long line, which is the one thing it would most plausibly be expected
+to catch. It is **`ruff check --select E501`**, or a direct length measurement, and 062 says so.
 
 ## 6. Checks
 
@@ -107,4 +125,5 @@ standing condition rather than a new defect.
 - `test_decode_online.py` + `test_vc_gamma_zero.py` + `test_world_model.py` + `test_configs.py` →
   **120 passed**.
 - Sabotage of the guard → 1 failed, 11 passed, failing line identified.
-- `ruff check latentflow/models/world_model.py` → **All checks passed** after the rewrap.
+- **Line length measured directly**: no line in the file over 110 after the rewrap (`ruff check`
+  alone cannot see this; see §5).
