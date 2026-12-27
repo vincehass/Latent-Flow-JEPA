@@ -6,7 +6,7 @@ item: "Report 079 §3: the residual/normalised predictor probe, at full budget, 
 status: done
 branch: build/079-3-residual-norm-probe
 pr: ""
-commit: ""
+commit: df8f6c9
 instruction: reports/orchestrator/2026-12-27_079_report_full-budget-guard.md
 tests: "204 passed, 1 skipped (test_recorded_latent_columns, test_source_rank, test_pusht2_run, test_configs, test_task_dims, test_rollout_bar, test_wm_selection_floor)"
 fir_job_ids: []
