@@ -65,6 +65,31 @@ class WorldModelConfig:
     encoder_width: int = 256
     predictor_layers: int = 3               # tab:hparams: 3-layer MLP, width 256, GELU
     predictor_width: int = 256
+    # ORCHESTRATOR report 076, from report 075's F-14. The predictor is a plain MLP and `step`
+    # **replaces** `z` rather than updating it, with no normalisation in the loop, applied 5 times
+    # on GRN-500, 16 on PushT-2 and 50 on Maze2D-2. Measured over all 49 `method=world_model`
+    # records: the rolled-out latent's effective rank is below the EMA target's in **47 of 49**
+    # runs, median ratio **0.486**, and the same decoder scores a median R² of 0.1807 on a real
+    # embedding against 0.0118 on the predicted one. A map iterated T times with nothing holding
+    # its scale is free to contract, and that is what the records look like.
+    #
+    # Both default **False**, and with both off the loss is bit-identical to the published
+    # objective -- `tests/test_residual_predictor.py` asserts that against an explicit
+    # reconstruction of the old `step`, because every number measured so far was measured under
+    # `app:model` and has to stay comparable (the same reason `decode_online_eta` and
+    # `decode_rollout_eta` default to 0.0).
+    #
+    #   predictor_residual : step is `z + g(z, a)` instead of `g(z, a)`, so the identity is the
+    #                        default behaviour of an untrained step and T applications cannot
+    #                        shrink the batch toward a point without the predictor learning to.
+    #   predictor_norm     : a LayerNorm on the step's output, which fixes the scale of every
+    #                        iterate rather than leaving it to T multiplications.
+    #
+    # Turning either on changes a pre-registered architecture (`tab:hparams`), so it carries a
+    # DEVIATIONS entry and is Vincent's call, not ORCHESTRATOR's; the flags exist so the question
+    # can be measured at two seeds instead of argued.
+    predictor_residual: bool = False
+    predictor_norm: bool = False
     decoder_weight_eta: float = 1.0         # search {0.1, 1}
     # D-64 (ORCHESTRATOR instruction 023 §3). Weight on a SECOND decoder term, taken on the
     # **online** encoder and with no stop-gradient, so that the measured quantity has a gradient
@@ -331,6 +356,9 @@ class WorldModel(nn.Module):
         pred_sizes = ([d + self.action_embed.out_dim]
                       + [c.predictor_width] * (c.predictor_layers - 1) + [d])
         self.predictor = _mlp(pred_sizes)
+        # Built only when asked for, so a model with the flag off has the same parameters and the
+        # same `state_dict` keys as every checkpoint on disk.
+        self.predictor_norm = nn.LayerNorm(d) if c.predictor_norm else None
 
         self.decoder = nn.Linear(d, c.x_dim, bias=False)        # linear decoder D
 
@@ -374,8 +402,23 @@ class WorldModel(nn.Module):
         return z[..., : self.cfg.dim_static], z[..., self.cfg.dim_static :]
 
     def step(self, z: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
-        """One predictor step g(z, a). action: (B, n_agents) long."""
-        return self.predictor(torch.cat([z, self.action_embed(action)], dim=-1))
+        """One predictor step g(z, a). action: (B, n_agents) long.
+
+        With `predictor_residual` and `predictor_norm` both off -- the default and what every
+        committed record was measured under -- this is exactly
+        `predictor(cat([z, action_embed(action)]))` and nothing else.
+
+        The order is `norm(z + g(...))` and not `z + norm(g(...))`: the quantity that must not
+        drift over T applications is the **iterate**, and normalising the update alone leaves the
+        running sum free to grow or shrink. Stated here because the two read alike and only one of
+        them bounds what the rollout does.
+        """
+        out = self.predictor(torch.cat([z, self.action_embed(action)], dim=-1))
+        if self.cfg.predictor_residual:
+            out = z + out
+        if self.predictor_norm is not None:
+            out = self.predictor_norm(out)
+        return out
 
     def rollout(self, z0: torch.Tensor, plan: torch.Tensor) -> torch.Tensor:
         """z_T after the whole plan. plan: (B, T, n_agents) long."""
@@ -487,7 +530,12 @@ class WorldModel(nn.Module):
             z_for_pred = z            # no partition: the whole latent is the intervention block
 
         def perturbed_block(action: torch.Tensor, z_in: torch.Tensor) -> torch.Tensor:
-            nxt = self.predictor(torch.cat([z_in, self.action_embed(action)], dim=-1))
+            # `self.step`, not `self.predictor` directly: `z_tilde_int = Pi g(z, A)` names the same
+            # `g` the rollout applies, so a residual or normalised step has to be the same step in
+            # both places or the InfoNCE term would be measuring a map the planner never uses. At
+            # the defaults this is bit-identical to the direct call it replaces, which
+            # `tests/test_residual_predictor.py` asserts rather than assumes.
+            nxt = self.step(z_in, action)
             block = nxt if not self.cfg.partition else nxt[..., self.cfg.dim_static :]
             return block + self.cfg.info_sigma * torch.randn_like(block)
 
