@@ -32,6 +32,28 @@ whose K and episode count are three and 1.5 times larger, so I reverted it. **Th
 calibration is the stronger measurement and the conclusion is its, not mine**; mine is a successful
 reproduction and belongs in this sentence rather than in the results tree.
 
+**And the script now refuses to let that happen to the next reader.** VERIFY hit the identical
+overwrite within the hour, which makes it a property of the tool rather than of either of us: the
+results path is keyed on the **constants alone** — mode, horizon, force, damping, frictionloss, goal
+band — and **not** on `--episodes`, `--best-of`, the date or the machine, so **the documented command
+lands on the committed record every time.** `scripts/diagnose_pusht.py` now refuses to overwrite an
+existing calibration, printing what that record holds against what this run would write, and pointing
+at `--results-root` or an explicit `--overwrite`. **It is spelt `--overwrite` because `--force`
+already means "override `pusher_force`"** — a collision the positive control caught, which is the
+whole reason the refusal was run before it was believed.
+
+**What the two runs together are worth, which is more than either alone.** VERIFY's at 40 episodes and
+the committed record at 60 give **identical success rates**, and one-pusher best-distance medians of
+0.1344 against 0.1307. **The one-pusher ceiling reproduces across episode counts and machines**, which
+is a better basis for D-27's calibration than any single run.
+
+**One check VERIFY asked for, and the answer inverts it.** It reported the restored record carrying
+`sr_2_pushers: None`, which would mean the two-pusher figure was never in the file and this report
+should cite a run instead. The committed record on main carries **`sr_2_pusher: 0.7`** — singular.
+The key `sr_2_pushers` does not exist, so what was read as a missing value is **a field name that is
+not the field's name**, which is `git_commit` from this morning in a different file. The citation
+stands as written: 0.700 is the committed 2026-12-12 record's, at 60 episodes and best-of-192.
+
 ## 3. The data is the problem, measured rather than inferred
 
 A fresh 400-episode shard from `scripts/gen_pusht2_data.py` at the committed defaults
