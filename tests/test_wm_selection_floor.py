@@ -184,6 +184,28 @@ def test_the_rank_floor_is_a_tenth_of_the_latent_dimension():
     assert LATENT_RANK_FRACTION == 0.1
 
 
+def test_exactly_the_rank_floor_is_eligible():
+    """D-53(b) reads ">= 0.1 d", so the floor is non-strict and 12.8 at d = 128 PASSES.
+
+    Pinned because `rollout_bar_violations` four lines away is deliberately the other way (D-64's
+    "<= 0.3 => not a pass"), and without a test at the exact value the two can be normalised for
+    consistency with nothing going red. Measured: flipping all three floor comparisons to `<=`
+    leaves this file, the rollout-bar file and the selection-rule file green at 66 passed.
+    """
+    assert latent_floor_violations(_record(0, 0.2, rank=12.8, dim=128)) == []
+    assert latent_floor_violations(_record(0, 0.2, rank=25.6, dim=256)) == []
+
+
+def test_exactly_the_decoder_floor_is_eligible():
+    """D-53(b) reads ">= 0.5", so an R^2 of exactly 0.5 clears it."""
+    assert latent_floor_violations(_record(0, 0.2, r2=DECODER_R2_FLOOR)) == []
+
+
+def test_exactly_the_target_rank_floor_is_eligible():
+    """D-56 reads ">= 0.1 d" too, and it is a separate comparison that can be flipped alone."""
+    assert latent_floor_violations(_record(0, 0.2, target_rank=12.8, dim=128)) == []
+
+
 def test_a_latent_that_decodes_to_nothing_is_not_eligible():
     why = latent_floor_violations(_record(0, 0.001, r2=0.49))
     assert len(why) == 1
