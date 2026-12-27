@@ -1093,8 +1093,24 @@ that is compute nobody has approved, so `tab:cipe`'s row and P2's input stay `\T
     that — which is what D-53(b)'s floor is built on. So `val_decoder_r2` and both rank columns stay
     as **diagnostics** under this flag, the floor is neither relaxed nor replaced, and the paper owes
     a sentence on what makes the latent distance meaningful.
+
+    **The direction, which VERIFY supplied and which this entry understated in its own favour.**
+    "Moves rather than removes" is right and says nothing about *which way*. F-14 measured the
+    rolled-out latent at median effective rank **5.23** against the encoder's **20.04**, so a plan can
+    match `f_target(x*)` **inside the rollout's own degenerate subspace** while `D z_T_hat` is nowhere
+    near `x*`. **The latent reward is satisfiable in exactly the subspace F-14 shows is collapsed** —
+    the planner is then optimising a distance the predictor has already made cheap. That is the
+    concrete failure mode this flag must be probed against, and it is why the decoder and rank columns
+    are not optional diagnostics but the only thing that would detect it.
   - **It does not generalise across tasks**, so every table produced under it must say which reward
     produced it. See the two refusals below.
+  - **`PAPER_TODO` row 26's scope moves with it** (VERIFY's required fix on PR #91). D-39/DEV-004
+    points the per-gene division at `app:notation`, `app:impl` and `tab:grn`'s and `tab:cipe`'s
+    captions, and under this flag that division is by the **latent width, 128**, where every GRN-500
+    config divides by G = 500: **the same plan's reported log-reward differs by 3.906x between the
+    two rewards, in the captions row 26 governs.** Rows 79 and 80 do not reach it — 79 is the bound
+    and 80 is which reward produced which table — so row 26 is amended rather than a third row added.
+    The flag is **not** renamed; see the note on `log_reward_per_gene` below.
 - Approved by: **Vincent, 2026-12-27** ("yes I agree go ahead", 16:06 UTC), on ORCHESTRATOR's
   statement of the costs above. The flag was his call rather than ORCHESTRATOR's precisely because
   it restates a proposition.
@@ -1112,6 +1128,15 @@ that is compute nobody has approved, so `tab:cipe`'s row and P2's input stay `\T
 3. The goal is embedded by the **target** encoder, not the online one, for the same reason the
    end-point term is: the reward has to be the training objective evaluated at the goal, and
    `encode` would make it a different quantity whose difference is invisible at convergence.
+
+**Every caller lands on the deep guard, and D-72's reward is refused twice over.** VERIFY traced the
+callers on #91: `goal_conditioned_log_reward` (`latentflow/planners/interface.py:180,205`),
+`latent_log_reward` (`latentflow/baselines/__init__.py:148`) and `WorldModel.reward` (`:575`) all
+reach `log_reward`, so the refusals hold on every path and not only the two that raise by name. The
+strength not claimed when this was written: `goal_conditioned_log_reward` builds its mask
+**unconditionally**, so under the flag it raises on the mask as well as on `measure_dim` — **D-72's
+per-episode goal reward is refused by two independent routes**, which is the shape to prefer, since
+either one alone would be a single point of failure for a silent change of quantity.
 
 **One consequence worth stating because it moves `beta`.** `planner.log_reward_per_gene` (D-39)
 divides by the width of the vector whose squared norm was taken — the measurement under the decoded

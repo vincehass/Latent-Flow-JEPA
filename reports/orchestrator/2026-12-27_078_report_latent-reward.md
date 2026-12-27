@@ -24,7 +24,8 @@ third decoder term. **This removes the requirement instead, which is why publish
 models need no decoder at all.**
 
 It restates `prop:endpoint`(c) and `ex:bias`, so it is a paper-level change, which made it the
-principal’s call rather than mine. Approved at 16:06 UTC on a statement of the three costs below. **DEV-024.**
+principal’s call rather than mine.
+Approved at 16:06 UTC on a statement of the three costs below. **DEV-024.**
 
 ## 2. The three costs, stated before the flag existed rather than after a result
 
@@ -104,3 +105,36 @@ function **manufactured** a machine rather than withholding one), and the orderi
 **enforced rather than asserted** — the count reads `str(r["device"])` as a direct subscript, so
 moving it ahead of the absence check raises instead of agreeing. Written here because *"the order is
 deliberate"* is the sort of comment a tidying edit deletes.
+
+## 8. VERIFY's required fix on #91, and two corrections upward
+
+**Required, and it is §4's consequence landing somewhere §4 did not look.** `PAPER_TODO` **row 26**
+(D-39 / DEV-004) points the per-gene division at `app:notation`, `app:impl` and **`tab:grn`'s and
+`tab:cipe`'s captions**. Under this flag the division is by the **latent width, 128**, where every
+GRN-500 config divides by **G = 500**, so **the same plan's reported log-reward differs by 3.906×
+between the two rewards, in the captions row 26 governs.** Rows 79 and 80 do not reach it: 79 is the
+bound, 80 is which reward produced which table. **Row 26's scope is amended** rather than a third row
+added, and the flag is **not** renamed — VERIFY agreed the §5.18 reasoning holds and that a rename
+moves real addresses. Row 78's resolution applied again: keep the identifier, record the caption fact.
+
+**The shape, and it is item 14's.** §4 of this report saw the divisor change and recorded it **in the
+report that changes it**. Row 26 is the document that *governs the captions* where the number is read,
+and a fact recorded only where it was discovered is a fact the reader never meets. I checked 79 and 80
+covered the costs and never asked which **existing** row the change falsifies.
+
+**Correction upward 1, cost 2 was understated in my own favour.** "It moves the decodability problem
+rather than removing it" is right and says nothing about **which way**. F-14 puts the rolled-out
+latent at median rank **5.23** against the encoder's **20.04**, so a plan can match `f_target(x*)`
+**inside the rollout's own degenerate subspace** while `D z_T_hat` is nowhere near `x*` — **the latent
+reward is satisfiable in exactly the subspace F-14 shows is collapsed.** Stated in DEV-024, because it
+is the failure mode the probe must be designed against: it makes the decoder and rank columns not
+optional diagnostics but the only instrument that would detect it. An underspecified cost reads as a
+stated one, which is why this correction goes upward rather than being left as a nuance.
+
+**Correction upward 2, on §3's claim that the refusals hold on every path.** I asserted it; VERIFY
+traced it. `goal_conditioned_log_reward` (`interface.py:180,205`), `latent_log_reward`
+(`baselines/__init__.py:148`) and `WorldModel.reward` (`:575`) all land on `log_reward`'s deep guard.
+And the strength I did not claim: `goal_conditioned_log_reward` builds its mask **unconditionally**,
+so under the flag **D-72's per-episode goal reward is refused by two independent routes**, the mask
+and `measure_dim`. Worth recording because either route alone is a single point of failure for a
+silent change of quantity.
