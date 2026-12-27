@@ -180,6 +180,16 @@ def latent_floor_violations(record: dict) -> list[str]:
 # rules it, so the strict form governs and `>= 0.3` is the drift (PROTOCOL.md §5.20). Nothing
 # measured so far sits at 0.3 -- the best rollout read-out anywhere on D-65's closed grid is 0.1456
 # -- which is exactly why the drift survived three documents unnoticed.
+#
+# **The floor four lines above and this bar have OPPOSITE strictness, and both are quoted from their
+# own rows.** `latent_floor_violations` compares `rank < floor` and `r2 < DECODER_R2_FLOOR`, so a
+# value **equal** to the threshold **passes**, because D-53(b) reads ">= 0.1 d" and ">= 0.5" and
+# D-56 reads ">= 0.1 d". `rollout_bar_violations` compares `r2 <= ROLLOUT_R2_BAR`, so an equal value
+# **fails**, because D-64 branch (b) reads "<= 0.3 => not a pass". The asymmetry is the registers'
+# and not an oversight here, so **do not normalise the comparisons for consistency**: either edit
+# moves a boundary that a decision row fixed. Both boundaries are pinned by tests at the exact
+# threshold -- `test_the_bar_is_strict_so_exactly_the_bar_is_a_miss` and, for the floor,
+# `test_exactly_the_rank_floor_is_eligible` and `test_exactly_the_decoder_floor_is_eligible`.
 ROLLOUT_R2_BAR = 0.3
 ROLLOUT_R2_KEY = "val_decoder_r2_rollout"
 

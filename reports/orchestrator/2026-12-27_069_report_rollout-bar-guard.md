@@ -75,7 +75,43 @@ no other case distinguishes them. **Nothing measured sits at 0.3** — D-65's cl
 0.1456 — which is why three documents carried the looser form without any result changing, and why a
 test at the boundary is the only thing that would ever have found it.
 
-## 4. What this does not claim
+## 4. VERIFY's note, which turned out to be load-bearing
+
+VERIFY 094 observed, without requiring a fix, that the floor and the bar now sit four lines apart
+with **opposite strictness, both correct**: the floor is `rank < floor` and `r2 < 0.5`, so an equal
+value **passes** (D-53(b) and D-56 read ">= 0.1 d", ">= 0.5"); the bar is `r2 <= 0.3`, so an equal
+value **fails** (D-64 branch (b)). My comment argued the bar's strictness at length and said nothing
+about the floor's being deliberately the other way — the configuration in which someone later
+normalises the two for consistency and moves a boundary a decision row fixed.
+
+**Checked rather than accepted, and it is worse than VERIFY framed it.** With all three floor
+comparisons flipped from `<` to `<=` — equal values now failing — `test_wm_selection_floor.py`,
+`test_rollout_bar.py` and `test_selection_rule.py` were **66 passed, zero failures**. The floor's
+boundary was pinned by nothing: the nearest test checks 12.7 (fails) and 12.9 (passes) against a
+floor of 12.8, and 0.49 against 0.5, so **the exact threshold was never evaluated on either limb**.
+Only the bar had a boundary test, which is mine from §3.
+
+So the note is taken as a fix: the comment gains a clause saying both forms are quoted from their own
+rows and that the comparisons must not be normalised, and three tests pin the floor's own boundary —
+`test_exactly_the_rank_floor_is_eligible`, `test_exactly_the_decoder_floor_is_eligible`,
+`test_exactly_the_target_rank_floor_is_eligible`. **49 passed** over the two files.
+
+Each of the four boundaries is now pinned by exactly one test, flipped one at a time:
+
+| comparison flipped alone | result |
+|---|---|
+| `rank <` → `<=` | 1 failed |
+| decoder `r2 <` → `<=` | 1 failed |
+| `target_rank <` → `<=` | 1 failed |
+| the bar `r2 <=` → `<` | 1 failed |
+| all three floor comparisons at once | 3 failed (was **66 passed** before these tests) |
+
+The general form, which is item 15 at a boundary: **a threshold whose exact value no test evaluates
+is a threshold whose strictness is undefended**, and two neighbouring thresholds with opposite
+strictness are an invitation to normalise. The register fixes the inequality, so the test has to sit
+on it.
+
+## 5. What this does not claim
 
 It does not re-rule anything. D-64's bar, D-53(b)'s two limbs and D-56's limb are unchanged, no floor
 moves, and `latent_floor_violations` returns exactly what it returned before — asserted by a test, not
