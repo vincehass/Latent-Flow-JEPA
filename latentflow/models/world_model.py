@@ -135,6 +135,30 @@ class WorldModelConfig:
     # still shape the latent, and E1/E2 still test whether the intervention block carries graph
     # structure. It changes a pre-registered equation, so it carries DEV-021.
     decode_rollout_eta: float = 0.0
+    # ORCHESTRATOR report 078, on Vincent's answer of 2026-12-27 ("yes I agree go ahead"). The
+    # reward is computed in LATENT space instead of measurement space:
+    #
+    #     log R_hat = -|| z_T_hat - sg[f_target(x*)] ||^2      instead of  -|| D z_T_hat - x* ||^2
+    #
+    # Default **False**, at which `log_reward` is bit-identical to `prop:endpoint`(c).
+    #
+    # Why it exists. F-14 measured that the rolled-out latent's effective rank is below the EMA
+    # target's in 47 of 49 runs and that the same decoder scores a median R^2 of 0.1807 on a real
+    # embedding against 0.0118 on the predicted one: the encoder builds a representation and the
+    # predictor destroys it, because nothing in eq. (wmloss) trains `D rollout(f(o_0), a)`. D-71
+    # pays for that composition with a third decoder term. **This removes the requirement instead**:
+    # with the target encoded once, the reward IS the end-point training term evaluated at the goal,
+    # the decoder leaves the planner's path entirely, and the gap F-4 names closes by construction.
+    # It is why published latent world models need no decoder.
+    #
+    # **What it does not do, and the draft must say so: it moves the decodability problem rather
+    # than removing it.** A latent distance is meaningful only if `f` separates measurements that
+    # differ; the decoder R^2 was the *evidence* for that, which is what D-53's floor is built on.
+    # So `val_decoder_r2` and the rank columns stay as diagnostics, and `prop:endpoint`(c) and
+    # `ex:bias` -- both stated in measurement space, with `tr(D Sigma D^T)` as the variance term --
+    # have to be restated. That makes it a paper-level change, which is why it carries DEV-024 and
+    # was Vincent's call rather than ORCHESTRATOR's.
+    latent_reward: bool = False
     vc_gamma: float = 1.0                   # search {0.1, 1, 10}
     vc_std_target: float = 1.0              # VICReg hinge target
     info_lambda: float = 0.1                # search {1e-3, 1e-2, 1e-1, 1}; prelim. 1e-1
@@ -459,6 +483,42 @@ class WorldModel(nn.Module):
         col_sq = (self.decoder.weight ** 2).sum(dim=0)          # (d,)
         return (sigma_diag * col_sq).sum(dim=-1)
 
+    def latent_variance_penalty(self, sigma_diag: torch.Tensor) -> torch.Tensor:
+        """`tr(Sigma)` -- `variance_penalty`'s sibling for `latent_reward`.
+
+        `prop:endpoint`(c) penalises `tr(D Sigma D^T)` because the error it bounds is measured
+        **after** the decoder. With the reward in latent space there is no `D` on the path, so the
+        same derivation gives `tr(Sigma)`: the identity in place of `D`. Written as its own method
+        rather than as a branch inside `variance_penalty`, because that method's name is a claim
+        about which trace it computes and `tests/test_world_model.py` checks it against a dense
+        `D @ diag(s) @ D.T`.
+        """
+        return sigma_diag.sum(dim=-1)
+
+    def reward_target(self, x_star: torch.Tensor) -> torch.Tensor:
+        """`sg[f_target(x*)]`, the goal embedding the latent reward compares against.
+
+        The **target** encoder, not the online one, for the same reason the end-point term uses it:
+        the reward has to be the training objective evaluated at the goal, and that term's right
+        argument is `sg[f_target(.)]`. Using `encode` would make the planner's reward a different
+        quantity from the loss it is meant to be, and the difference would be invisible at
+        convergence, which is the worst way for two things to differ.
+        """
+        if not self.cfg.latent_reward:
+            raise ValueError(
+                "reward_target is only defined under `latent_reward`; the measurement-space reward "
+                "compares `D z_T` with `x*` directly and needs no goal embedding.")
+        if self.cfg.measure_dim is not None:
+            raise ValueError(
+                f"`latent_reward` needs x* to be an OBSERVATION, because it encodes it, and this "
+                f"task sets measure_dim={self.cfg.measure_dim} with obs_dim={self.cfg.obs_dim}: x* "
+                f"is a measurement the encoder has never seen. It holds on GRN-500, where "
+                f"`GRNEndPointDataset.batch` sets `x_T = o_T` and measure_dim is left unset. On a "
+                f"task whose target is not an observation this needs a goal encoder of its own, "
+                f"which does not exist -- so the reward stays in measurement space there, and the "
+                f"paper says which reward produced which table.")
+        return self.target_encode(x_star)
+
     def log_reward(self, z_T: torch.Tensor, x_star: torch.Tensor, beta: float = 1.0,
                    sigma_diag: torch.Tensor | None = None,
                    mask: torch.Tensor | None = None) -> torch.Tensor:
@@ -476,6 +536,20 @@ class WorldModel(nn.Module):
         reward would differ from the true reward by construction. The masks live in
         `latentflow/utils/reward_mask.py`, each beside the line of the reward it mirrors.
         """
+        if self.cfg.latent_reward:
+            if mask is not None:
+                raise ValueError(
+                    "a reward mask cannot be applied under `latent_reward`. D-73's mask selects "
+                    "slots of the MEASUREMENT that the task scores, and a latent coordinate is not "
+                    "a measurement slot -- there is no correspondence to mask through. Masking the "
+                    "latent would silently score a different quantity. Either keep the "
+                    "measurement-space reward on a masked task, or give that task a goal encoder "
+                    "and a mask defined in latent space, which does not exist.")
+            err = z_T - self.reward_target(x_star)
+            log_r = -(err ** 2).sum(dim=-1)
+            if sigma_diag is not None:
+                log_r = log_r - self.latent_variance_penalty(sigma_diag)
+            return beta * log_r
         err = self.decode(z_T) - x_star
         if mask is not None:
             err = err * mask
