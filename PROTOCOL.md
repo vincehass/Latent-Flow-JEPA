@@ -241,8 +241,8 @@ items 1-7 and are cited by that number.
 
     **And it recurs at one address.** The third row of the table above is `D-56` cited for a ≥ 13 rank
     limb that is `D-53(b)`'s. DEV-021's fault is **at the same three rows and is not the same fault** —
-    it attributed to D-53 a limb that is D-70's (the rollout read-out, through instruction 022 §5.1) and
-    omitted D-53(b)'s rank limb and D-56's altogether. **Three rows rule four limbs, and both faults are
+    it attributed to D-53 a limb that is D-64's (the rollout read-out; instruction 022 §5.1 states no
+    number and D-70 only restates the bar) and omitted D-53(b)'s rank limb and D-56's altogether. **Three rows rule four limbs, and both faults are
     a misattribution among those three**, one day apart (instruction 054, 26 December; DEV-021, 27
     December), the second by the author of this item. The precise claim is the weaker and checkable one:
     not that the same confusion repeated, but that **a floor split across three rows is where paraphrase
@@ -326,7 +326,7 @@ items 1-7 and are cited by that number.
     **The failure this item names is that an early rule can be loosened in the writing, and reads as
     more rigorous than a late one rather than less.** DEV-021 fixed its rule before the runs, said so,
     and stated the floor as *"both limbs of D-53 — decoder R² ≥ 0.5 and rollout R² ≥ 0.3"*. There are
-    **four** limbs ruled by **four rows**: D-53(b) is *rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)* **and**
+    **four** limbs ruled by **three rows**: D-53(b) is *rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)* **and**
     *decoder R² ≥ 0.5*; **D-56** adds `val_target_effective_rank` ≥ 0.1·d; and the rollout bar is
     **D-64's** (instruction 023 §3, 16 December), not D-53's. So the pair substituted one limb for
     another and dropped two — **and the two dropped were the rank floors, which are the limbs that
@@ -340,8 +340,21 @@ items 1-7 and are cited by that number.
     *"whose rollout R² is of the **same order as its trained read-out**"*, which is the qualitative
     rule. The **0.3** is first fixed in **D-64**, whose branch (b) reads *"decoder R² ≥ 0.5 with
     rollout ≤ 0.3 ⇒ **not a pass**"*; D-65 then speaks of "the 0.3 bar" as already standing and
-    **D-70 restates it**. So the count in my own sentence was wrong in the direction that weakened it:
-    **four rows, not three**, which is more support for the claim and not less.
+    **D-70 restates it**. So the third row was **misidentified**, and the
+    identity is the whole of it: **the count was three before the correction and is three after.**
+
+    **That sentence is where this item failed on its own arity clause, in the form merged to main,
+    and the author of the clause is the one who required it** (VERIFY, report 093, correcting report
+    091). It read *"four rows, not three, which is more support for the claim and not less"*. Count
+    them against the rows named one line above: **D-53(b) rules two limbs** — the rank of `z_T` and
+    the decoder R², conjoined in its own cell — **D-56 one, D-64 one.** Three rows, four limbs, and
+    the opening sentence of this item said four of each. What was actually found was that my third
+    row was the *wrong* row, D-70 restating where D-64 rules; that was turned into a fourth row
+    existing. **The names were counted in place of the limbs, by the reviewer who had just corrected
+    the names** — and the error ran in the direction that made the item look better supported, which
+    is the clause three lines above this one. Item 18's own statement of the same floor kept the
+    count and carried the misattribution; main held both numbers at once, three lines apart, each
+    right about what the other had wrong.
 
     **And the restatement moved the boundary, which is this item in miniature.** D-64 puts the bar
     **strictly above** 0.3 — (a) *"lifts the rollout R² above 0.3"*, (b) *"≤ 0.3 ⇒ not a pass"*. D-70's
