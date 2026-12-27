@@ -194,6 +194,18 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
       means the code itself is unreadable. The floor is applied to the trained one, because a
       configuration should not be ruled ineligible for a failure that belongs to the predictor --
       that is what `val_end_point_relative` already ranks on.
+    * `source_effective_rank` -- the same metric on `f(o_0)`, the **online** encoder's output that
+      the rollout is started from. This is the one that makes the attribution clean, and it was
+      missing. `effective_rank` and `target_effective_rank` differ in two respects at once -- with
+      and without the rollout, *and* online encoder versus EMA target -- so a gap between them
+      cannot by itself be charged to the predictor. `source_effective_rank` and `effective_rank`
+      differ in exactly one respect, the rollout, through one encoder and one batch, so the drop
+      between them is the predictor's and nothing else's. Added after reading the 49
+      `method=world_model` records as a set: the rollout's rank is below the target's in **47 of
+      49**, median ratio 0.486, and the same decoder scores a median 0.1807 on a real embedding
+      against 0.0118 on the predicted latent. The instrumentation already named that pattern as
+      "the decoder is fine and the predictor cannot reach the right latent"; what no column could
+      settle was how much of the drop is the rollout, which is what ESC-016 now turns on.
     * `per_dim_std` -- the per-dimension standard deviation of `z_T`, summarised as min, median and
       max. Not part of the floor, but it is what shows *how* a collapse happened: a few live
       dimensions and the rest flat.
@@ -210,12 +222,18 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     was_training = model.training
     model.eval()
     zs, targets, x_hats, x_target_hats, xs = [], [], [], [], []
+    sources: list = []
     for i, batch in enumerate(data.iter_batches(batch_size, shuffle=False, drop_last=False,
                                                 **_measured(measurement))):
         if i >= n_batches:
             break
         b = batch.to(device)
-        z_hat = model.rollout(model.encode(b.o0), b.plan)
+        # `z0` is kept rather than inlined into `rollout`: `source_effective_rank` has to be the
+        # rank of the SAME tensor the rollout consumed, on the same batch, or the comparison the
+        # metric exists for is between two different populations.
+        z0 = model.encode(b.o0)
+        z_hat = model.rollout(z0, b.plan)
+        sources.append(z0.detach().cpu().numpy())
         zs.append(z_hat.detach().cpu().numpy())
         targets.append(model.prediction_target(b.oT).detach().cpu().numpy())
         x_hats.append(model.decode(z_hat).detach().cpu().numpy())
@@ -228,6 +246,7 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
         raise ValueError("latent_health saw no examples: the dataset passed to it is empty")
 
     z = np.concatenate(zs, axis=0)
+    z0_all = np.concatenate(sources, axis=0)
     y = np.concatenate(targets, axis=0)
     x_hat = np.concatenate(x_hats, axis=0)
     x_target_hat = np.concatenate(x_target_hats, axis=0)
@@ -245,6 +264,7 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     std = z.std(axis=0)
     return {"effective_rank": effective_rank(z),
             "target_effective_rank": effective_rank(y),
+            "source_effective_rank": effective_rank(z0_all),
             "decoder_r2": r2_of(x_target_hat),
             "decoder_r2_rollout": r2_of(x_hat),
             "latent_dim": int(z.shape[1]),
