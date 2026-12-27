@@ -82,6 +82,24 @@ the same breath it reports:
 | **S1** plain revert, re-run | **3 failed, 10 passed** | unchanged |
 | restored | **13 passed** | |
 
+**VERIFY's ruling on the predicate, and why no swap was made.** It measured a third option I had not
+named: attach the leaf to the **second** `encode` call, whatever argument it receives. That dominates
+identity on all three cases we had named — including the one where a `.clone()` alone, with the guard
+intact, no longer reds the suite. **It does not dominate in general**: any new `self.encode(...)` added
+*before* the `o_T` one makes call two the wrong call and the test goes red at zero with no bug present.
+**Identity is brittle to a transformed argument; ordinal is brittle to a reordered call.** Neither is
+the safe one, so the predicate stands and a loud blinding is preferred to a silent one.
+
+**What the test was missing was not a better predicate but a line telling the next reader which
+innocent edits turn it red** (VERIFY's words, and the right call: a red here arrives on a PR about a
+device move and whoever sees it goes looking for a bug in the guard). That sentence is now in the
+docstring, naming the three edits, saying the fix is the predicate rather than the guard, and recording
+that a **no-op** `.to()` is safe because `torch.Tensor.to` returns `self` when nothing changes.
+
+Checked rather than asserted, which is this PR's own subject: under the clone-only sabotage the
+assertion that fires is **`on_attached`**, with its own message — *"the spy never reached
+`encode(o_T)`: this test is not measuring anything"* — so the red says what it means on its face.
+
 ## 4. Two lint errors I introduced and fixed, in the cycle whose subject is exactly that
 
 My first version of `test_the_term_is_not_computed_at_zero` built its spy as a lambda inside the

@@ -140,6 +140,16 @@ def test_at_zero_the_term_is_in_no_graph():
     went 2 failed, 11 passed; the other two tests still fired). That is the unselected-lint-rule fault
     in a test — **the instrument reporting nothing because it never ran.** The positive leg at
     `eta = 1.0` fails under that same sabotage, because nothing is attached there either.
+
+    **If this test is red, read this line before looking for a bug in the guard.** A `.clone()`, a
+    `.to()` to a *different* dtype or device, or any other new object at the `encode(batch["oT"])`
+    call site turns it red **while the code is correct** — the spy stops recognising its argument, so
+    `on_attached` fails first and says so. **The fix is then the predicate here, not the guard.** (A
+    no-op `.to()` is safe: `torch.Tensor.to` returns `self` when nothing changes, so
+    `x.to(x.dtype) is x`.) The predicate was chosen with that cost in mind: keying on the **second**
+    `encode` call instead survives a transformed argument but breaks on a *reordered* one — any new
+    `self.encode(...)` ahead of the `o_T` one — so neither predicate is the safe one, and a loud
+    blinding was preferred to a silent one (ORCHESTRATOR report 062 §3a, VERIFY report 087 §2.1).
     """
     off_grad, off_attached = _leaf_grad_through_the_oT_encode(0.0)
     on_grad, on_attached = _leaf_grad_through_the_oT_encode(1.0)
