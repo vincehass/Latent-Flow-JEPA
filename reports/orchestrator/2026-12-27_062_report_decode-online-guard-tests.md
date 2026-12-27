@@ -64,13 +64,27 @@ a second statement. Rebound as default arguments; **`ruff check` passes on the f
 
 Reporting it because of where it lands: report 061 §5 had just recorded that `ruff` is configured and
 invoked nowhere, and the next thing I did was add two violations to a test file. **A rule with no
-mechanism is not a rule you remember having read an hour ago.** I am still not building a lint gate
-three weeks from the deadline; I am running `ruff check` on the files I touch, which costs nothing.
+mechanism is not a rule you remember having read an hour ago.**
+
+**The practice I stated here was itself wrong, corrected on #74** (VERIFY measured it): "run
+`ruff check` on the files I touch" **would not have caught a long line**, which is the one thing it
+would most plausibly be expected to catch. `[tool.ruff]` sets `line-length = 110` and **no `select`**,
+so the default rule set applies and **E501 is not in it** — `ruff check` on `world_model.py` returned
+*All checks passed* with the 130-character line still present. The practice is
+**`ruff check --select E501`**, or a direct length measurement; plain `ruff check` catches the B023
+class and nothing about width. Both commands were run on this file: **13 passed, All checks passed,
+and no line over 110.**
+
+I am still not building a lint gate three weeks from the deadline. The two counts are also **disjoint,
+not nested** — 19 under the default rules with zero E501, 10 more when E501 is asked for, **29 in
+all** — which report 061 §5 now states and which my first version of that figure got wrong in the
+direction that understated it.
 
 ## 5. Checks
 
 - `tests/test_decode_online.py` → **13 passed** (was 12; one test became three).
 - With `test_vc_gamma_zero` + `test_world_model` + `test_configs` → **121 passed**.
-- `ruff check tests/test_decode_online.py` → **All checks passed**.
+- `ruff check tests/test_decode_online.py` → **All checks passed**; `--select E501` likewise, and
+  no line in the file over 110, measured directly (see §4 — plain `ruff check` cannot see width).
 - Branch is cut from `main` and touches one test file, so it is additive to #74, which touches
   `world_model.py` comments only.
