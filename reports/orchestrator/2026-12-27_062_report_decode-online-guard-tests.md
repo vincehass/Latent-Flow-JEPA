@@ -54,6 +54,34 @@ the worse half, and I had found only the other one.
 | **S2** computed unconditionally, added conditionally — the half-fix, bit-identical and still paying the backward pass | **1 failed, 12 passed** | the call-recording test alone, as on #70/#72 |
 | restored | **13 passed** | |
 
+## 3a. Required fix — the graph test had no positive control
+
+VERIFY's finding on this PR, and it is the hole in the one test written to be the only observable that
+separates the two forms. `spy` attached the leaf on `o is b["oT"]`, a tensor **identity** check, so
+**the negative leg alone cannot tell "the leaf is unused" from "the leaf was never attached".** Any
+commit that writes `self.encode(batch["oT"].clone())` at the call site defeats it silently.
+
+Reproduced before fixing. With the guard reverted **and** a `.clone()` added, the file went **2 failed,
+11 passed** with `test_at_zero_the_term_is_in_no_graph` **passing while the term was in the graph**.
+The other two tests still fired, so the suite was not blind — but the instrument was. **That is the
+unselected-lint-rule fault in a test**, which is §4's subject arriving in the same PR: the check
+reporting nothing because it never ran.
+
+VERIFY also recorded that its first attempt used `.to(dtype)` and the test **failed correctly**,
+because `.to` returns `self` when nothing changes — confirmed here: `x.to(x.dtype) is x` is `True`,
+`x.to(torch.float64) is x` is `False`. So the hole is narrower than it first looks and real.
+
+**The fix is a second leg at `eta = 1.0` asserting the grad is not `None`**, plus an explicit assertion
+that the spy was reached at all. Both legs now run in one test, so the instrument proves itself live in
+the same breath it reports:
+
+| | | |
+|---|---|---|
+| **S3** guard reverted **and** the call site clones | **3 failed, 10 passed** | was 2 failed with the graph test passing |
+| **S4** clone alone, **guard intact, no bug in the code** | **1 failed, 12 passed** | the graph test announces it has stopped measuring instead of passing — the behaviour the control exists for |
+| **S1** plain revert, re-run | **3 failed, 10 passed** | unchanged |
+| restored | **13 passed** | |
+
 ## 4. Two lint errors I introduced and fixed, in the cycle whose subject is exactly that
 
 My first version of `test_the_term_is_not_computed_at_zero` built its spy as a lambda inside the

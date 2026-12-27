@@ -98,30 +98,57 @@ def test_the_term_is_not_computed_at_zero():
         assert len(seen) == expected, f"eta={eta}: {len(seen)} encode call(s), expected {expected}"
 
 
+def _leaf_grad_through_the_oT_encode(eta: float):
+    """Run `loss` with a zero tensor welded onto `encode(o_T)` and return autograd's verdict on it.
+
+    A zero tensor leaves every value untouched and the graph edge intact, so the leaf comes back
+    **unused** exactly when the online decoder term is out of the graph.
+    """
+    b = _batch()
+    m = _model(0, decode_online_eta=eta)
+    leaf = torch.zeros(_cfg().dim_static + _cfg().dim_int, requires_grad=True)
+    real = type(m).encode
+    attached = []
+
+    def spy(self, o, _leaf=leaf, _real=real, _seen=attached, _oT=b["oT"]):
+        out = _real(self, o)
+        if o is _oT:
+            _seen.append(True)
+            return out + _leaf
+        return out
+
+    with mock.patch.object(type(m), "encode", autospec=True, side_effect=spy):
+        total, _ = m.loss(b)
+
+    assert total.requires_grad, "the rest of the objective must still carry a graph"
+    return torch.autograd.grad(total, leaf, allow_unused=True)[0], bool(attached)
+
+
 def test_at_zero_the_term_is_in_no_graph():
     """The reason the guard exists, measured the way `test_vc_gamma_zero.py` measures it.
 
     `0.0 * term` has the same **value** as an excluded term, so no comparison of losses or gradients
     can separate them — the old `test_at_zero_the_gradients_are_bit_identical_too` compared one
     configuration with itself and passed with the guard reverted. **Graph membership** is the only
-    observable: a zero tensor added to `encode(o_T)` leaves the value untouched and the edge intact,
-    so autograd reports the leaf **unused** exactly when the term is out of the graph. Reverted to
-    `total + eta * decode_online`, this returns a zero tensor rather than `None`.
+    observable.
+
+    **Both legs, and the second is the point** (required by VERIFY's review of PR #75). The negative
+    leg alone cannot tell *"the leaf is unused"* from *"the leaf was never attached"*, and the spy
+    attaches on `o is b["oT"]`, a tensor **identity** check — so the next commit to write
+    `self.encode(batch["oT"].clone())` at the call site defeats it silently. Measured: with the guard
+    reverted **and** a `.clone()` added, this test **passed while the term was in the graph** (the file
+    went 2 failed, 11 passed; the other two tests still fired). That is the unselected-lint-rule fault
+    in a test — **the instrument reporting nothing because it never ran.** The positive leg at
+    `eta = 1.0` fails under that same sabotage, because nothing is attached there either.
     """
-    b = _batch()
-    m = _model(0, decode_online_eta=0.0)
-    leaf = torch.zeros(_cfg().dim_static + _cfg().dim_int, requires_grad=True)
-    real = type(m).encode
+    off_grad, off_attached = _leaf_grad_through_the_oT_encode(0.0)
+    on_grad, on_attached = _leaf_grad_through_the_oT_encode(1.0)
 
-    def spy(self, o):
-        out = real(self, o)
-        return out + leaf if o is b["oT"] else out
-
-    with mock.patch.object(type(m), "encode", autospec=True, side_effect=spy):
-        total, _ = m.loss(b)
-
-    assert total.requires_grad, "the rest of the objective must still carry a graph"
-    assert torch.autograd.grad(total, leaf, allow_unused=True)[0] is None, (
+    assert on_attached, "the spy never reached `encode(o_T)`: this test is not measuring anything"
+    assert on_grad is not None, (
+        "at eta = 1.0 the term must be in the graph — if it is not, the negative leg below is vacuous")
+    assert not off_attached, "at eta = 0.0 `encode(o_T)` should not be called at all"
+    assert off_grad is None, (
         "the online decoder term is an ancestor of the total at decode_online_eta = 0.0")
 
 
