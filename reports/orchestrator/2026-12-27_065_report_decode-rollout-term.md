@@ -140,7 +140,43 @@ Worth recording as the general form: the useful regression test is the one stand
 **previous** mistake happened, and it does not need to be about the thing you are building. This one
 is about a class of mistake, and the class recurred on its next member.
 
-## 6. Registers
+## 6. The CI failure, which was mine and is the same lesson as #70's
+
+CI went red on `tests/test_task_dims.py`, two tests, both on the same assertion:
+`GRN500_KWARGS` **pins the literal `world_model_kwargs` dict** and a new field changes it.
+
+**I picked the suite selection by what the loss function touches and missed the file that pins the
+configuration dict** — which is exactly report 057's lesson, *choose neighbours by what the diff
+touches, including the tests of the files it touches*, and I had written that sentence myself. This
+time I enumerated instead of guessing: every test naming a loss coefficient, and every test that
+reads a method config or builds a `WorldModelConfig` — 17 and 32 files. **One pinned the dict.**
+
+**Whether moving the pin is safe, which is the part worth checking rather than just making green.**
+The test's docstring says the dict *is* the world-model cache key, and that moving it means "every
+cached model misses, every `wm_cache.hit` in a committed record becomes unreproducible". Read
+literally that forbids this change. It does not, and the reason is in the key itself:
+`world_model_spec` puts **`git_state_at_import()`** in the spec (`wm_cache.py:95`), so **every commit
+already invalidates the whole cache**, and a committed record is replayed by checking out the sha it
+names — at which `decode_rollout_eta` does not exist. The exposure the docstring guards is a dict
+that moves **at the same commit**: a refactor advertised as behaviour-neutral that silently changes
+the key. A deliberate field, added with a commit and gated off by default, is a cache miss on work
+not yet done, which `wm_cache.py`'s own header calls a cost in time and never in correctness.
+
+So the pin's job is to make such an addition **declare itself by failing**, which it did. The
+docstring now says that, names both deliberate movements (`decode_online_eta` under D-64 and this one
+under D-71), and asks for the decision to be named in the same commit as the field.
+
+**One test added rather than only repaired.** `tests/test_probe_overrides.py` proves
+`world_model.decode_online_eta` survives the override guard, and §7's six runs are
+`world_model.decode_rollout_eta=1.0` and `=10.0` — **a guard is not known to cover a key it has never
+been given** (item 16). The new case asserts both values reach `cfg` and neither appears in the
+sampled configuration. Without it, the probe's launch command rests on a sibling.
+
+Re-run after the fix: **134 passed** on `test_task_dims + test_probe_overrides + test_ceiling_split +
+test_configs + test_decode_rollout`; **277 passed, 6 skipped** on the cache, inheritance, tuning,
+selection and table group; **194 passed** on the model and baseline group.
+
+## 7. Registers
 
 `docs/DEVIATIONS.md` gains **DEV-021**, approved by me on the card's warrant for the **probe only**,
 with §3's rule in it. `docs/DECISIONS.md` **D-71** moves from conditional to activated, keeping its
@@ -148,7 +184,7 @@ original conditional wording in place beneath rather than overwriting it, becaus
 reports 041 and 063 cite it. DECISIONS 81 rows / 0 malformed, `PAPER_TODO` 78 / 0, counted by
 splitting on unescaped pipes only.
 
-## 7. What BUILD does next
+## 8. What BUILD does next
 
 Six runs: configurations 7, 16, 19 (seeds 107, 116, 119) × `decode_rollout_eta ∈ {1, 10}`, full
 budget, on top of the incumbent `vc_gamma = 10.0` and the EMA each configuration already carries.
@@ -156,6 +192,6 @@ At GRN-500's measured 23.628 s per 1,000 steps that is 7.88 M1-minutes a run, **
 overhead. The η = 0 control needs no new run: the existing records at those three configurations are
 it.
 
-## 8. Escalations
+## 9. Escalations
 
 None. ESC-016 stays open until the probe is read.

@@ -106,6 +106,21 @@ def test_a_key_outside_the_sampled_configuration_still_reaches_the_run():
     assert cfg["world_model"]["decode_online_eta"] == 1.0
 
 
+def test_the_rollout_decoder_eta_can_be_set_from_the_command_line():
+    """Report 065 §7's six probe runs are `world_model.decode_rollout_eta=1.0` and `=10.0`.
+
+    The sibling above covers D-64's term and those runs were correct, but a guard is not known to
+    cover a key it has never been given (`PROTOCOL.md` item 16). D-71's field is new, in no search
+    space, and the probe cannot be launched at all if the override is refused — which is the failure
+    `test_configs.py`'s declaration check caught one layer down, at argument parsing.
+    """
+    for eta in ("1.0", "10.0"):
+        cfg, chosen, _ = resolved(config_index=7,
+                                  overrides=[f"world_model.decode_rollout_eta={eta}"])
+        assert "world_model.decode_rollout_eta" not in chosen
+        assert cfg["world_model"]["decode_rollout_eta"] == float(eta)
+
+
 def test_the_refusal_names_every_offending_key_not_just_the_first():
     with pytest.raises(SystemExit) as exc:
         resolved(config_index=7,

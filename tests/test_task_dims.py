@@ -8,6 +8,20 @@ unreproducible, and the planner-sweep guard in `run.py` fires for the wrong reas
 
 So `test_grn500_s_world_model_kwargs_have_not_moved` pins the literal dict, captured from the
 working tree before `latentflow/utils/task_dims.py` existed.
+
+**What the pin forbids, stated because the dict has now moved twice and the sentence above reads as
+forbidding it outright.** The danger is a dict that changes *at the same commit* — a refactor
+advertised as behaviour-neutral that silently alters the key, so a run at that commit misses a
+checkpoint it should hit and a committed record's `wm_cache.hit` cannot be reproduced **from its own
+sha**. A field added **deliberately**, with a commit, is a different thing: `world_model_spec`
+already puts `git_state_at_import()` in the key (`wm_cache.py:95`), so **every commit invalidates the
+whole cache anyway**, and a committed record is replayed by checking out the sha it names, at which
+the new field does not exist. The cost is a cache miss on work not yet done, which `wm_cache.py`'s
+own header calls a cost in time and never in correctness.
+
+So the pin's job is to make such an addition **declare itself** by failing here. Twice so far, both
+deliberate, both gated off by default: `decode_online_eta` (D-64) and `decode_rollout_eta` (D-71,
+report 065). Update the literal in the same commit as the field, and say which decision added it.
 """
 from __future__ import annotations
 
@@ -24,6 +38,7 @@ ROOT_CONFIGS = ("configs/base.yaml", "configs/methods/world_model.yaml")
 GRN500_KWARGS = {
     "action_sizes": (501,),
     "decode_online_eta": 0.0,
+    "decode_rollout_eta": 0.0,
     "decoder_weight_eta": 1.0,
     "dim_int": 64,
     "dim_static": 64,
