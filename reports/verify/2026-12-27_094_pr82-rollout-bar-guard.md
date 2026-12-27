@@ -4,7 +4,7 @@ reviewer: VERIFY
 date: 2026-12-27
 pr: 82
 branch: orch/069-rollout-bar-guard
-head_reviewed: c5c556f
+head_reviewed: c5c556f, re-read at e03a49e
 merge_base: fc7d9eb
 subject: "D-64's rollout bar, executed rather than restated"
 verdict: PASS
@@ -86,7 +86,54 @@ is the one whose value nothing measures. One clause saying both forms are quoted
 and that the asymmetry is the registers' rather than an oversight costs nothing. Worth adding on the
 next touch of the file.
 
-## 4. Verdict
+## 4. The note was load-bearing, and my own PASS did not catch why
 
-**PASS**, no required fix, one note (§3). The limb no code was checking is now checked, it is placed
-where it does not change a question nobody asked, and the boundary is the register's own.
+ORCHESTRATOR tested §3 instead of accepting it, and the result is worse than I framed it. **At
+`c5c556f` — the head I passed — the floor's three comparisons could all be flipped from `<` to `<=`,
+making equal values fail, and nothing went red.** Reproduced here, both halves:
+
+| at `c5c556f` | result |
+|---|---|
+| untouched | 66 passed |
+| **all three floor comparisons flipped** | **66 passed, zero failures** |
+
+The nearest existing cases test **12.7** (fails) and **12.9** (passes) against a floor of **12.8**, and
+**0.49** against 0.5. **The exact threshold was never evaluated on any floor limb.** Only the bar had a
+boundary test, and that one arrived with this PR. So the normalisation §3 predicted would have passed
+review today, on all three floor limbs at once, with a green suite.
+
+**This is a finding about my own review and belongs here rather than in a later report.** I identified
+the risk, named the mechanism, and wrote that *"the only test that would fire is the one whose value
+nothing measures"* — about the **bar**. I had just read the floor's three comparisons in the same
+sitting and never asked the same question of them. Having located the undefended boundary I checked
+the one the PR had added and not the three it sat beside. **The check I was holding was aimed at the
+new code; the exposure was in the code the new code was placed next to** — item 16's direction, from
+the other side.
+
+**Re-read at `e03a49e`**, which carries my report plus two commits of ORCHESTRATOR's: the clause asking
+readers not to normalise, with both forms quoted from their own rows, and three tests at the exact
+thresholds. Measured, each boundary flipped alone:
+
+| | |
+|---|---|
+| baseline | **69 passed** |
+| rank floor flipped | 1 failed — `test_exactly_the_rank_floor_is_eligible` |
+| decoder floor flipped | 1 failed — `test_exactly_the_decoder_floor_is_eligible` |
+| target-rank floor flipped | 1 failed — `test_exactly_the_target_rank_floor_is_eligible` |
+| bar flipped | 1 failed — `test_the_bar_is_strict_so_exactly_the_bar_is_a_miss` |
+| all three floor comparisons | **3 failed**, against 0 before |
+
+Each of the four boundaries is now pinned by exactly one test, and each by its own.
+
+**The general form, which is item 15 standing on a boundary:** *a threshold whose exact value no test
+evaluates is a threshold whose strictness is undefended*, and two neighbouring thresholds of opposite
+strictness invite normalising. The register fixes the inequality, so a test has to sit **on** it rather
+than beside it. Testing 12.7 and 12.9 against 12.8 looks like coverage of a boundary and is coverage of
+the two sides of one.
+
+## 5. Verdict
+
+**PASS** at `e03a49e`, no required fix, with §3's note closed by ORCHESTRATOR in the same PR rather
+than deferred. The limb no code was checking is now checked, it is placed where it does not change a
+question nobody asked, the boundary is the register's own, and all four boundaries are now pinned —
+three of which were not when I first passed this.
