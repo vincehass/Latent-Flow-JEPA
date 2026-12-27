@@ -64,6 +64,18 @@ because `log_reward_per_gene` is 0.0 in all seventy**, so that field is the raw 
 is a squared distance in latent space and this square root silently stops being a distance in the
 block's units at all. Anyone recomputing it on later records checks both flags first.
 
+**And a correction on my own verification of that claim, which is this cycle's own fault committed
+once more.** The commit that first wrote this paragraph said the flag had been "verified here, the
+field has one distinct value". **The glob it ran matched nothing** — this branch was cut from main
+before #93 landed E9's records, so the check reported agreement over an empty set. The claim is
+nevertheless true: re-run after merging main, `log_reward_per_gene` has exactly one distinct value,
+**0.0**, over all **70** records, and the only `distance` keys present are
+`cem_best_elite_symmetry_distance` and `cem_mean_symmetry_distance`, so there is indeed no end-state
+distance field. **A check over an empty population returns the answer you wanted and cannot fail** —
+the same shape as the zero counts of report 068 and the lint rule nobody selected, and the reason it
+is corrected in place rather than quietly re-verified is that the earlier commit message is on main's
+history whatever this paragraph says.
+
 **"No arm separates from doing nothing" is a fact about these seventy records and not about the
 method** (VERIFY's correction on its own #93 finding, carried here because this report repeats the
 observation). Section 5's diagnosis is why: the planner was trained on data whose modal episode does
