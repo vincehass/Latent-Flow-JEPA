@@ -340,8 +340,13 @@ def test_every_field_the_model_reads_is_declared_or_on_the_known_list(path):
     changed the rollout while being refused from the command line, with the test green. The gap is
     the test's SCOPE being narrower than its name, which is the fault it was written to catch.
 
-    New gaps fail here. The five pre-existing ones are on `KNOWN_UNDECLARED` with the cache-key
-    reason at its definition, because closing them is a decision with M1 time attached.
+    New gaps fail here. **`KNOWN_UNDECLARED` is now empty** -- report 077 declared the three it held
+    (`partition`, `vc_std_target`, `info_sigma`) in all eleven method files at the values they
+    already resolved to, so there is no standing exemption and
+    `test_the_known_undeclared_list_is_minimal` keeps it that way. The sentence this replaces said
+    *five* pre-existing gaps were on the list; it was written when the list held three and left
+    standing when report 077 emptied it, so it contradicted the definition six lines above in both
+    the count and the fact. Caught while merging main into this branch after #89 squashed.
     """
     if "world_model" not in load(path):
         pytest.skip(f"{path.name} declares no world model block")
