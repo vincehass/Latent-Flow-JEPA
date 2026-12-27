@@ -83,3 +83,34 @@ Four sabotages, each asserted to have landed before running: `partition` undecla
 halved **2**, the arm's planner budget changed **1**. The width and budget sabotages are the reason
 the difference is asserted as an exact set rather than as `partition is False`, which would pass for
 both.
+
+## 6. VERIFY's required fix: the arm was in the configs and in no register
+
+Counted before fixing, each of the seven registers separately: `lf_no_partition` occurs **zero**
+times in `docs/DEVIATIONS.md`, `docs/DECISIONS.md`, `docs/FINDINGS.md`, `ESCALATIONS.md`,
+`PROTOCOL.md`, `STATUS.md` and `docs/PAPER_TODO.md`. Meanwhile **DEV-008 states that "for each (task,
+seed) the five LF methods share one world model"**, and `configs/methods/` now holds a sixth file
+matching `lf_*` that by construction cannot — with the exception living **only in a test docstring
+and an exclusion by name**.
+
+**VERIFY's framing is the one to keep: this is DEV-020 inverted.** There, a register condition was
+enforced by nothing, which is why `one_device` had to be written. Here, a register rule has a
+code-level exception **the register does not know about**. The two are the same gap read from
+opposite ends, and the second is the easier one to leave open, because the code is correct and the
+tests pass.
+
+Closed as **DEV-023**, with the "not an amendment to DEV-008" scope written in: the five LF methods
+still share one world model and this arm is outside that set. `test_configs.py`'s docstring now
+points at the entry rather than standing in for it.
+
+**And the second half, which I would have missed: the caption fact.** `PAPER_TODO` row **78** —
+*the no-partition row's world model is its own phase-1 selection, not the shared one.* A reader
+comparing it with the Full row otherwise takes the difference to be one component, when it is one
+component **and** a different selection. Paper-visible, and written down nowhere.
+
+**VERIFY was exact where I would have overstated:** `PAPER_TODO` row 34's sentence **survives**,
+because it is scoped to `tab:grn`'s rows and `lf_no_partition` is not among them — it sits in
+`tab:cipe`, `tab:ablation` and `tab:perturbseq`. A looser review would have flagged row 34 too, and
+rewriting a sentence that was already right is its own fault.
+
+78 rows, every row at five cells on unescaped pipes.

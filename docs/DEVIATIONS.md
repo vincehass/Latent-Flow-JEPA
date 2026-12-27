@@ -1001,3 +1001,41 @@ outright, and the probe could not be launched at all.
 **If an arm clears the floor**, the draft says plainly that the published architecture did not and
 this one did, with the rank measurements beside it; **if none does**, F-14 and F-15 stand as findings
 and the contraction goes in the limitations as a diagnosis that was acted on and did not resolve it.
+
+## DEV-023 — a sixth LF method config, which by construction cannot share DEV-008's one world model
+
+**Status:** Approved by: **ORCHESTRATOR, 2026-12-27**. Raised by VERIFY as the required fix on PR #90;
+the arm itself is report 077, the finding behind it F-16.
+
+**What departs.** DEV-008 states that "for each (task, seed) the five LF methods share **one** world
+model", tuned once in `configs/methods/world_model.yaml` with each method's own sweep varying its
+**planner** block alone. `configs/methods/` now holds a **sixth** file matching `lf_*`,
+`lf_no_partition.yaml`, and it cannot share that world model: `world_model.partition: false` is the
+one thing it changes, and the partition is a world-model field.
+
+**Why the file exists rather than an override.** `tab:cipe`, `tab:ablation` and `tab:perturbseq` each
+carry a `Row(..., "lf_no_partition")`, and `scripts/prediction_verdicts.py` wires
+`cipe_no_partition` to that key as an input to **P2** — one of the seven pre-registered predictions.
+Nothing produced it. An override cannot: `refuse_hand_typed_world_model_overrides` refuses
+`world_model.*` on a **planner** sweep because phase 1 is fixed by `selected.json`, and `tab:cipe`'s
+cell is a planner metric. **The question is never whether a field can be set, it is whether the sweep
+that produces the model a table reads can select it** (VERIFY, on #90).
+
+**What this entry is for, and it is the fault it was written to close.** The exception lived **only in
+a test docstring and an exclusion by name** in `tests/test_configs.py`. **That is DEV-020 inverted**:
+there a register condition was enforced by nothing; here a register rule has a code-level exception
+the register does not know about. DEV-008 is also the entry already corrected once, on 17 December,
+because a paper sentence points at it.
+
+**Scope, stated exactly rather than overstated.** `docs/PAPER_TODO.md` row 34's sentence **survives**:
+it is scoped to `tab:grn`'s rows and `lf_no_partition` is not among them. What was missing is this
+entry and the caption fact, which is now row 78.
+
+**What it does not change.** The five LF methods of DEV-008 still share one world model; this arm is
+outside that set, not an amendment to it. Equal treatment holds within the comparison `tab:grn` makes.
+`tests/test_configs.py::test_the_no_partition_arm_differs_from_the_shared_block_in_exactly_one_field`
+fixes what may differ, as an exact set, so the exclusion is a carve-out and not a hole.
+
+**Not run.** The arm needs its own phase-1 selection whose search space contains `partition: false`;
+that is compute nobody has approved, so `tab:cipe`'s row and P2's input stay `\TBD` — as a missing
+**run** rather than a missing **arm**.

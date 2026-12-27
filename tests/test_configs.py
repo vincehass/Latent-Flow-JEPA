@@ -25,6 +25,10 @@ def test_every_lf_method_shares_one_world_model_block():
     """The LF variants are "single-component substitutions" (main.tex, Methods): only the planner
     differs, so an edit to one method's encoder or lambda would make the comparison meaningless.
 
+    **The exception is DEV-023, not this docstring.** It was recorded here alone until VERIFY's
+    required fix on PR #90: a register rule with a code-level exception the register does not know
+    about, which is DEV-020 inverted. Read the entry, not this paragraph.
+
     **`lf_no_partition` is excluded, and the exclusion is the arm's whole content.** It is
     `tab:cipe`'s "No partition (same d)" row and P2's `cipe_no_partition` input: a row that exists
     precisely to change one world-model field, so it cannot share the block by definition, and it
