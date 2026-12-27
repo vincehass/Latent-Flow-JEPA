@@ -73,7 +73,38 @@ applying to §3. The sentence now makes the weaker, checkable claim: **a floor s
 is where paraphrase reliably goes wrong**, so a conjunction's limbs are counted and attributed one by
 one.
 
-## 5. Checks
+## 5. The item's own attribution was wrong — VERIFY's required fix, and it strengthens the item
+
+The paragraph naming the four limbs said the rollout bar was **D-70's, through instruction 022 §5.1**.
+Both halves are one row out, checked against the files:
+
+- **Instruction 022 §5.1 states no number.** Verbatim: *"Only a full-budget configuration that clears
+  the decoder floor **and** whose rollout R² is of the same order as its trained read-out counts as
+  eligible."* That is the qualitative rule, which DEV-021 cites correctly elsewhere.
+- **The 0.3 is first fixed in D-64** (instruction 023 §3, 16 December), branch (b): *"decoder R² ≥ 0.5
+  with rollout ≤ 0.3 ⇒ not a pass"*. D-65 then calls it "the 0.3 bar" as already standing, and
+  **D-70 restates it**.
+
+So **four rows rule four limbs**, not three. My own count was wrong in the direction that weakened my
+own claim — "a floor split across three rows is where paraphrase reliably goes wrong" reads *better*
+at four, and the arity clause reads better against four.
+
+**A third thing neither of us named, found while checking the two: the restatement moved the
+boundary.** D-64 puts the bar **strictly above** 0.3 — (a) *"lifts the rollout R² above 0.3"*, (b)
+*"≤ 0.3 ⇒ not a pass"*. **D-70 restates it as "≥ 0.3"**, and DEV-021 took the non-strict form from
+D-70 rather than from D-64. Nothing turns on it at any measurement we have, **and that is exactly
+why it survived**: a restatement drifted by one inequality, a second document quoted the restatement,
+and the drift never changed an answer, so nothing ever pushed back. Item 20 now carries it, and the
+sentence it earns is plainer than the one I would have written: **quote the row that rules, not the
+row that repeats.**
+
+**No elegance claimed about where this was found.** It is item 18's fault inside the item naming
+item 18's fault, found the way VERIFY found the first three — by opening D-70 instead of reading it.
+Item 16 bit item 18 while 18 was being written and has now bitten 20. VERIFY's observation, which is
+the one worth keeping: twice in three items says something about **writing an item from its instance
+rather than from the rows**. The instance is vivid and to hand; the rows have to be opened.
+
+## 6. Checks
 
 Structural invariants, as on every edit since #69: item numbers read **1, 8–20** in order, **nine
 `##` headings and one `###`**. The `### Review lessons` subheading range moved to **(items 8-20)** in
@@ -81,6 +112,6 @@ the same commit, per report 081's note, which this is the second exercise of.
 
 No source file is touched, so no suite is owed; `PROTOCOL.md` is read by no test.
 
-## 6. Escalations
+## 7. Escalations
 
 None.

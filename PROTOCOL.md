@@ -326,13 +326,29 @@ items 1-7 and are cited by that number.
     **The failure this item names is that an early rule can be loosened in the writing, and reads as
     more rigorous than a late one rather than less.** DEV-021 fixed its rule before the runs, said so,
     and stated the floor as *"both limbs of D-53 — decoder R² ≥ 0.5 and rollout R² ≥ 0.3"*. There are
-    **four** limbs: D-53(b) is *rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)* **and** *decoder R² ≥ 0.5*;
-    **D-56** adds `val_target_effective_rank` ≥ 0.1·d; and **rollout R² ≥ 0.3 is not D-53's at all**,
-    it is D-70's pre-committed reading through instruction 022 §5.1. So the pair substituted one limb
-    for another and dropped two — **and the two dropped were the rank floors, which are the limbs that
+    **four** limbs ruled by **four rows**: D-53(b) is *rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)* **and**
+    *decoder R² ≥ 0.5*; **D-56** adds `val_target_effective_rank` ≥ 0.1·d; and the rollout bar is
+    **D-64's** (instruction 023 §3, 16 December), not D-53's. So the pair substituted one limb for
+    another and dropped two — **and the two dropped were the rank floors, which are the limbs that
     detect the collapse the escalation exists to resolve.** Over the three configurations the probe
     runs on, `val_effective_rank` is below 13 in 18 of 30 records: the rule as written would have
     admitted a model on a **rank-1.04** latent.
+
+    **The first draft of this very paragraph got that attribution wrong, one row out in both halves,
+    and the correction makes the item stronger rather than weaker** (VERIFY's required fix). It said
+    the bar was *D-70's, through instruction 022 §5.1*. **§5.1 states no number at all** — verbatim,
+    *"whose rollout R² is of the **same order as its trained read-out**"*, which is the qualitative
+    rule. The **0.3** is first fixed in **D-64**, whose branch (b) reads *"decoder R² ≥ 0.5 with
+    rollout ≤ 0.3 ⇒ **not a pass**"*; D-65 then speaks of "the 0.3 bar" as already standing and
+    **D-70 restates it**. So the count in my own sentence was wrong in the direction that weakened it:
+    **four rows, not three**, which is more support for the claim and not less.
+
+    **And the restatement moved the boundary, which is this item in miniature.** D-64 puts the bar
+    **strictly above** 0.3 — (a) *"lifts the rollout R² above 0.3"*, (b) *"≤ 0.3 ⇒ not a pass"*. D-70's
+    restatement reads **"≥ 0.3"**, and DEV-021 inherited the non-strict form from D-70 rather than
+    from D-64. Nothing turns on it at these measurements, and that is the point: **a restatement
+    drifted by one inequality, a second document quoted the restatement, and the drift was invisible
+    because it never changed an answer.** Quote the row that rules, not the row that repeats.
 
     **The teeth, so this is not a maxim.** When a rule is fixed before the runs:
 
