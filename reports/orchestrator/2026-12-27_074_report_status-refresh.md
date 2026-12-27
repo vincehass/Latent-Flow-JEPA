@@ -58,3 +58,28 @@ matters most.
 
 Draft gate clean. No `.tex`, `.pdf`, `.bib`, `.cls`, `.sty` or `paper/` path in the diff; no path, user
 name, project id or allocation name appears in either file.
+
+## 6. VERIFY's required fix: the counterexample that is one grep away
+
+VERIFY measured eval-seed coverage over every record and the new second path holds — the seven
+baseline families that are actual table rows hold **none** of the ten eval seeds. But **outside
+`_smoke` three (task, method) pairs do hold all ten**, and the third is `GRN-500/greedy_oracle` at
+**n = 1,000**: the largest method in `results/`, the 1,001 that dominates report 092's top-level
+`method` count. **A reader auditing "no baseline family has ten eval seeds" finds it immediately and
+concludes the line is wrong.**
+
+It is excluded for a reason the file did not state: **no table reads it.** Verified at the reading
+path rather than at the record count, which is report 082's practice and the only version that
+settles it — `scripts/make_tables.py` contains the string `greedy_oracle` **zero times**, and every
+`Row` key across the seven tables is an LF variant or one of `hwm`, `sigreg_wm`, `pldm`, `latdiff`,
+`dino_wm`, `gears`, `mean`. So the oracle's ten seeds cannot fill a baseline cell: there is no cell
+for them. The exclusion and its reason are now in the P2 row.
+
+## 7. VERIFY's note, taken: the qualifier belongs in the row
+
+The P3 row called E5 "the one fully measured figure" with the floor qualifier twenty lines below it.
+The file carries the qualifier twice and carries it well, **but the table row is the line someone
+skims to decide what to do next — which is this report's own argument for existing.** A file whose
+summary row overstates a result and whose body corrects it is the same fault as a critical path
+pointing at the wrong constraint, one register down. The row now reads *with its two highest-beta
+arms at the estimator's resolution floor*.
