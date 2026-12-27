@@ -6,7 +6,7 @@ item: "Report 065 §7: D-71's rollout decoder term probed on configurations 7, 1
 status: done
 branch: build/065-decode-rollout-probe
 pr: ""
-commit: COMMIT
+commit: a946e5f
 instruction: reports/orchestrator/2026-12-27_065_report_decode-rollout-term.md
 tests: "114 passed (test_decode_rollout, test_rollout_bar, test_probe_overrides, test_configs)"
 fir_job_ids: []
