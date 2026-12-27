@@ -20,6 +20,9 @@ world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
   info_sigma: 0.1           # noise on the perturbed intervention block in def:info.
   decode_rollout_eta: 0.0   # D-71: a THIRD decoder term, on the ROLLOUT. 0.0 = eq. (wmloss) exactly.
   predictor_residual: false # report 076: step is `z + g(z,a)` instead of `g(z,a)`. false = tab:hparams exactly.
+  latent_reward: false      # report 078: the reward stays in measurement space,
+                           # `-||D z_T - x*||^2`. true makes it `-||z_T - f_target(x*)||^2`,
+                           # with no decoder on the planner's path (DEV-024, ESC-016 lever 1).
   predictor_norm: false     # report 076: LayerNorm on each step's output. false = tab:hparams exactly.
   vc_gamma: 0.0             # the paper has no anti-collapse term
   info_lambda: 0.0

@@ -112,7 +112,21 @@ def model_log_reward(model: WorldModel, x_star, use_variance: bool = False, devi
     # scale a statement about the seven the task ignores. D-39 only ever applies to GRN-500,
     # which is unmasked, so the two cannot both be on today; the branch is written out anyway
     # because a silent disagreement here would move beta's effective temperature.
-    width = float(x_star_t.reshape(-1).shape[0]) if mask_t is None else float(mask_t.sum())
+    # **Under `latent_reward` the divisor is the latent dimension, not the measurement width**, and
+    # that is one rule rather than two: `per_gene` divides by the width of the vector whose squared
+    # norm was taken, which is the measurement under `D z_T - x*` and `d` under `z_T - f(x*)`.
+    # Dividing a 128-wide latent error by 500 genes would make `beta` act at a temperature set by a
+    # width the error does not have. The flag's NAME misleads here and the name is not changed,
+    # because `planner.log_reward_per_gene` appears in every GRN-500 LF-GFN config and in D-39;
+    # report 078 §3 records the mismatch instead.
+    if getattr(model.cfg, "latent_reward", False):
+        if mask_t is not None:
+            raise ValueError(
+                "a reward mask cannot be applied under `latent_reward`; see `log_reward`. The mask "
+                "describes measurement slots and the error here is a latent vector.")
+        width = float(model.cfg.latent_dim)
+    else:
+        width = float(x_star_t.reshape(-1).shape[0]) if mask_t is None else float(mask_t.sum())
     scale = width if per_gene else 1.0
 
     def log_r(z0: torch.Tensor, plans: torch.Tensor) -> torch.Tensor:

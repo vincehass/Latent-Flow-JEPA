@@ -66,6 +66,7 @@ GRN500_KWARGS = {
     "info_k": 64,
     "info_lambda": 0.1,
     "info_sigma": 0.1,
+    "latent_reward": False,
     "obs_dim": 500,
     "partition": True,
     "predictor_layers": 3,
