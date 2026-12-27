@@ -74,10 +74,11 @@ class WorldModelConfig:
     #
     # Default 0.0, and the loss is then bit-identical to the published objective -- which
     # `tests/test_decode_online.py` asserts, because `app:model` is what every number so far was
-    # measured under. (That identity is **true and is not what the guard below is for**: see the
-    # withdrawal beside the guard. D-81, PROTOCOL item 19.) Why it exists: the existing decoder term is `D sg[f_target(o_T)]`, and
-    # `target_encode` is `@torch.no_grad` by construction, so that term's gradient reaches `D` and
-    # nothing else, while the target encoder is an EMA copy and is never trained. No term in
+    # measured under. (That identity is **true and is not what the guard below is for**: see
+    # the withdrawal beside the guard. D-81, PROTOCOL item 19.) Why it exists: the existing
+    # decoder term is `D sg[f_target(o_T)]`, and `target_encode` is `@torch.no_grad` by
+    # construction, so that term's gradient reaches `D` and nothing else, while the target
+    # encoder is an EMA copy and is never trained. No term in
     # eq. (wmloss) asks the representation of `o_T` to be linearly decodable to gene space, so `D`
     # is fitted to whatever code the other terms happen to produce -- which is a complete
     # explanation of report 041's 0.42 R² gap and of the rank-43-of-128 target latent, and is a

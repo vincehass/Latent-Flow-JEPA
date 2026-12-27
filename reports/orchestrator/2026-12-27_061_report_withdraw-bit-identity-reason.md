@@ -78,9 +78,33 @@ name it was written from) with item 13's bound-by-argument beside it, and it is 
 honest fix is probably to rename it to what it checks and let `tests/test_vc_gamma_zero.py`'s
 graph-membership test be the pattern for what the guard is actually for.
 
-## 5. Checks
+## 5. Required fix — a 130-character line, and the rule with no mechanism
+
+`world_model.py:78` came out at **130 characters** against `pyproject.toml:36`'s declared
+`line-length = 110`. My parenthetical pushed an existing sentence past the margin and I did not
+re-measure the paragraph I had edited. Rewrapped by hand to the file's own width, the whole paragraph
+rather than the one line, so the break does not land inside the `D sg[f_target(o_T)]` code span (my
+first two attempts at this left a ragged line and then split that span; `textwrap` at a width copied
+from the neighbours does neither). **`ruff check` now passes on the file**, and the diff is still
+**0 non-comment changed lines**.
+
+VERIFY's observation beside it is this cycle's own subject and it checks out, with numbers: **`ruff`
+is configured and invoked nowhere** — `grep -rln ruff .github/ tests/ Makefile` returns nothing, so
+no workflow and no test runs it. The declared limit has no mechanism, which is how a 130-character
+line lands in a documentation PR reviewed by two agents and passes CI.
+
+**And it is not one line.** Repo-wide, `ruff check .` reports **19 errors, 10 of them E501** — mine
+was one of the ten and the others are spread over `scripts/make_tables.py` (3), `scripts/aggregate.py`
+(2), `latentflow/envs/pusht.py`, `tests/test_submit_sh.py`, `tests/test_make_tables.py` and
+`tests/test_esc014_references.py`. **Those eighteen are not fixed here.** VERIFY is explicitly not
+asking for a lint gate three weeks from the deadline and I am not building one; the number is recorded
+so that whoever does has the size of it, and so that this PR's line is visibly one instance of a
+standing condition rather than a new defect.
+
+## 6. Checks
 
 - Diff **comments only**: 25 changed lines, 0 non-comment, by filtering rather than reading.
 - `test_decode_online.py` + `test_vc_gamma_zero.py` + `test_world_model.py` + `test_configs.py` →
   **120 passed**.
 - Sabotage of the guard → 1 failed, 11 passed, failing line identified.
+- `ruff check latentflow/models/world_model.py` → **All checks passed** after the rewrap.
