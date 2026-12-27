@@ -28,6 +28,7 @@ from latentflow.stats.aggregate import ALPHA, N_BOOT, paired_difference_ci, rati
 
 __all__ = [
     "RULES",
+    "one_device",
     "p1_cost_parity",
     "p2_partition_lowers_cipe",
     "p3_interaction_latent_probes",
@@ -41,6 +42,38 @@ __all__ = [
 # The minimum step-time advantage P1 asks for. Not a tuning knob: it is the ">= 10x" in the
 # prediction's own text and in prop:cost, and the table's "Supported if" repeats it.
 P1_TIME_RATIO = 10.0
+
+
+def one_device(records: Sequence[Mapping], what: str) -> str:
+    """The single `device` every record in a prediction set was produced on, or an error.
+
+    **DEV-020's condition (1), enforced rather than written down.** E9's 70 runs are on BUILD's M1
+    under `mps`, approved on the ground that P7 is a *paired* difference, so a machine's effect on
+    absolute success rate cancels within each pair. That argument holds only while **one** machine
+    produced the set: `mps` has no deterministic `embedding_dense_backward_mps`, so a later cluster
+    re-run differs in low-order digits, and pooling it with these would break the cancellation the
+    approval rests on.
+
+    The condition was stated in prose and enforced by nothing, which is the shape of fault
+    `docs/DEVIATIONS.md` DEV-020 and report 067 §3 are most exposed to: **pooling is what an
+    aggregator does by default, and the entry licensing the read is not in its path.** VERIFY's
+    note on #80, acted on rather than filed, on the reasoning that settled #63 — where a check over
+    every committed record beat a call inside `save_result`, because it covers what is already
+    written and not only the next thing written.
+
+    Raises rather than warns: a mixed set is not a worse measurement, it is a different one.
+    """
+    devices = sorted({str(r.get("device", "")) for r in records})
+    if not records:
+        raise ValueError(f"{what}: no records, so no device to check")
+    if len(devices) != 1:
+        raise ValueError(
+            f"{what}: records from {len(devices)} devices {devices}. A prediction whose rule is a "
+            f"paired difference is computed within one machine's runs -- DEV-020 approves E9 on "
+            f"BUILD's M1 on exactly that ground, and names as its first condition that these runs "
+            f"are one set and no cluster re-run is pooled with them. Report the second machine as a "
+            f"separate measurement.")
+    return devices[0]
 
 
 def _paired(a: Sequence[float], b: Sequence[float], what: str) -> tuple[np.ndarray, np.ndarray]:
