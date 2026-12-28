@@ -7,7 +7,7 @@ Read-only. It walks every branch, deduplicates by path, keeps the records that c
 DEV-021 at all -- GRN-500, `method=world_model`, latent diagnostics present, and **full budget**, so
 a half-budget record is refused as F-17 requires -- and reports how many clear all four D-53 limbs.
 
-**It exists because the figure was being carried forward by addition.** Report 081 expected 29, by
+**It exists because the figure was being carried forward by addition.** Report 083 expected 29, by
 adding eight new records to report 080's "0 of 21 across all four levers"; the true count is 33,
 because the earlier figure's scope was the four levers and this one is every full-budget record,
 which also takes in the `ema` and `vc_gamma` arms. A running total maintained by addition drifts

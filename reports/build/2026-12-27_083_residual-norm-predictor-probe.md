@@ -1,6 +1,7 @@
 ---
 role: BUILD
-report: 081
+report: 083
+renumbered_from: 081
 date: 2026-12-27
 item: "Report 079 §3: the residual/normalised predictor probe, at full budget, with a flags-off control"
 status: done
@@ -20,7 +21,7 @@ escalate: false
 blockers: [ESC-016]
 ---
 
-# Report 081 — the fifth lever: the contraction is real, removing it does not help, and removing it hurts
+# Report 083 — the fifth lever: the contraction is real, removing it does not help, and removing it hurts
 
 Report 079 §3's probe, which is report 076 §5's six runs with §3's budget correction applied, plus two
 flags-off control runs I added and give my reason for in §2. Eight records, all read through
