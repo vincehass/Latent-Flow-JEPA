@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+import torch
 import yaml
 
 from latentflow.baselines import BASELINES, PIXEL_ONLY_BASELINES, build_baseline
@@ -190,3 +192,50 @@ def test_the_docstring_no_longer_promises_a_measurement_nothing_takes():
     src = (Path(__file__).resolve().parents[1] / "latentflow" / "baselines" / "dino_wm.py").read_text()
     assert "frozen_feature_effective_rank" in src
     assert src.count("effective_rank(") >= 1
+
+
+def test_the_rank_is_taken_on_the_INPUT_features_and_not_the_target():
+    """Which tensor the measurement is taken on was pinned by nothing (VERIFY report 113 note b).
+
+    Swapping `encode(o_0)` for `encode(o_T)` left all 35 tests green. They are different quantities
+    in this corpus -- F-14 puts the rolled-out latent at median rank 5.23 against the encoder's 20.04
+    -- and `PAPER_TODO` 82 sends this one to a caption, so the caption would say "the features the
+    encoder was frozen at" over a number taken somewhere else.
+
+    The batch below is built so the two cannot coincide: `o0` spans a low-dimensional subspace and
+    `oT` is full-rank noise, so a swap changes the recorded value rather than merely its provenance.
+    """
+    from latentflow.eval.metrics import effective_rank
+
+    g = torch.Generator().manual_seed(0)
+    n, dim = 16, 6
+    basis = torch.rand(2, dim, generator=g)
+    o0 = torch.rand(n, 2, generator=g) @ basis          # rank 2 by construction
+    oT = torch.rand(n, dim, generator=g)                # full rank
+    batch = {"o0": o0, "oT": oT, "xT": torch.rand(n, dim, generator=g),
+             "plan": torch.randint(0, 5, (n, 2, 1), generator=g)}
+
+    m = _small()
+    with torch.no_grad():
+        want_o0 = float(effective_rank(m.encode(o0).cpu().numpy()))
+        want_oT = float(effective_rank(m.encode(oT).cpu().numpy()))
+    assert abs(want_o0 - want_oT) > 0.1, "the fixture must separate the two, or this cannot fail"
+
+    _, logs = m.loss(batch)
+    assert logs["frozen_feature_effective_rank"] == pytest.approx(want_o0, rel=1e-5)
+    assert logs["frozen_feature_effective_rank"] != pytest.approx(want_oT, rel=1e-3)
+
+
+def test_the_warm_up_arm_has_a_row_of_its_own_in_the_table():
+    """D-83 promises two `tab:robust` rows; one config and one row are each half of that promise.
+
+    PR #102 closed the config half and left this one, so `dino_wm_warmup` wrote records no table
+    read (VERIFY report 113 note a).
+    """
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from make_tables import TABLES
+
+    keys = [r.method for r in TABLES["tab:robust"].rows]
+    assert "dino_wm" in keys and "dino_wm_warmup" in keys
+    assert keys.index("dino_wm") < keys.index("dino_wm_warmup"), "the baseline reading comes first"
