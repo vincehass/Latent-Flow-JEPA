@@ -51,7 +51,12 @@ def _the_name() -> str:
 @pytest.fixture(scope="module")
 def carriers() -> set[str]:
     name = _the_name()
-    out = _git("grep", "-lI", name, "--", ".")
+    # `--untracked` is load-bearing: without it a brand-new report file is invisible to the
+    # guard until the moment it is committed, which is exactly when nobody is looking at it.
+    # Measured, not assumed -- the first sabotage against this test wrote an uncommitted file
+    # carrying the name and the suite stayed green. Ignored paths stay excluded, so the data
+    # and results trees are not walked.
+    out = _git("grep", "-lI", "--untracked", name, "--", ".")
     return {line for line in out.splitlines() if line}
 
 
