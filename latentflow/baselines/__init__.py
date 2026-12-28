@@ -15,6 +15,7 @@ docstring:
 | `pldm`      | `sobal2025pldm`       | VICReg + time terms + inverse dynamics, MPPI           |
 | `latdiff`   | `ding2024diffusion`   | one-query diffusion over `z_T`, CEM                    |
 | `dino_wm`   | `zhou2025dinowm`      | frozen encoder, no reconstruction, no EMA, CEM; **pixel tasks only** |
+| `dino_wm_warmup` | `zhou2025dinowm` | the same class, warm-up reading of "frozen" (D-83); **pixel only** |
 
 Each is a `WorldModel` subclass, so the encoder, the action embedding, the linear read-out `D`,
 the dataset, the optimiser and the training loop are **identical** to every other method's. That
@@ -45,11 +46,11 @@ from latentflow.baselines.pldm import MPPIConfig, MPPIPlanner, PLDMWorldModel
 from latentflow.baselines.sigreg import SIGRegWorldModel, epps_pulley, sigreg
 from latentflow.models.world_model import WorldModel, WorldModelConfig
 
-BASELINES = ("hwm", "sigreg_wm", "pldm", "latdiff", "dino_wm")
+BASELINES = ("hwm", "sigreg_wm", "pldm", "latdiff", "dino_wm", "dino_wm_warmup")
 # `sec:experiments`: "DINO-WM on pixel tasks only"; `app:experiments` repeats it for Main-1 ("all
 # methods ... except DINO-WM (no images)"). Kept as data rather than as a comment so that a task
 # config can be checked against it instead of a reader being trusted to remember.
-PIXEL_ONLY_BASELINES = ("dino_wm",)
+PIXEL_ONLY_BASELINES = ("dino_wm", "dino_wm_warmup")
 
 
 def trains_its_own_phase1(method: str) -> bool:
@@ -118,7 +119,11 @@ def build_baseline(name: str, cfg: dict) -> WorldModel:
                              gamma_roll=float(b.get("gamma_roll", 0.0)))
     if name == "latdiff":
         return LatDiffWorldModel(wm, LatDiffConfig.from_dict(b))
-    if name == "dino_wm":
+    if name in ("dino_wm", "dino_wm_warmup"):
+        # Two METHOD names, one class. D-83 reports both readings of "frozen" as separate rows, and
+        # since PR #99 two arms sharing a `method` pool into one cell, so the second reading needs a
+        # name of its own rather than an override. The reading itself comes from the config, not
+        # from the name: `dino_wm_warmup.yaml` differs from `dino_wm.yaml` in `encoder_init` alone.
         return DINOWMWorldModel(wm, DINOWMConfig.from_dict(b))
     raise ValueError(f"unknown baseline {name!r}; expected one of {BASELINES}")
 
@@ -244,7 +249,7 @@ def baseline_plan_fn(name: str, model: WorldModel, x_star, cfg: dict, horizon: i
 
         return plan_fn
 
-    if name in ("sigreg_wm", "latdiff", "dino_wm"):
+    if name in ("sigreg_wm", "latdiff", "dino_wm", "dino_wm_warmup"):
         if name == "latdiff" and hasattr(model, "set_generator"):
             model.set_generator(generator)
         # `maes2026lewm` App. B: "a CEM solver with 300 sampled action sequences per iteration

@@ -1,0 +1,62 @@
+# DINO-WM's SECOND ARM: the warm-up reading of "frozen" (D-83, DEV-026).
+#
+# This file exists because three registers promise two `tab:robust` rows and one config can only
+# produce one arm (VERIFY report 113). It is not an alternative to `dino_wm.yaml` that a sweep may
+# choose between -- D-83 took `encoder_init` out of `search_space` precisely so that the grid cannot
+# decide which method the row describes -- it is a second method, with its own `method` name, so that
+# `aggregate.py` keeps the two arms in two cells. Since PR #99 a cell spanning two configurations is
+# refused outright, so expressing the second arm as an override of the first would now stop the
+# aggregation rather than pool it.
+#
+# Everything here is `dino_wm.yaml` with ONE field changed: `baseline.encoder_init`. A test asserts
+# that, so the two cannot drift apart silently and leave the pair measuring two differences.
+#
+# Read the module docstring of latentflow/baselines/dino_wm.py before changing anything here: this
+# arm's warm-up has a trainable encoder, a stop-gradient target and no anti-collapse term, so it can
+# collapse the features it then freezes. That is why it is the second arm and not the baseline, and
+# why every run of it records the frozen features' effective rank.
+method:
+  name: dino_wm
+  external: true
+  source: zhou2025dinowm
+  execution:
+  - S
+  pixel_only: true
+world_model:
+  dim_static: 64
+  dim_int: 64
+  predictor:
+    layers: 3
+    width: 256
+    activation: gelu
+  decoder_weight_eta: 1.0
+  decode_online_eta: 0.0
+  partition: true
+  vc_std_target: 1.0
+  info_sigma: 0.1
+  decode_rollout_eta: 0.0
+  predictor_residual: false
+  latent_reward: false
+  predictor_norm: false
+  vc_gamma: 0.0
+  info_lambda: 0.0
+  ema: 0.0
+  variance_head: false
+world_model_inherits: []
+baseline:
+  encoder_init: pretrain_then_freeze
+  pretrain_steps: 2000
+  decoder_weight: 0.0
+  population: 300
+  iterations: 30
+  elite_fraction: 0.1
+search_space:
+  baseline.pretrain_steps:
+  - 500
+  - 2000
+  - 5000
+  baseline.iterations:
+  - 10
+  - 30
+planner:
+  log_reward_per_gene: true
