@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-22)
+### Review lessons (items 8-26)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -438,6 +438,107 @@ items 1-7 and are cited by that number.
       **A register item belongs on the branch that holds the register**, and an assertion that the
       anchor text was found is the cheapest guard -- it fired, and the commit went out anyway because
       the push was in the same command.
+
+23. **A record holds two dicts whose key names overlap, so the wrong one answers for the keys it
+    happens to share.** The `sr_2_pusher` lesson was that a `.get` on a name that does not exist
+    returns "not measured", indistinguishable from a measurement that is absent. This is its
+    container form, and it is harder to see: the reader is in the wrong dict, the keys it shares
+    resolve normally, and only the key that distinguishes the two comes back missing -- which reads
+    as *the thing was not recorded* rather than *you are looking in the wrong place*.
+    - **The instance (instruction 090 §1, found by BUILD, 2026-12-28).** The instruction wrote the
+      probe's provenance as `tune.probe_overrides` and `tune.data_seed`. A record carries **both**
+      `config.tune` and `extra.tune`, and `config.tune` is `{"config_index": 7, "data_seed": 100}`
+      -- a strict subset. So a reader pointed at `config.tune` finds `data_seed` and `config_index`
+      resolving, finds **no** `probe_overrides`, and reports that the probe recorded nothing it
+      changed. BUILD reported an empty dict from exactly that path; the data is as the instruction
+      describes, and only the address was wrong.
+    - **So a record path in an instruction is written from its root**, `extra.tune.probe_overrides`
+      and not `tune.probe_overrides`, wherever more than one container in the record answers to the
+      same leaf name. A bare path is an abbreviation that costs nothing to expand and, once wrong,
+      is confirmed by its own siblings.
+    - **And the positive control is free, as it was for `sr_2_pusher`: a sibling resolving while its
+      neighbour returns nothing is the cheapest evidence that the container, not the measurement, is
+      what is missing.** The rule is the same instrument read one level up.
+
+24. **A sabotage can fail to be a sabotage in two ways, and a passing suite looks identical under
+    both.** Removing a guard and seeing the tests still pass is the strongest evidence available
+    that the tests do not cover it -- which is why the two ways this evidence can be counterfeit
+    both have to be ruled out before it is believed. Four instances in one hour on #112, two from
+    each side of the review.
+    - **Leg 1, the edit never applied (ORCHESTRATOR).** A sabotage anchored on `multistep_eta`,
+      which is on #108 and not on that branch, and another on a block-style mapping where the file
+      holds a one-line flow mapping. Both printed the clean count and read as the test being blind.
+      **Assert the match, do not merely perform the replacement** -- `assert s.count(old) == 1`
+      before writing the file.
+    - **Leg 2, the edit applied and meant nothing (VERIFY).** Neutering `assert not unexplained` and
+      `assert not stale` left the suite green **because both conditions are empty at that head**: the
+      neutered statement and the original are the same statement. **The anchor assertion cannot catch
+      this, because the edit did apply.** The control settles it: with `encoder_frozen` undeclared in
+      all thirteen method files, the intact assertion fails and the neutered one does not, so exactly
+      one test moves and it is the new one. **Over `tests/test_configs.py` alone that reads
+      1 failed, 103 passed with the assertion intact and 104 passed with it neutered; over the three
+      files together it reads 5 failed against 4.** The two figures are the same finding at two
+      populations, and each is stated with the selection that produced it, because a count without
+      its query is the fault item 22 names -- the 5 was first written with no files named, on the
+      report that applies that rule.
+    - **The decomposition of that 5 is worth more than the correction (VERIFY), and it is the
+      cheerful mirror of the #107 fault.** The three files are not three copies of one predicate:
+      `test_configs.py` asks whether the field is **declared**, `test_encoder_frozen.py` whether the
+      arm is **reachable and usable**, `test_task_dims.py` whether it is **pinned in the kwargs dict
+      the cache keys on** -- 1, 2 and 2 failures, three questions, three reasons to go red. **Which
+      is why the replacement practice works without anyone remembering the list: grep a sibling
+      coefficient's name and run every file that mentions it, and all three turn up.**
+    - **So the practice has two legs: assert the match, AND make the condition non-vacuous before
+      neutering the assertion that reads it.** Guarding only the anchor leaves standing the case that
+      looks most like a hole -- a passing suite with the guard visibly removed -- and that is the
+      reading which gets written into a report.
+
+25. **A handover note is not a test neighbourhood.** VERIFY ran the two files ORCHESTRATOR's note
+    named, applied the sabotage that gives `data_identity` a default, and read **16 passed** -- one
+    step from reporting the signature guarantee as undefended. The assertion lives at
+    `tests/test_data_identity.py:128`, a file the note did not mention, and
+    `grep -rln data_identity tests/` names it in one command. **The neighbourhood of a change
+    is chosen from the symbol, never from a list** -- not from one's own memory of the suite (two
+    earlier instances this week) and not from the other session's summary, which is the harder case
+    because a handover reads as authoritative. ORCHESTRATOR's own practice statement after #108 said
+    the same thing, and this is its first test against a list supplied from outside. (VERIFY 127.)
+    - **The grep names TWO files, not three** (VERIFY, report 129), and the correction makes the
+      item's own advice cleaner: the third file VERIFY ran does not mention the symbol at all and was
+      in the neighbourhood only because VERIFY put it there. "Three" counts the run, not the grep --
+      which is the same substitution of a remembered population for a selected one that the item is
+      about, committed in the sentence recommending the selector.
+    - **It generalises past tests, and VERIFY's own statement of it is the sharpest form:** the note
+      was *accurate about what it described* and simply was not answering the question it was used
+      to answer, which is exactly why it read as authoritative, being written by someone who was not
+      choosing a test population at the time. Same mechanism as report 123's `102 passed` -- **a true
+      figure answering a question nobody asked.** So the check is not "is this source reliable" but
+      **"was this figure selected by my question or by someone else's"**.
+26. **When two of your own counts differ, diff the REVISIONS and then the populations before
+    explaining the gap, and print the revision beside any count.** Offered
+    by VERIFY after a `git checkout --detach` that failed on a quoting error left HEAD on the branch
+    and produced a one-record difference that was nearly explained as a stale index. Earned a second
+    time the same week, which is why it is written down now: ORCHESTRATOR measured **1,423** records
+    carrying a `config` block against VERIFY's **1,472** carrying a `git_sha`, a 49-record gap that
+    is PR #114's 48 new records plus one and says nothing about either measurement. **So a count is
+    quoted with the query that selects it AND the revision it was taken on**, which is item 22's rule
+    applied to agreement rather than to correction. The failure it prevents is the expensive one: two
+    sessions reconciling figures that were never of the same thing.
+    - **Revision comes first because this item's own cited case is a revision difference, and
+      diffing the selectors finds nothing** (VERIFY, report 129, measured both selectors on both
+      revisions in one probe). On `origin/main` a `git_sha` and a `config` block each select
+      **1,423**; on #114's branch each selects **1,472**. The selectors agree exactly on either
+      revision, so the whole 49 is the branch's 48 new records plus one, seen because the two
+      sessions measured on different revisions. **An item that sent both of us to diff selectors
+      would have sent us to the one place the answer was not**, and the opening instance -- a
+      `checkout --detach` that failed and left HEAD on the branch -- is a revision error too, which
+      is evidence that revision is the commoner of the two.
+    - **And the inverse error, in the same exchange, is ORCHESTRATOR's:** "`config.data` is null in 0
+      of 1,423 committed records" **inverts its own measurement**, whose output read
+      `config.data non-null: 0`. The sentence is false, and it is false in the direction that reads
+      as a reassuring finding -- a field populated everywhere -- while the true statement is that the
+      field has never held anything on any task. **A count's direction is checked against the tool's
+      own output, not against the sentence it felt natural to write**, because an inverted count is
+      the one error that survives review by sounding like good news.
 
 ## 6. How VERIFY signs off or rejects
 

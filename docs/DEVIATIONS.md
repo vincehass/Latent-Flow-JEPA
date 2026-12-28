@@ -1272,6 +1272,43 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   whether the encoder receives gradient. And it is not a remedy for collapse — a frozen encoder
   cannot collapse, so a frozen arm that works is the known recipe working.
 - Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 092.
+## DEV-028 — several rollout steps may be supervised, and the data for it does not exist yet
+
+- Item / experiment: our own objective, eq. (wmloss). The multi-step arm of `tab:ablation`.
+- Appendix says: eq. (wmloss) supervises the **end point** alone,
+  `|| z_T_hat - sg[f_target(o_T)] ||^2`.
+- We do instead, and why: `world_model.multistep_eta`, **default 0.0 and bit-identical there**, adds
+  `(1/(T-1)) sum_{t=1}^{T-1} || z_t - sg[f_target(o_t)] ||^2`. Vincent adopted the published-JEPA
+  recipe on 2026-12-28 at 01:08 UTC; supervising intermediate predictions is what keeps a published
+  latent world model's rollout on the data manifold, and F-14 measured that it is the **rollout**,
+  not the encoder, that loses the representation here -- rolled-out rank median 5.23 against the
+  encoder's 20.04, lower within the same run in 47 of 49.
+- Effect on any number or prediction: **none at the default.** D-85 carries the two choices that keep
+  it from moving anything else: the sum stops at T-1 so the end point is not reweighted, and one
+  rollout feeds both terms.
+- **What is NOT done, and must not be read as done.** No shard carries `o_steps`. GRN-500 keeps
+  `(o_0, a_0..4, o_5)` and PushT-2 keeps `o_0/plans/o_T/goals`; both simulators pass *through* the
+  intermediate states (`rollout_plan`'s per-action loop, `record_every`), so nothing is lost in
+  principle and only **regeneration** recovers them. The objective therefore **raises** rather than
+  running on end-point data, and `tests/test_multistep.py` asserts that neither corpus's
+  `EXPECTED_KEYS` promises the key. Required shape: `(N, T-1, obs_dim)`, the observations at
+  t = 1 .. T-1, t = T already being `o_T`. Cost: PushT-2 ~46 CPU-minutes for 6,000 episodes
+  (measured, report 082); GRN-500's 413.3 CPU-h were already spent on Fir in December, so its arm
+  waits on the 7 January login window rather than on new generation compute.
+- **"Both simulators pass through the intermediate states" is true of the SIMULATION and false of
+  the code, in opposite ways on the two tasks. Checked in the source rather than carried forward.**
+  * GRN-500: `envs/grn.py::rollout_plan` already takes `record_every` and returns a trace of
+    `profile(x)`, and at `record_every = MICRO_STEPS` that is exactly one observation per plan
+    action -- so `o_steps` is `trace[:-1]` and costs **no extra simulation**, only the arrays. The
+    intermediates were therefore discarded for free during the 413.3 CPU-h already spent.
+  * PushT-2: `envs/pusht.py::rollout` returns a trace of **`block_pose` alone**, three numbers,
+    while the observation is `state.observe(rng, sigma)` -- block pose, pusher poses and noise.
+    **So its trace is not `o_t` and the generator cannot emit `o_steps` without the rollout
+    retaining the states.** And `observe` draws from the episode generator, so recording per-step
+    observations **moves the random stream** and every later episode with it; the flag must either
+    draw that noise from a generator of its own or be understood as producing a different corpus,
+    which it does anyway since the arm requires regeneration.
+- Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 093.
 
 ## DEV-029 — "20 uniformly sampled configurations" is above the grid for eight of thirteen methods
 
@@ -1309,12 +1346,38 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   docstring already said and both VERIFY and I wrote down wrongly. So the sweep still runs one
   `lf_shoot` cell; what it does not do is vary anything in it. **The true sentence is sharper than
   the one it replaces: the arm carrying Main-1's ten GRN-500 seeds and the whole random-plan
-  comparison was tuned over no configurations at all.**
+  comparison was tuned over exactly one configuration, the empty one -- the sweep ran a cell and
+  varied nothing in it.** (That closing sentence first read "tuned over no configurations at all",
+  which is the claim limb (b) three lines above exists to overturn: it slid from *no search space*
+  to *no configurations*, and only the first is true. Corrected on VERIFY report 122's addendum,
+  2026-12-28. **The register's own worst case -- an entry contradicting itself, so that either
+  reading is citable in good faith** -- and it came from compressing a two-part correction into one
+  memorable line.)
 - Effect on any number or prediction: **none** -- every run already behaved this way, so no result
   moves and nothing is re-run. What moves is what the paper may **say**: "20 uniformly sampled
   configurations" is false for eight rows, and a referee reading it against a record showing 8 finds
   an unexplained gap. `PAPER_TODO` row 85 sends "up to 20, capped at the product grid" to
   `app:common` with the per-method counts.
+- **CORRECTED the same day, report 099 / D-86: the clause below is true of the SUCCESS-RATE floor and
+  false of the task.** PushT-2's environment reward is `exp(-||x_T - x*||^2)`, so **`mean_log_reward`
+  is a recorded distance to the goal in squared form**, and `mean_log_reward_noop` reads **-0.023048
+  at all twenty** of instruction 089's PLDM configurations -- one constant, the same episode set.
+  Against it, **8 of the 20 beat their own no-op and 12 do not** (5 of SIGReg-WM's 8 beat it). So the
+  floor instruction 089 item 1 was reaching for **exists, in continuous form, and it fails
+  configurations** -- which is exactly what the success-rate version cannot do. The clause stands as
+  written about `success_rate`; read with this correction, it stops short of the claim it makes about
+  the task. What does not change: the **uniform random plan** control still does not exist on PushT-2,
+  and a no-op floor is a weaker thing than a random-plan floor whichever quantity it is taken on.
+- **PushT-2 has no floor a method can fail, and the register is where that belongs** (VERIFY report
+  122; report 095 2 for the full account). Instruction 089 item 1 asked for a trivial floor and
+  named a method that does not exist; the withdrawal then answered the gap with `success_rate_noop`,
+  which **74 records carry and which reads 0.0 in all 74** -- and 0.0 there is **structural**, since
+  a no-op leaves the block where it started and the goal is drawn independently of it. So "we beat
+  the no-op" is satisfied by a single success and **no method can fail it**, which measures nothing
+  about the methods. The floor that would is the **uniform random plan**: GRN-500 has it
+  (report 091, #105) and PushT-2 does not -- `success_rate_random` and `success_rate_uniform` occur
+  **0 times** in `results/`. Recorded here rather than ordered as a run, and `tab:twoagent`'s PushT-2
+  group may not describe `success_rate_noop` as a baseline a method cleared.
 - **Open and NOT answered here: `lf_shoot` has no `search_space` at all.** Whether its planner truly
   has no hyper-parameter of its own, or a block is missing, is a question for whoever owns D-5's
   grids; it is recorded rather than guessed, and it is the one row where the gap might be a defect
