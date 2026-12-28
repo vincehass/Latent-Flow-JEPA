@@ -28,6 +28,7 @@ world_model:                # IDENTICAL to configs/methods/lf_gfn.yaml
   vc_std_target: 1.0        # VICReg hinge target in L_VC. tab:hparams.
   info_sigma: 0.1           # noise on the perturbed intervention block in def:info.
   decode_rollout_eta: 0.0   # D-71: a THIRD decoder term, on the ROLLOUT. 0.0 = eq. (wmloss) exactly.
+  encoder_frozen: false     # D-84: hold the encoder still. false = eq. (wmloss) exactly.
   multistep_eta: 0.0    # D-85: supervise t = 1..T-1 as well. 0.0 = eq. (wmloss) exactly.
   predictor_residual: false # report 076: step is `z + g(z,a)` instead of `g(z,a)`. false = tab:hparams exactly.
   latent_reward: false      # report 078: the reward stays in measurement space,
