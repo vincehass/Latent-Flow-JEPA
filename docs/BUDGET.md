@@ -601,7 +601,19 @@ did not lose them, but it did bury them.
 
 Two notes for anyone recomputing from the table. The rounded parts sum to **4.015** against the
 **4.014** recorded when the sweeps ran, so a total recovered from three-decimal rows is good to
-±0.001 and neither figure should be corrected to the other. And the three sweeps bought **no usable
-selection**: success rate is identically 0.0 at all 48 configurations, so the hours bought the
-ruling that the tie-break is `mean_log_reward` (D-86) rather than a chosen cell — the cost is
+±0.001 and neither figure should be corrected to the other.
+
+**Recomputing this row: anchor the query on the path, not on the method.** The natural selector
+returns **21** `pldm` records rather than 20 -- the extra is
+`results/_smoke/selkeys-smoke/PushT-2/pldm/seed_100.json`, same method, task and commit, with a seed
+inside the sweep's 100-119 range and differing only in experiment and directory. 48 is the sweep.
+Worse for anyone keying on the field instead: **that smoke record is the only one of the 49 carrying
+`val_episode_success_rate`**, so a query on that field finds the smoke record alone and nothing from
+the sweeps at all. The 28 above are counted on `success_rate` outside `_smoke` (D-88). And the three sweeps bought **no usable
+selection**: success rate is identically 0.0 at **the 28 configurations that record one** -- the 20
+phase-1 records carry no success rate of any kind, which is what the `--phase1-only` label means --
+so the hours bought the ruling that the tie-break is `mean_log_reward` (D-86) rather than a chosen
+cell. Selection runs on those 28, so the conclusion is the same; the count is stated with its
+presence count because **a distinct-value count over a field absent in part of the population reads
+as a claim about the whole population** — the cost is
 honestly attributed to the escalation it raised.
