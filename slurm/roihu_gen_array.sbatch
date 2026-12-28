@@ -24,7 +24,22 @@
 # WALL clocks says +4.5 % and is the wrong instrument: both runs are almost entirely the one-off
 # graph build, so that ratio measures the fixed cost, not the flag.
 #
-# The corpus goes from 1.2 GB to about 3.3 GB, and **the file count does not move**: 240 shards
+# The corpus goes from 1.2 GB to somewhere in **3.1-4.4 GB**, and a disk request should take the TOP
+# of that range: the downside is asymmetric on a partition that was at 10T of 10T. The spread is
+# real and not hedging. Two measurements with --record-steps, 111,789 B at 10 plans and 429,143 at
+# 40, fit 10,578 B a plan plus 6,004 fixed, which makes a 1,750-plan shard 18.5 MB and the corpus
+# 4.44 GB. But the WITHOUT case compresses from 4,116 B a plan at n=10 to 2,857 at n=1,750 (the
+# committed 1.2 GB over 420,000 plans), a factor of 1.44 better at scale on the same arrays; if
+# o_steps gains that too the corpus is 3.09 GB. **A ratio measured at n=10 applied to a corpus
+# figure is what produced the earlier point estimate of 3.3 GB, and it had no uncertainty attached.**
+#
+# THE FIRST REAL SHARD SETTLES IT, and the prediction is written here before the run rather than
+# after: `shard_bytes_on_disk` near **18.5 MB** means the fit holds and the corpus is ~4.4 GB; near
+# **12.9 MB** means it compresses like the without-case and the corpus is ~3.1 GB. Far outside that
+# pair means the per-plan payload is not what either session thinks, and that is worth stopping for.
+# (VERIFY report 133 addendum, which corrected its own figure.)
+#
+# **The file count does not move**: 240 shards
 # either way. Only the byte quota is spent, not the 1.1M-file one, which is the half of the disk
 # problem that was already at its limit.
 #SBATCH --job-name=lf-grn-gen
