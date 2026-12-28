@@ -1309,12 +1309,38 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   docstring already said and both VERIFY and I wrote down wrongly. So the sweep still runs one
   `lf_shoot` cell; what it does not do is vary anything in it. **The true sentence is sharper than
   the one it replaces: the arm carrying Main-1's ten GRN-500 seeds and the whole random-plan
-  comparison was tuned over no configurations at all.**
+  comparison was tuned over exactly one configuration, the empty one -- the sweep ran a cell and
+  varied nothing in it.** (That closing sentence first read "tuned over no configurations at all",
+  which is the claim limb (b) three lines above exists to overturn: it slid from *no search space*
+  to *no configurations*, and only the first is true. Corrected on VERIFY report 122's addendum,
+  2026-12-28. **The register's own worst case -- an entry contradicting itself, so that either
+  reading is citable in good faith** -- and it came from compressing a two-part correction into one
+  memorable line.)
 - Effect on any number or prediction: **none** -- every run already behaved this way, so no result
   moves and nothing is re-run. What moves is what the paper may **say**: "20 uniformly sampled
   configurations" is false for eight rows, and a referee reading it against a record showing 8 finds
   an unexplained gap. `PAPER_TODO` row 85 sends "up to 20, capped at the product grid" to
   `app:common` with the per-method counts.
+- **CORRECTED the same day, report 099 / D-86: the clause below is true of the SUCCESS-RATE floor and
+  false of the task.** PushT-2's environment reward is `exp(-||x_T - x*||^2)`, so **`mean_log_reward`
+  is a recorded distance to the goal in squared form**, and `mean_log_reward_noop` reads **-0.023048
+  at all twenty** of instruction 089's PLDM configurations -- one constant, the same episode set.
+  Against it, **8 of the 20 beat their own no-op and 12 do not** (5 of SIGReg-WM's 8 beat it). So the
+  floor instruction 089 item 1 was reaching for **exists, in continuous form, and it fails
+  configurations** -- which is exactly what the success-rate version cannot do. The clause stands as
+  written about `success_rate`; read with this correction, it stops short of the claim it makes about
+  the task. What does not change: the **uniform random plan** control still does not exist on PushT-2,
+  and a no-op floor is a weaker thing than a random-plan floor whichever quantity it is taken on.
+- **PushT-2 has no floor a method can fail, and the register is where that belongs** (VERIFY report
+  122; report 095 2 for the full account). Instruction 089 item 1 asked for a trivial floor and
+  named a method that does not exist; the withdrawal then answered the gap with `success_rate_noop`,
+  which **74 records carry and which reads 0.0 in all 74** -- and 0.0 there is **structural**, since
+  a no-op leaves the block where it started and the goal is drawn independently of it. So "we beat
+  the no-op" is satisfied by a single success and **no method can fail it**, which measures nothing
+  about the methods. The floor that would is the **uniform random plan**: GRN-500 has it
+  (report 091, #105) and PushT-2 does not -- `success_rate_random` and `success_rate_uniform` occur
+  **0 times** in `results/`. Recorded here rather than ordered as a run, and `tab:twoagent`'s PushT-2
+  group may not describe `success_rate_noop` as a baseline a method cleared.
 - **Open and NOT answered here: `lf_shoot` has no `search_space` at all.** Whether its planner truly
   has no hyper-parameter of its own, or a block is missing, is a question for whoever owns D-5's
   grids; it is recorded rather than guessed, and it is the one row where the gap might be a defect

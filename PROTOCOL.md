@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-22)
+### Review lessons (items 8-24)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -438,6 +438,60 @@ items 1-7 and are cited by that number.
       **A register item belongs on the branch that holds the register**, and an assertion that the
       anchor text was found is the cheapest guard -- it fired, and the commit went out anyway because
       the push was in the same command.
+
+23. **A record holds two dicts whose key names overlap, so the wrong one answers for the keys it
+    happens to share.** The `sr_2_pusher` lesson was that a `.get` on a name that does not exist
+    returns "not measured", indistinguishable from a measurement that is absent. This is its
+    container form, and it is harder to see: the reader is in the wrong dict, the keys it shares
+    resolve normally, and only the key that distinguishes the two comes back missing -- which reads
+    as *the thing was not recorded* rather than *you are looking in the wrong place*.
+    - **The instance (instruction 090 §1, found by BUILD, 2026-12-28).** The instruction wrote the
+      probe's provenance as `tune.probe_overrides` and `tune.data_seed`. A record carries **both**
+      `config.tune` and `extra.tune`, and `config.tune` is `{"config_index": 7, "data_seed": 100}`
+      -- a strict subset. So a reader pointed at `config.tune` finds `data_seed` and `config_index`
+      resolving, finds **no** `probe_overrides`, and reports that the probe recorded nothing it
+      changed. BUILD reported an empty dict from exactly that path; the data is as the instruction
+      describes, and only the address was wrong.
+    - **So a record path in an instruction is written from its root**, `extra.tune.probe_overrides`
+      and not `tune.probe_overrides`, wherever more than one container in the record answers to the
+      same leaf name. A bare path is an abbreviation that costs nothing to expand and, once wrong,
+      is confirmed by its own siblings.
+    - **And the positive control is free, as it was for `sr_2_pusher`: a sibling resolving while its
+      neighbour returns nothing is the cheapest evidence that the container, not the measurement, is
+      what is missing.** The rule is the same instrument read one level up.
+
+24. **A sabotage can fail to be a sabotage in two ways, and a passing suite looks identical under
+    both.** Removing a guard and seeing the tests still pass is the strongest evidence available
+    that the tests do not cover it -- which is why the two ways this evidence can be counterfeit
+    both have to be ruled out before it is believed. Four instances in one hour on #112, two from
+    each side of the review.
+    - **Leg 1, the edit never applied (ORCHESTRATOR).** A sabotage anchored on `multistep_eta`,
+      which is on #108 and not on that branch, and another on a block-style mapping where the file
+      holds a one-line flow mapping. Both printed the clean count and read as the test being blind.
+      **Assert the match, do not merely perform the replacement** -- `assert s.count(old) == 1`
+      before writing the file.
+    - **Leg 2, the edit applied and meant nothing (VERIFY).** Neutering `assert not unexplained` and
+      `assert not stale` left the suite green **because both conditions are empty at that head**: the
+      neutered statement and the original are the same statement. **The anchor assertion cannot catch
+      this, because the edit did apply.** The control settles it: with `encoder_frozen` undeclared in
+      all thirteen method files, the intact assertion fails and the neutered one does not, so exactly
+      one test moves and it is the new one. **Over `tests/test_configs.py` alone that reads
+      1 failed, 103 passed with the assertion intact and 104 passed with it neutered; over the three
+      files together it reads 5 failed against 4.** The two figures are the same finding at two
+      populations, and each is stated with the selection that produced it, because a count without
+      its query is the fault item 22 names -- the 5 was first written with no files named, on the
+      report that applies that rule.
+    - **The decomposition of that 5 is worth more than the correction (VERIFY), and it is the
+      cheerful mirror of the #107 fault.** The three files are not three copies of one predicate:
+      `test_configs.py` asks whether the field is **declared**, `test_encoder_frozen.py` whether the
+      arm is **reachable and usable**, `test_task_dims.py` whether it is **pinned in the kwargs dict
+      the cache keys on** -- 1, 2 and 2 failures, three questions, three reasons to go red. **Which
+      is why the replacement practice works without anyone remembering the list: grep a sibling
+      coefficient's name and run every file that mentions it, and all three turn up.**
+    - **So the practice has two legs: assert the match, AND make the condition non-vacuous before
+      neutering the assertion that reads it.** Guarding only the anchor leaves standing the case that
+      looks most like a hole -- a passing suite with the guard visibly removed -- and that is the
+      reading which gets written into a report.
 
 ## 6. How VERIFY signs off or rejects
 

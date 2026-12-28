@@ -62,6 +62,7 @@ GRN500_KWARGS = {
     "dim_int": 64,
     "dim_static": 64,
     "ema": 0.996,
+    "encoder_frozen": False,
     "horizon": 5,
     "info_k": 64,
     "info_lambda": 0.1,
