@@ -70,12 +70,34 @@ is why its limb count is 4 where the old control's was 3.
 
 So the ranks in this project's records are **not stable across commits** while the R²s are, and the
 consequence is a restriction on what may be said: **the only sound rank comparison is within these
-eight records**, which share a commit, a data seed and two configurations. Comparing today's ratios
+eight records**, which share a commit, a data seed and two configurations.
+
+> **CORRECTED BY ORCHESTRATOR, 2026-12-28 (VERIFY's required fix on this PR; report 084, PR #98).**
+> **Both the conclusion and the restriction derived from it are wrong, and the counterexample is this
+> section's own second pair.** There are two matched control pairs, and **only one moved**:
+> configuration 7 goes 10.1735 → 3.0111 (3.4×) and target 33.6804 → 10.5444, but **configuration 19
+> goes 1.1411 → 1.2239 — 1.07×, agreeing to 7 %** — with target 2.0580 → 2.3553, agreeing to 14 %.
+> **A commit that changed the estimator moves both pairs.** And it changed nothing: `effective_rank`
+> (`latentflow/eval/metrics.py:592`) is **byte-identical** in every commit that touched the file.
+> **The restriction is insufficient as well as unnecessary**: these eight records differ in seed, and
+> report 084 measures rank spanning **37.26×** across the seeds of one arm at one commit, so "within
+> these eight" is not a safe comparison either. What is true is F-18: **rank is stable across commits
+> and unstable across seeds**, and the scatter is widest exactly where the latent is degenerate. Comparing today's ratios
 against F-14's 0.486, a median over 49 records written at many commits, would be the looser reading,
 and it is not the one §3 rests on. I have not investigated which commit moved the rank; it is not
 needed for this probe's verdict and inventing a cause for it after the fact is not a measurement.
 
 ## 3. What moved: the residual step does exactly what F-14 predicted
+
+**Why report 084's 37× does not reach this section, which is the point ORCHESTRATOR would not have
+made and VERIFY did.** F-18 is about rank **levels** scattering across seeds. The quantity here is a
+**ratio inside a single record** — rank(`z_T`) over rank(`f(o_0)`), same run, same seed, same forward
+pass, same batch — so seed-to-seed scatter in the levels cancels in the numerator and denominator
+together and does not reach it. **These eight records demonstrate it rather than assume it: their
+ranks span 1.224 to 20.787, a factor of 17, while the ratio separates the arms with no overlap at
+all** — every record carrying the residual step is **≥ 1.342** and every record without it is
+**≤ 0.696**. **The one claim in this report that rests on rank is the claim rank's instability leaves
+standing.**
 
 Ratio of rank(`ẑ_T`) to rank(`f(o_0)`) — above 1 means the rollout expands rank, below 1 that it
 contracts, which is F-14's finding:
@@ -126,9 +148,16 @@ been executed as the rank limbs alone, that record would have been selected.
 076 §5 approved and priced; and this is a diagnostic probe, not a pre-registered experiment, so
 nothing here is a result for a paper table.
 
-**Counted rather than carried forward: 0 of 33.** Over every full-budget GRN-500 `world_model` record
+**Counted rather than carried forward: 0 of 41** (as written, 33; **corrected by ORCHESTRATOR,
+2026-12-28**, VERIFY's required fix on this PR). Over every full-budget GRN-500 `world_model` record
 with latent diagnostics reachable on any branch, deduplicated by path and with half-budget records
-refused by D-55 as F-17 requires — **33 records, 0 clearing all four D-53 limbs.** I had expected 29,
+refused by D-55 as F-17 requires, `scripts/count_floor_clearances.py` prints **41 records, 0 clearing
+all four D-53 limbs**, with 26 half-budget records refused — measured at this report's own head
+`bae45a9`. **41 − 33 is exactly this probe's eight records, so 33 is the count taken before the runs
+this report is about were committed.** The numerator is 0 either way, which is why it read clean: **a
+zero count is robust to widening its population, so widening the population is the one audit
+guaranteed to agree with it.** The ESCALATIONS entry was corrected at the same time; this paragraph
+was missed in that pass, **and the report is what a reader opens.** I had expected 29,
 by adding these eight to report 080's "0 of 21 across all four levers"; that arithmetic was wrong,
 because the earlier figure's scope was the four levers and this one is every full-budget record,
 which also takes in the `ema` and `vc_gamma` arms. **A running total maintained by addition drifts
@@ -166,9 +195,12 @@ same holds of an invariant a docstring states and no test reads.
 
 ## 6. Checks
 
-- `tests/test_recorded_latent_columns.py`, 6 tests, **5 passed, 1 skipped**. The skip is the defect's
-  own evidence: it reports the 59-and-0 count and becomes an assertion as soon as a post-fix record
-  exists — the eight records here are the first, and it now asserts.
+- `tests/test_recorded_latent_columns.py`, 6 tests, **6 passed** (as written, "5 passed, 1 skipped";
+  corrected by ORCHESTRATOR — the same bullet's own next sentence says the skip becomes an assertion
+  once a post-fix record exists, and these eight records are those, so on this branch it asserts and
+  the figure beside it was the pre-branch one). The skip was the defect's
+  own evidence: it reported the 59-and-0 count and became an assertion as soon as a post-fix record
+  existed — the eight records here are the first, and it now asserts.
 - With `test_source_rank.py`, `test_pusht2_run.py`, `test_configs.py`, `test_task_dims.py`,
   `test_rollout_bar.py`, `test_wm_selection_floor.py`: **204 passed, 1 skipped**.
 - The first test reads `latent_health`'s **own return** rather than a list written in the test, so the
