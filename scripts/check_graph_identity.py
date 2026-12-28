@@ -16,7 +16,12 @@ repair. `config.graph_identity` is written by `scripts/random_plan_control.py::g
 the reference is read out of a committed record rather than hard-coded here, so this script cannot
 disagree with the corpus it checks.
 
-Needs numpy, scipy, pyyaml and the SERGIO clone -- NOT torch. It builds no model.
+Needs numpy, scipy, pyyaml, **networkx** (SERGIO imports it) and the SERGIO clone -- NOT torch. It
+builds no model. The versions that produced the committed fingerprints are numpy 2.5.3, scipy
+1.18.1, pyyaml 6.0.3, networkx 3.7 on CPython 3.13.18; pin them when checking on a new machine,
+because the steady state comes out of a simulation and a different numerical library is the likeliest
+thing to move a hash. networkx was missing from an earlier version of this list and the install line
+built from it failed partway (found by the coordinator session before it reached the cluster).
 """
 
 from __future__ import annotations

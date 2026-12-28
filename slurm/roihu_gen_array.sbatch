@@ -1,0 +1,54 @@
+#!/bin/bash
+# GRN-500 regeneration on the third cluster -- ORCHESTRATOR instruction 102 §1 and §3.
+#
+# --account is NOT hard-coded: the project id is public-repo-sensitive, like every other cluster
+# template here. Pass it on the command line:
+#   sbatch --account="$ROIHU_ACCOUNT" --array=0-239 slurm/roihu_gen_array.sbatch "$ROOT"
+#
+# $1 is the root the environment and the data live under. Everything is written beneath it, so a
+# run can be pointed at a home directory when the project's own disks are full -- which they were
+# when this was written (scratch 10T of 10T, 1.1M of 1.1M files).
+#
+# ONE TASK = ONE (seed, shard). 10 seeds x 24 shards = 240 tasks, which is the corpus
+# `docs/BUDGET.md:284,286` prices at 352.7 + 60.6 = 413.3 CPU-h: shards 0-19 are the uniform
+# stream and 20-23 are D-22's compositional top-up, which passes --split-file so an inadmissible
+# plan is skipped BEFORE it is paid for. That is why the top-up measured 60.6 CPU-h against the
+# 70.5 projected.
+#
+# --record-steps is NOT optional here (instruction 102 §1). It stores o_steps, the profiles at
+# t = 1..T-1, which D-85's multi-step term needs and which no shipped shard carries (DEV-028).
+# There is no second pass that adds the field: a corpus generated without it has to be generated
+# again. Measured cost of carrying it, 10 plans each way on the orchestrator's container:
+# 41,155 bytes without and 111,789 with, i.e. 2.72x the bytes and under 2 % of the time.
+#SBATCH --job-name=lf-grn-gen
+#SBATCH --partition=small
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=4G
+#SBATCH --time=04:00:00
+#SBATCH --output=logs/%x-%A_%a.out
+set -euo pipefail
+
+ROOT="${1:?usage: sbatch ... slurm/roihu_gen_array.sbatch <root>}"
+cd "$ROOT/repo"
+
+# Single-threaded on purpose: the 3.6054 CPU-s per plan this job is budgeted against was measured
+# at one allocated CPU, and letting the BLAS take cores would bill cores that do no work. The
+# generation itself is a SERGIO integration loop, not a matrix workload.
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export LF_SERGIO_DIR="$ROOT/sergio"
+# shellcheck disable=SC1091
+. "$ROOT/venv/bin/activate"
+
+task="$SLURM_ARRAY_TASK_ID"
+seed=$(( task / 24 ))
+shard=$(( task % 24 ))
+
+args=(--mode data --graph-seed "$seed" --shard "$shard" --n-plans 1750 --n-shards 24
+      --record-steps --data-root "$ROOT/data/grn500" --results-root "$ROOT/results/_smoke")
+if [ "$shard" -ge 20 ]; then
+  args+=(--split-file data/splits/grn500_compositional.npz)
+fi
+
+echo "task=$task seed=$seed shard=$shard host=$(hostname) arch=$(uname -m)"
+python scripts/gen_grn_data.py "${args[@]}"
