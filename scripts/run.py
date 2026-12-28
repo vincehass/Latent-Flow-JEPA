@@ -94,6 +94,7 @@ from latentflow.utils.tuning import (
     apply_probe_overrides,
     config_overrides,
     grid_size,
+    record_selection_keys,
     refuse_overrides_the_sampler_owns,
     sample_configs,
     sampler_seed,
@@ -651,6 +652,29 @@ def release_checkpoints(chaining) -> None:
         return
     for phase in ("phase1", "phase2"):
         clear_training_state(Path(chaining.directory) / phase)
+
+
+def _write_record(root, experiment, task, method, seed, metrics, cfg, *, device,
+                  wall_time_s, extra, tune_record, episode_seed, n_episodes):
+    """The only place `scripts/run.py` writes a record, so no task branch can skip a step.
+
+    `save_result` is reached through here and nowhere else. Four of the five save paths -- both
+    pixel branches, PushT-2 and Maze2D -- once wrote `extra["tune"] = tune_record` and stopped
+    there, while D-43's selection keys were written by the GRN-500 fall-through alone. The records
+    were well formed and complete except for two names, so nothing failed; the only symptom was
+    `scripts/select_config.py` refusing those tasks' planner sweeps with a message about tau, which
+    is GRN-500's blocker and not theirs. Pinned by
+    `tests/test_selection_keys_every_task.py::test_main_reaches_save_result_through_no_direct_call`.
+
+    `episode_seed=None` marks a record with no episode set at all -- the `--phase1-only` sweep,
+    which is selected on `val_end_point_relative`, a quantity already in `metrics`. It is the one
+    caller for which there is nothing to rename, and it says so by passing None rather than by
+    being a branch that forgot.
+    """
+    if episode_seed is not None:
+        record_selection_keys(metrics, extra, tune_record, episode_seed, n_episodes)
+    return save_result(root, experiment, task, method, seed, metrics, cfg, device=device,
+                       wall_time_s=wall_time_s, extra=extra)
 
 
 def main() -> None:
@@ -1332,9 +1356,10 @@ def main() -> None:
             cfg.get("results_root", "results"))
         if args.smoke:
             root = root / "_smoke"
-        written = save_result(root, args.experiment, task_label(cfg), method_row, args.seed,
-                              metrics, cfg, device=describe_device(device),
-                              wall_time_s=time.time() - t0, extra=extra)
+        written = _write_record(root, args.experiment, task_label(cfg), method_row, args.seed,
+                                metrics, cfg, device=describe_device(device),
+                                wall_time_s=time.time() - t0, extra=extra,
+                                tune_record=tune_record, episode_seed=None, n_episodes=None)
         stage(f"phase 1 only: wrote {anonymise_path(written)}")
         release_checkpoints(chaining)
         print(json.dumps({"result": str(written),
@@ -1543,9 +1568,11 @@ def main() -> None:
         if tune_record is not None:
             extra["tune"] = tune_record
         stage("writing the result")
-        path = save_result(results_root, args.experiment, task_label(cfg), method_row, args.seed,
-                           metrics, cfg, device=describe_device(device),
-                           wall_time_s=time.time() - t0, extra=extra)
+        path = _write_record(results_root, args.experiment, task_label(cfg), method_row, args.seed,
+                             metrics, cfg, device=describe_device(device),
+                             wall_time_s=time.time() - t0, extra=extra,
+                             tune_record=tune_record, episode_seed=episode_seed,
+                             n_episodes=len(episodes))
         release_checkpoints(chaining)
         print(json.dumps({"result": str(path),
                           **{k: metrics[k] for k in ("success_rate", "log_reward_mean",
@@ -1752,9 +1779,11 @@ def main() -> None:
         if tune_record is not None:
             extra["tune"] = tune_record
         stage("writing the result")
-        path = save_result(results_root, args.experiment, task_label(cfg), method_row, args.seed,
-                           metrics, cfg, device=describe_device(device),
-                           wall_time_s=time.time() - t0, extra=extra)
+        path = _write_record(results_root, args.experiment, task_label(cfg), method_row, args.seed,
+                             metrics, cfg, device=describe_device(device),
+                             wall_time_s=time.time() - t0, extra=extra,
+                             tune_record=tune_record, episode_seed=episode_seed,
+                             n_episodes=len(episodes))
         release_checkpoints(chaining)
         print(json.dumps({"result": str(path),
                           **{k: metrics[k] for k in ("success_rate", "mean_log_reward",
@@ -1914,9 +1943,11 @@ def main() -> None:
         if tune_record is not None:
             extra["tune"] = tune_record
         stage("writing the result")
-        path = save_result(results_root, args.experiment, task_label(cfg), method_row, args.seed,
-                           metrics, cfg, device=describe_device(device),
-                           wall_time_s=time.time() - t0, extra=extra)
+        path = _write_record(results_root, args.experiment, task_label(cfg), method_row, args.seed,
+                             metrics, cfg, device=describe_device(device),
+                             wall_time_s=time.time() - t0, extra=extra,
+                             tune_record=tune_record, episode_seed=episode_seed,
+                             n_episodes=len(episodes))
         release_checkpoints(chaining)
         print(json.dumps({"result": str(path),
                           **{k: metrics[k] for k in ("success_rate", "success_rate_agent",
@@ -2293,24 +2324,6 @@ def main() -> None:
         # So that a tuning record says which configuration it is without re-deriving it, and
         # `scripts/select_config.py` can rank the 20 from the files alone.
         extra["tune"] = tune_record
-        # The selection keys, under names that can only mean the validation episode set. The
-        # unprefixed `success_rate`/`distance_mean` above were computed on these same episodes,
-        # so these are not new measurements -- they are the same numbers under a name a selector
-        # cannot confuse with a test-set record. That is the point: `select_best` keys on
-        # `val_episode_*`, so a record scored on `eval_seed` can never be selected on by accident,
-        # whatever else goes wrong.
-        extra["tune"]["episode_set"] = "validation"
-        extra["tune"]["episode_seed"] = episode_seed
-        extra["tune"]["n_episodes"] = len(episodes)
-        metrics["val_episode_distance_mean"] = metrics["distance_mean"]
-        if "success_rate" in metrics:
-            metrics["val_episode_success_rate"] = metrics["success_rate"]
-        # When tau does not exist yet, `grn_metrics` leaves `success_rate` out rather than filling
-        # in a stand-in, so `val_episode_success_rate` is absent here too and `select_best` will
-        # refuse the sweep by name. That refusal is correct and is NOT to be worked around by
-        # selecting on the tie-break: tau is D-29's greedy oracle calibrated on 200 validation
-        # episodes per seed (ESC-003, closed), and that calibration has not been run. See the
-        # BUILD report for the dependency.
     # Which calibration produced `tau` and `R*`, so a reviewer can tell a run scored under one
     # threshold from a run scored under another without re-deriving either.
     extra["calibration"] = (None if calibration is None else
@@ -2326,9 +2339,11 @@ def main() -> None:
         metrics["diagnostic_oracle_shoot_k"] = args.oracle_shoot
         extra["diagnostic_oracle_shoot"] = {k: np.asarray(v).tolist()
                                             for k, v in oracle.items() if k != "x_T"}
-    path = save_result(results_root, args.experiment, task_label(cfg), method_row,
-                       args.seed, metrics, cfg, device=describe_device(device),
-                       wall_time_s=time.time() - t0, extra=extra)
+    path = _write_record(results_root, args.experiment, task_label(cfg), method_row,
+                         args.seed, metrics, cfg, device=describe_device(device),
+                         wall_time_s=time.time() - t0, extra=extra,
+                         tune_record=tune_record, episode_seed=episode_seed,
+                         n_episodes=len(episodes))
     release_checkpoints(chaining)
     print(json.dumps({"result": str(path),
                       **{k: metrics[k] for k in

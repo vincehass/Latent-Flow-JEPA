@@ -2,6 +2,64 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-021 — a PushT-2 planner sweep cannot be selected: success rate is identically 0.0 across every configuration, and D-43's tie-break is a quantity PushT-2 does not record  [OPEN]
+- Raised by: BUILD, 2026-12-28, report `reports/build/2026-12-28_090_pusht2-baselines.md`
+- Trigger: **E-5** ("a protocol deviation that changes a pre-registered prediction, decision rule,
+  seed count, metric or tuning budget"). Selecting a PushT-2 planner configuration now requires
+  either a tie-break D-43 does not name for this task or a different primary metric, and each is a
+  change to a pre-registered decision rule. Not E-4: the measured cost is **4.014 h of
+  instruction 089's ~11 Mac-hour estimate, 36.5%**, well inside budget. Not E-2 or E-1: nothing is queued and nothing is
+  inaccessible. **BUILD is not proposing an option and has selected nothing.**
+- **What was measured.** Instruction 089 items 2 and 3, run in full up to the selection step, all at
+  `4bdc7f4` with `git_dirty=false` and all against `data/pusht2` (never `data/pusht2_k192`):
+
+  | sweep | configs | wall | `success_rate`, every configuration |
+  |---|---|---|---|
+  | `world_model` (`--phase1-only`, the prerequisite) | 20 | 1.323 h | n/a — phase 1 |
+  | `pldm` | 20 | 1.525 h | **0.0 in 20 of 20** |
+  | `sigreg_wm` | 8 | 1.167 h | **0.0 in 8 of 8** |
+
+  The sweeps are otherwise sound: 20 of 20 and 8 of 8 scored on `validation_seed` 54321, 50
+  episodes, `"set": "validation"`, at `budget_fraction` 0.5 — the protocol's envelope exactly.
+- **Why that blocks selection, in two independent limbs.**
+  1. **The primary metric distinguishes nothing.** `val_episode_success_rate` is 0.0 at every
+     configuration of both baselines, so the ranking is a 20-way and an 8-way tie and the tie-break
+     decides the whole selection. `scripts/select_config.py` already refuses this case by name and
+     refuses it correctly: *"all 20 configurations have the identical val_episode_success_rate
+     (0.0), so this sweep distinguishes none of them and selecting would return whichever sorts
+     first."*
+  2. **D-43's tie-break cannot be written for this task.** It is `val_episode_distance_mean`, and
+     PushT-2 computes **no distance to goal at all** — not aggregate, and not per episode: a PushT-2
+     record has no `distance_mean` and no `extra.per_episode` block. This also retires D-44's
+     stated safety net, *"every tuning record already stores the per-episode validation distances,
+     so selection on SR can be recomputed for any tau after the fact"*, which is true of GRN-500 and
+     false of PushT-2.
+- **What must not be done, and why it is written here before anyone proposes it.** The nearest
+  recorded substitute is `median_block_displacement`, and it points the wrong way: its best
+  configuration is 14 at exactly **0.000000**, whose `fraction_block_moved` is the **lowest of the
+  twenty, 0.46**. On a task whose goal is pushing a block to a target, "least block displacement"
+  rewards the planner that leaves the block alone, so that tie-break crowns a no-op. Substituting
+  one quantity for a missing one is the fault instruction 089's own `mean` withdrawal exists to
+  correct, and committing it inside the work that withdrawal authorised would repeat it one level
+  down. BUILD has written no tie-break and selected no configuration.
+- **This is not the tau blocker, and the tau blocker was hiding it.** `scripts/select_config.py`
+  first refused these sweeps with a message naming tau and D-29's greedy oracle. That message is
+  GRN-500's and not PushT-2's: PushT-2 succeeds on a geometric `success_radius` and never needed
+  tau, so its `success_rate` is present. The real cause was that four of `scripts/run.py`'s five
+  save paths never wrote D-43's selection keys — only the GRN-500 fall-through did — so **no
+  planner sweep was selectable on PushT-2, Maze2D or pixel Push-T, and every refusal on those tasks
+  was attributed to tau.** Fixed on this branch (one writer, `_write_record`, plus
+  `tests/test_selection_keys_every_task.py`); the fix is a recording fix and changes no measured
+  quantity, and it does **not** unblock the selection — it makes the refusal name limb 1 instead.
+- **Scope.** This blocks instruction 089's ten-seed finals for both baselines, and it will block our
+  own five LF methods' PushT-2 planner sweep identically whenever that is scheduled, since the
+  obstruction is the task's metric set and not the method. `tab:twoagent` currently has no rows at
+  all: its 70 existing PushT-2 records are E9's, under E9's own mirror-symmetry protocol, and every
+  one is untuned.
+- **What BUILD did not do.** Did not select a configuration; did not write a tie-break for PushT-2;
+  did not re-tune, re-run or re-scope to produce a selectable sweep; did not launch the ten-seed
+  finals, because there is no configuration to launch them with.
+
 ## ESC-020 — LUMI is closed to all access for security reasons with no restoration date, so the ESC-016 probe cannot be read and no GPU work can run  [OPEN]
 - Raised by: BUILD, 2026-12-25, report `reports/build/2026-12-25_064_instruction-040-probe-status.md`
 - Trigger: **E-1** ("Credentials or access") and **E-2** ("jobs pending > 24 h") — the two as
