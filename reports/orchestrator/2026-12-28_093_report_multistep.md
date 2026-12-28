@@ -1,6 +1,6 @@
 # Report 093 — `multistep_eta`: the third recipe change, and the half of it that cannot be built yet
 
-**ORCHESTRATOR, 2026-12-28.** The last of the three changes Vincent approved at 01:08 UTC. Default
+**ORCHESTRATOR, 2026-12-28.** The last of the three changes the requester approved at 01:08 UTC. Default
 0.0 and bit-identical there. D-85, DEV-028, `PAPER_TODO` row 84, `tests/test_multistep.py`.
 
     multistep_eta * (1/(T-1)) sum_{t=1}^{T-1} || z_t - sg[f_target(o_t)] ||^2

@@ -1,4 +1,4 @@
-"""`multistep_eta` -- Vincent's third published-JEPA change: supervise several rollout steps.
+"""`multistep_eta` -- the requester's third published-JEPA change: supervise several rollout steps.
 
     multistep_eta * (1/(T-1)) sum_{t=1}^{T-1} || z_t - sg[f_target(o_t)] ||^2
 
