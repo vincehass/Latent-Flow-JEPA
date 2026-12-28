@@ -194,3 +194,52 @@ def test_the_dino_wm_baseline_inherits_the_very_same_predicate():
     assert "encoder_is_frozen" not in vars(DINOWMWorldModel), \
         "the subclass defines its own copy again"
     assert DINOWMWorldModel.encoder_is_frozen is WorldModel.encoder_is_frozen
+
+
+def test_the_arm_is_reachable_from_a_config_and_from_the_command_line():
+    """The fault VERIFY report 120 found in `multistep_eta`, which this flag had too.
+
+    A dataclass default is not a way to run anything. `apply_override` refuses a key no config file
+    declares -- by design, so a misspelling cannot silently create a setting -- so until the
+    thirteen method configs declared `encoder_frozen`, the arm could be reached only by editing
+    source, and no `selected.json`, no `tab:hparams` cell and no record could ever name it. The
+    flag merged in #107 and was unreachable until this change.
+
+    Asserted as the PAIR, because D-84 refuses the flag on its own: `vc_gamma` defaults to 1.0 and a
+    frozen encoder at a non-zero `vc_gamma` is refused in `__init__`, so `encoder_frozen=true` alone
+    is *correctly* an error and a test that only checked the single override would pass on a flag
+    that can never be used.
+    """
+    from latentflow.utils.config import apply_override, load_config
+
+    cfg = load_config("configs/base.yaml", "configs/methods/world_model.yaml",
+                      "configs/tasks/grn500.yaml")
+    assert cfg["world_model"]["encoder_frozen"] is False, "the shipped default is the published one"
+
+    c = apply_override(cfg, "world_model.encoder_frozen=true")
+    assert c["world_model"]["encoder_frozen"] is True
+    assert isinstance(c["world_model"]["encoder_frozen"], bool), "a string 'true' is not the flag"
+
+    c = apply_override(c, "world_model.vc_gamma=0.0")
+    model = WorldModel(make_cfg(encoder_frozen=True, vc_gamma=0.0))
+    assert model.encoder_is_frozen
+    assert c["world_model"]["vc_gamma"] == 0.0
+
+    with pytest.raises(KeyError, match="no config file declares"):
+        apply_override(cfg, "world_model.encoder_frozen_typo=true")
+
+
+def test_every_method_config_declares_it_so_no_cell_can_be_silently_unfrozen():
+    """All thirteen, not just `world_model.yaml`: a baseline inheriting the block would otherwise
+    hit `apply_override`'s refusal when a sweep or a probe tried to set it."""
+    import glob
+
+    import yaml
+
+    files = sorted(glob.glob("configs/methods/*.yaml"))
+    assert len(files) == 13, files
+    for f in files:
+        with open(f) as fh:
+            block = (yaml.safe_load(fh) or {}).get("world_model") or {}
+        assert "encoder_frozen" in block, f"{f} does not declare it"
+        assert block["encoder_frozen"] is False, f"{f} ships it on"

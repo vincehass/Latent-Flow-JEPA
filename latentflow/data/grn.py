@@ -61,14 +61,25 @@ class EndPointBatch:
     oT: torch.Tensor
     xT: torch.Tensor
     rows: torch.Tensor | None = None
+    # (B, T-1, obs_dim): the observations at t = 1 .. T-1, for D-85's multi-step term. `None` on
+    # every corpus generated before DEV-028, which is all of them, and then **absent from
+    # `as_dict()` entirely** rather than present as `None` -- `WorldModel.loss` tests membership
+    # with `"o_steps" not in batch` and raises when the term is on, so a key carrying `None` would
+    # turn that explanatory refusal into a `TypeError` several lines later. t = T is `oT`'s and is
+    # not repeated here; t = 0 is `o0`'s.
+    o_steps: torch.Tensor | None = None
 
     def as_dict(self) -> dict:
-        return {"o0": self.o0, "plan": self.plan, "oT": self.oT, "xT": self.xT}
+        d = {"o0": self.o0, "plan": self.plan, "oT": self.oT, "xT": self.xT}
+        if self.o_steps is not None:
+            d["o_steps"] = self.o_steps
+        return d
 
     def to(self, device) -> EndPointBatch:
         """`rows` stays where it is: it indexes the dataset's CPU tensors, not the device's."""
         return EndPointBatch(*(t.to(device) for t in (self.o0, self.plan, self.oT, self.xT)),
-                             rows=self.rows)
+                             rows=self.rows,
+                             o_steps=None if self.o_steps is None else self.o_steps.to(device))
 
 
 class GRNEndPointDataset:
@@ -81,7 +92,7 @@ class GRNEndPointDataset:
     def __init__(self, o0: np.ndarray, plans: np.ndarray, oT: np.ndarray,
                  plan_index: np.ndarray, unperturbed_profile: np.ndarray | None = None,
                  graph_seed: int = -1, split: str = "train",
-                 provenance: dict | None = None):
+                 provenance: dict | None = None, o_steps: np.ndarray | None = None):
         if not (len(o0) == len(plans) == len(oT) == len(plan_index)):
             raise ValueError("o_0, plans, o_T and plan_index must have the same length")
         order = np.argsort(plan_index, kind="stable")        # a deterministic, shard-free order
@@ -91,6 +102,17 @@ class GRNEndPointDataset:
         self.plan_index = torch.as_tensor(np.asarray(plan_index)[order], dtype=torch.long)
         self.unperturbed_profile = (None if unperturbed_profile is None else
                                     torch.as_tensor(unperturbed_profile, dtype=torch.float32))
+        # DEV-028 / D-85: the profiles at t = 1..T-1. `None` on every shard generated before
+        # `--record-steps`. Shape checked here, not at the first optimiser step, because a
+        # mis-shaped array broadcasts inside the loss.
+        self.o_steps = (None if o_steps is None else
+                        torch.as_tensor(np.asarray(o_steps)[order], dtype=torch.float32))
+        if self.o_steps is not None:
+            want = (len(self.o0), self.plans.shape[1] - 1, self.o0.shape[1])
+            if tuple(self.o_steps.shape) != want:
+                raise ValueError(
+                    f"o_steps is {tuple(self.o_steps.shape)}, not {want}: (N, T-1, obs_dim). "
+                    f"t = T is o_T's and t = 0 is o_0's.")
         self.graph_seed = int(graph_seed)
         self.split = split
         # What the shards said about the split they were filtered against, for the result record
@@ -116,7 +138,8 @@ class GRNEndPointDataset:
 
     def batch(self, idx: torch.Tensor) -> EndPointBatch:
         return EndPointBatch(o0=self.o0[idx], plan=self.plans[idx], oT=self.oT[idx],
-                             xT=self.oT[idx], rows=torch.as_tensor(idx, dtype=torch.long))
+                             xT=self.oT[idx], rows=torch.as_tensor(idx, dtype=torch.long),
+                             o_steps=None if self.o_steps is None else self.o_steps[idx])
 
     def iter_batches(self, batch_size: int, generator: torch.Generator | None = None,
                      shuffle: bool = True, drop_last: bool = True,
@@ -254,6 +277,8 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
             f"`python scripts/gen_grn_data.py --mode data --graph-seed {graph_seed} ...` "
             f"(see docs/BUDGET.md for the cost).")
     parts: dict[str, list] = {k: [] for k in EXPECTED_KEYS}
+    have_steps: list[bool] = []
+    step_parts: list = []
     unperturbed = None
     shard_sha: dict[str, str] = {}
     shard_source: dict[str, str] = {}
@@ -264,6 +289,12 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
                 raise ValueError(f"{path} is missing {missing}; regenerate it")
             for k in EXPECTED_KEYS:
                 parts[k].append(z[k])
+            # DEV-028's optional key. **All or nothing across the shards**: a corpus carrying
+            # intermediates for some plans only would train D-85's term on a subset chosen by the
+            # glob's order.
+            have_steps.append("o_steps" in z.files)
+            if have_steps[-1]:
+                step_parts.append(z["o_steps"])
             if unperturbed is None and "unperturbed_profile" in z.files:
                 unperturbed = z["unperturbed_profile"]
             # A shard generated before instruction 007 §2 carries no `split_sha256`, and one
@@ -275,7 +306,16 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
     # Before anything is merged: an evaluation shard here is not a training shard with a flag on
     # it, it is a different stream whose indices start at 0.
     bare_source = _check_sources(shard_source, graph_seed, "training")
+    if any(have_steps) and not all(have_steps):
+        carried = [p.name for p, h in zip(shards, have_steps) if h]
+        raise ValueError(
+            f"{sum(have_steps)} of {len(shards)} shards in {root} carry `o_steps` ({carried}). "
+            f"It is all or nothing: a corpus that carries intermediates for some plans would "
+            f"train D-85's multi-step term on a subset chosen by the glob's order. Regenerate "
+            f"the rest with `--record-steps`, or delete the ones that have it.")
     joined = {k: np.concatenate(v) for k, v in parts.items()}
+    if all(have_steps) and step_parts:
+        joined["o_steps"] = np.concatenate(step_parts)
     order = np.argsort(joined["plan_index"], kind="stable")
     joined = {k: v[order] for k, v in joined.items()}
     applied_sha = ""
@@ -312,7 +352,9 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
         keep = np.ones(len(joined["is_train"]), dtype=bool)
     else:
         raise ValueError("split must be 'train', 'validation' or 'all'")
-    sel = {k: joined[k][keep] for k in ("o_0", "plans", "o_T", "plan_index")}
+    keys = ("o_0", "plans", "o_T", "plan_index")
+    keys = keys + ("o_steps",) if "o_steps" in joined else keys
+    sel = {k: joined[k][keep] for k in keys}
     if max_examples is not None:
         sel = {k: v[:max_examples] for k, v in sel.items()}
     bare = sorted(name for name, sha in shard_sha.items() if not sha)
@@ -330,6 +372,11 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
         "shards_without_split_sha256": len(bare),
         # named, not just counted, so a half-regenerated seed is visible in the record
         "shards_without_split_sha256_names": bare,
+        # VERIFY report 121: the two tasks must answer "could this corpus feed D-85's multi-step
+        # term" the same way, so this key lands here in the same change that gives GRN the flag
+        # rather than afterwards. It is a property of the DATA a result is read against, not of the
+        # run's config.
+        "carries_o_steps": bool("o_steps" in joined),
         "shard_split_sha256_values": sorted({sha for sha in shard_sha.values() if sha}),
         "plan_sources": sorted({src for src in shard_source.values() if src}),
         "shards_without_plan_source": len(bare_source),
@@ -337,7 +384,8 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
     }
     return GRNEndPointDataset(sel["o_0"], sel["plans"], sel["o_T"], sel["plan_index"],
                               unperturbed_profile=unperturbed, graph_seed=graph_seed,
-                              split=split, provenance=provenance)
+                              split=split, provenance=provenance,
+                              o_steps=sel.get("o_steps"))
 
 
 def load_grn_eval_set(data_root: str | Path, graph_seed: int,

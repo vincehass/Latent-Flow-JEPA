@@ -350,6 +350,13 @@ def main() -> int:
                     help="pilot: also run this many 3-window knockout probes (is 1,000 enough?)")
     ap.add_argument("--record-every", type=int, default=0,
                     help="pilot: record the state every N micro-steps for the convergence curve")
+    ap.add_argument("--record-steps", action="store_true",
+                    help="--mode data: also store o_steps, the profiles at t = 1..T-1, which "
+                         "D-85's multi-step term needs and no shipped shard carries (DEV-028). "
+                         "The machinery already existed -- `--record-every` collects exactly these "
+                         "profiles and `convergence_curve` reduces them to three numbers before "
+                         "they are discarded -- so this costs no extra integration and the shards "
+                         "are bit-identical in every other array.")
     ap.add_argument("--results-root", default="results/_smoke")
     ap.add_argument("--data-root", default="data/grn500",
                     help="--mode data: the shard path is <root>/seed_<k>/shard_<s>.npz, so the "
@@ -374,6 +381,19 @@ def main() -> int:
                          "of them are training (index < 30,000); the other two are for re-running "
                          "one side of the split on its own")
     args = ap.parse_args()
+    if args.record_steps:
+        # The flag has to switch the recording ON, or `rollout_plan` returns no trace and the key
+        # would be silently absent from a shard generated with it. Refused rather than coerced when
+        # `--record-every` is already set to something that does not divide a plan step: the
+        # reshape to (horizon, records_per_action, n_genes) is exact only then, and a coarser
+        # setting yields fewer than one record per action.
+        if args.record_every == 0:
+            args.record_every = args.micro_steps
+        elif args.micro_steps % args.record_every != 0:
+            raise SystemExit(
+                f"--record-steps with --record-every {args.record_every}: it must divide "
+                f"--micro-steps ({args.micro_steps}) so that each plan step ends on a recorded "
+                f"profile. o_steps is taken as the last record of each step.")
 
     # `expert_fraction` comes from the task config unless the flag overrides it. Read here rather
     # than defaulted in `add_argument`, so that the number the paper pre-registered lives in one
@@ -405,6 +425,7 @@ def main() -> int:
         from latentflow.envs.grn_split import CompositionalSplit
         comp = CompositionalSplit.load(args.split_file)
     plans, ends, traces, log_rewards, populations, starts = [], [], [], [], [], []
+    step_profiles: list = []
     kept_indices, n_skipped = [], 0
     for i in range(args.n_plans):
         idx = args.shard * args.n_plans + i      # disjoint slices of one plan stream
@@ -435,7 +456,13 @@ def main() -> int:
             if args.save_cells:
                 populations.append(cells.astype(np.float32))
             if tr is not None:
-                traces.append(tr.reshape(args.horizon, -1, args.n_genes))
+                reshaped = tr.reshape(args.horizon, -1, args.n_genes)
+                traces.append(reshaped)
+                if args.record_steps:
+                    # The profile at the END of each action, and the first T-1 of them: t = T is
+                    # `o_T`'s and t = 0 is `o_0`'s. `[:, -1]` rather than `[:, 0]` so the slice is
+                    # right even if `--record-every` is finer than one record per action.
+                    step_profiles.append(reshaped[:-1, -1, :].astype(np.float32))
             continue
         else:
             plan = enumerated_plan(args.source, idx, comp, args.n_genes, args.horizon)
@@ -453,7 +480,10 @@ def main() -> int:
         if args.save_cells:
             populations.append(cells.astype(np.float32))
         if tr is not None:
-            traces.append(tr.reshape(args.horizon, -1, args.n_genes))
+            reshaped = tr.reshape(args.horizon, -1, args.n_genes)
+            traces.append(reshaped)
+            if args.record_steps:
+                step_profiles.append(reshaped[:-1, -1, :].astype(np.float32))
     cpu_plans_s = time.process_time() - t0
     wall_plans_s = time.perf_counter() - w0
 
@@ -543,6 +573,10 @@ def main() -> int:
                    "split_sha256": np.array("" if comp is None else comp.fingerprint())}
         if populations:
             payload["cells_T"] = np.asarray(populations)
+        if step_profiles:
+            # Absent, not empty, when the flag is off: a (0,)-shaped array would make the loader's
+            # "does this shard carry it" test read as yes.
+            payload["o_steps"] = np.asarray(step_profiles, dtype=np.float32)
         np.savez_compressed(out, **payload)
         metrics["shard_bytes_on_disk"] = float(out.stat().st_size)
 
