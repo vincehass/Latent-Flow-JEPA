@@ -123,3 +123,50 @@ One further run was voided by my own hand: I restored the sabotaged file while a
 still reading the tree, so that result is not quoted here. §3's claim rests on the three sabotages
 above and on `_write_record` appearing in no test, which is a property of the tree rather than of a
 run.
+
+---
+
+# Addendum — §2's required fix verified at `25c057c`, and the gap's true size
+
+**Closed.** `data_identity` is assembled once at `scripts/run.py:1165`, after the task dispatch, and
+merged into `extra` inside `_write_record` at `:688`. It is a **keyword-only parameter with no
+default**, so a sixth caller raises rather than writing a record that cannot name its bytes, and it
+is passed at all five sites. `anonymise_path` is applied to the root, which is the right instinct
+for a field that is about to be committed to a public repository.
+
+Sabotages, baseline **21 passed** over `tests/test_record_data_provenance.py`,
+`tests/test_data_identity.py` and `tests/test_selection_keys_every_task.py`:
+
+| sabotage | result |
+|---|---|
+| the helper stops merging `data_identity` | **3 failed**, 18 passed |
+| the parameter acquires a default | **1 failed**, 20 passed |
+| one of the five callers drops the keyword | **2 failed**, 19 passed |
+
+**My own neighbourhood was wrong first time and the error is the one this project keeps making.** I
+ran the two files named in the handover and read **16 passed** with the default-acquiring sabotage
+applied, which would have been reported as the signature guarantee being undefended. The assertion
+that catches it is `tests/test_data_identity.py:128` — `params["data_identity"].default is
+inspect.Parameter.empty` — in a third file I had not run. `grep -rln data_identity tests/` names
+both files in one command, which is report 120's replacement practice exactly: **grep the symbol and
+run every file that names it, rather than choosing the neighbourhood from what the objective, or a
+handover note, happens to mention.** Third instance this week, first one where the list I trusted
+came from another session rather than from my memory.
+
+**The gap is larger than §2 said, and the corrected figure should travel with the fix.** Across the
+whole corpus on this branch:
+
+- **1,472 records carry a `git_sha`, and `config.data` is non-null in 0 of them** — the field has
+  never held anything, on any task, in the project's history.
+- **`extra.data_provenance` sits on 71**, and every one is a GRN task: GRN-500 **47**, GRN-40 **13**,
+  GRN-60 **11**.
+
+So **1,401 of 1,472 records cannot name the bytes they consumed**, and the 48 reviewed here are a
+small part of it. One consequence to state plainly: this fix cannot repair the existing records. The
+48 PushT-2 baseline records stay unable to say which corpus they trained on, and the only remedies
+are a re-run or a separate note recording what was used, on the authority of whoever ran it.
+
+(The handover's wording, "`config.data` is null in 0 of 1,423", inverts its own measurement; the
+sense that matches both of our numbers is null in **all** of them. My denominator is 1,472 on this
+branch against 1,423, which is this branch's 48 new records plus one — stated because a count
+without its revision is how two sessions spend an hour on a one-unit gap.)
