@@ -294,6 +294,32 @@ class PushT2:
         cont = np.stack([[grid_action(a) for a in row] for row in plan])
         return self.rollout(state, cont)
 
+    def rollout_states(self, state: PushTState, plan) -> tuple[PushTState, list[PushTState]]:
+        """Apply a continuous plan and return the end state and **every state it passed through**.
+
+        `rollout`'s own trace holds `block_pose` alone -- three numbers -- while an observation is
+        `state.observe(rng, sigma)`: block pose, pusher poses and noise. So that trace is not
+        `o_t`, and DEV-028's `o_steps` cannot be built from it. This returns the states themselves,
+        which is the smallest thing that can be observed later.
+
+        The returned list is `[s_1, ..., s_T]` and **excludes the start state**, matching
+        `rollout_states` on `WorldModel`: `o_0` is already stored and t = 0 is not a prediction.
+        """
+        plan = np.asarray(plan, dtype=float).reshape(-1, self.n_pushers, 2)
+        cur = state
+        states: list[PushTState] = []
+        for t in range(plan.shape[0]):
+            cur = self.step(cur, plan[t])
+            states.append(cur)
+        return cur, states
+
+    def rollout_discrete_states(self, state: PushTState,
+                                plan) -> tuple[PushTState, list[PushTState]]:
+        """As `rollout_states`, for a `(T, n_pushers)` plan of 5x5 grid indices."""
+        plan = np.asarray(plan).reshape(-1, self.n_pushers)
+        cont = np.stack([[grid_action(a) for a in row] for row in plan])
+        return self.rollout_states(state, cont)
+
     # ------------------------------------------------------------------------------ episodes
     def sample_episode(self, rng: np.random.Generator) -> tuple[PushTState, np.ndarray]:
         """A start state and a goal position for the block, both inside the arena."""
