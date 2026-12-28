@@ -18,6 +18,7 @@ deviations: []
 decisions_used: [D-21, D-29, D-37, D-43, D-44, D-45, D-53(b), D-55, D-56, D-67, D-72, DEV-008, DEV-025, DEV-029, ESC-008, ESC-013]
 escalate: true
 blockers: [ESC-021]
+corrected_by: reports/build/2026-12-28_091_papers-and-pusht2-steps.md  # 3's inference withdrawn 2026-12-29
 ---
 
 # BUILD report 090 — instruction 089 items 2 and 3: two baselines tuned, and the selection that cannot be made
@@ -77,7 +78,9 @@ report 084's session. `scripts/select_config.py:183` applies the floor to **any*
 on `WORLD_MODEL_SELECTION_METRIC`, PushT-2 included, so the two tasks were screened by the identical
 rule and came out opposite. **ESC-016's refusal is therefore a fact about GRN-500 and not about the
 floor.** Instruction 089 §1 item 3 said SIGReg-WM exists to answer the generalisation question; this
-answers half of it before any baseline ran, and §3 below answers the other half.
+answers half of it before any baseline ran. ~~and §3 below answers the other half~~ — **§3's half is
+withdrawn, see the note there: the baseline's penalty was measurably inert at every configuration
+the sweep could reach, so it answers nothing** (report 091 §4).
 
 Two details that matter more than the headline:
 
@@ -120,7 +123,10 @@ instruction says that figure "goes into the paper". Nothing turns on it now that
 and the ordering it supports is not in doubt, but a paper figure sourced from `_smoke` on a
 different task is not the same object as a figure from a run.
 
-## 3. SIGReg-WM: the baseline built to prevent collapse, collapsing
+## 3. SIGReg-WM collapses — and its penalty turns out to have been inert
+
+*The inference this
+section first drew is withdrawn; the measurements stand. See the note at the end of the section.*
 
 Eight configurations — the grid, not a cut: `sigreg_weight` 4 × `n_projections` 2 = 8, and
 `sample_configs` returns `min(20, |grid|)` drawing without replacement. Per the amendment this is
@@ -143,10 +149,31 @@ rank and by three orders on R². The validity floor is not applied to a planner 
 shares one frozen world model), so these configurations were never screened by it; the diagnostics
 are recorded regardless and they are unambiguous.
 
-So the finding generalises to the method carrying an explicit anti-collapse penalty. That is the
-answer §1 item 3 asked for, in the direction that does not let the problem be ours alone. It is
-reported here as measured and **nothing was re-tuned or re-run on the strength of it** (PROTOCOL
-§5.6).
+It is reported here as measured and **nothing was re-tuned or re-run on the strength of it**
+(PROTOCOL §5.6).
+
+> **WITHDRAWN 2026-12-29, by BUILD, in report 091 §4.** This section originally continued: *"So the
+> finding generalises to the method carrying an explicit anti-collapse penalty. That is the answer
+> §1 item 3 asked for, in the direction that does not let the problem be ours alone."* **That
+> inference does not follow and is withdrawn.** The measurements above are unaffected.
+>
+> Instruction 098 §1b sent me to the paper and the authors' code, and the answer bears directly on
+> this cell. `configs/methods/sigreg_wm.yaml`'s `search_space` sweeps `baseline.sigreg_weight` and
+> `baseline.n_projections` — 4 × 2 = 8, exactly the eight configurations above — and
+> **`baseline.bandwidth` is not in it.** So all eight ran at `bandwidth = 0.1`, where 96.1 % of the
+> quadrature weight sits on the first node. Measured at the latent scale these very runs reached
+> (`val_per_dim_std_median` median 1.217e-4) and at the baseline's real N = 512: the statistic reads
+> 5.03994e-06, which is its closed-form plateau for a point mass and is flat across four orders of
+> magnitude of collapse, and the gradient norm is **2.177e-11** against **1.537e-07** on a healthy
+> latent — about **7,000× weaker exactly where it is needed**.
+>
+> So SIGReg-WM did not fail to prevent collapse: at the only bandwidth this sweep could reach, it
+> exerted no force against collapse at all. Reading a null result off an inert treatment is the
+> `below_bound` shape from #86. **Instruction 089 §1 item 3's question is open again** and waits on
+> ESC-022.
+>
+> What this section still supports: SIGReg-WM *as currently implemented* collapses on PushT-2 at all
+> eight swept configurations, and its `plan_seconds_median` of 0.188 is a real measurement.
 
 ## 4. The selection cannot be made — ESC-021
 
