@@ -108,3 +108,56 @@ rested on the records' content and on the 146x appearing in none of them rather 
 machine is deterministic for that build and nothing about seeds 1-9, each of which gets its own graph.
 At 52.3 s a build, all ten cost about **nine minutes** against the 413 CPU-h they protect, so the
 default is the only cheap thing here worth not economising on.
+
+---
+
+## Addendum — the three fixes at `baf37ac`, reviewed on that head
+
+A verdict at one sha does not cover a later head, and `--all-seeds` is new code with a refusal path,
+so it gets its own measurements rather than a reading of the diff.
+
+**All three notes landed, and accurately.** The template now carries the `cpu_s_per_plan` basis with
+the sentence about why the wall-clock ratio is the wrong instrument, the unchanged file count beside
+the disk comment, and the `_smoke` caveat at the call site — including the point I had not made, that
+these records sit under `$ROOT` rather than in `results/`, so nothing enters the repository until
+somebody copies it.
+
+**`--all-seeds`, verified both ways.** The refusal fires and exits 1 *before any build*, and it is
+scoped: `--seed 1 --workdir /tmp/one` still proceeds to a build, which is the documented per-seed use.
+`failed = [s for s in seeds if not check(...)]` is a comprehension, so a mismatch at seed 0 still runs
+the other nine and writes all ten records — the right trade, given that the docstring argues a
+mismatch is the more valuable result.
+
+**Seed 7 reproduces all nine fields in 42.3 s** — a seed neither container had checked, so three of the
+ten are now confirmed across two machines (0 and 7 here, 3 on the orchestrator's).
+
+### The per-seed claim is now measured rather than reasoned, and it is stronger than it reads
+
+Across the ten committed references, `edges_sha256`, `edge_weights_sha256`, `steady_state_sha256`,
+`pool_sha256` and `x_star_sha256` each take **ten distinct values** — seed 0's `52cdb82f02f2f423`
+against seed 7's `9844caeb3ed19c08`. So a pass at one seed tests nothing whatever about the other
+nine's hashes, and `--all-seeds` is not ceremony.
+
+**The other side of the same measurement, which the "all nine fields" headline hides:** `n_genes`,
+`n_edges` (1,920) and `mean_in_degree` (3.84) are **identical across all ten seeds**, and `graph_seed`
+is the input. Four of the nine fields discriminate; a machine that built a different graph but kept the
+edge count would still print four OK lines. Nothing to fix — the hashes are the test and they are
+exact — but "9 of 9" is not nine independent checks, and a mismatch report should be read by which
+fields differ rather than by how many.
+
+### REQUIRED — the rule the new comment cites is in neither document a reader would open
+
+The call-site comment says "rule 7 forbids aggregating `_smoke`". **`PROTOCOL.md`'s rule 7 is about
+protocol deviations needing a `docs/DEVIATIONS.md` line and an approval, and the string `_smoke` does
+not occur in `PROTOCOL.md` at all.** The rule is **`prompts/BUILD.md` rule 7** ("Smoke runs may be
+dirty but go under `results/_smoke/` and are never aggregated"), with the verification half at
+`prompts/VERIFY.md:64` ("no `results/_smoke/` file is aggregated"). Someone following the citation to
+the protocol finds a rule about deviations and concludes either that the comment is confused or that
+the constraint does not exist.
+
+**And the reason this is worth more than a reference fix: the rule lives only in the two agents'
+prompts.** It is in no register — not `PROTOCOL.md`, not `DECISIONS.md`, not `DEVIATIONS.md`. This job
+is about to put **273 cost records of a 413-CPU-h production corpus** in that directory, and the only
+thing standing between them and a table is a sentence in a prompt file. Cite the two prompt lines, and
+the rule is worth a decision row of its own now that the directory's contents have stopped matching
+its name.
