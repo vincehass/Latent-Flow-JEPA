@@ -57,7 +57,9 @@ def test_dino_wm_is_a_registered_baseline():
 
 def test_dino_wm_is_marked_pixel_only():
     """`sec:experiments`: "DINO-WM on pixel tasks only"; Main-1 excludes it for having no images."""
-    assert PIXEL_ONLY_BASELINES == ("dino_wm",)
+    # Both readings of "frozen" are pixel-only, for the same reason and in the same five places:
+    # the restriction is the DINO-WM paper's own scope, not a property of either arm (D-83).
+    assert PIXEL_ONLY_BASELINES == ("dino_wm", "dino_wm_warmup")
     assert "dino_wm" in PIXEL_ONLY_BASELINES
     for other in ("hwm", "sigreg_wm", "pldm", "latdiff"):
         assert other not in PIXEL_ONLY_BASELINES
@@ -299,8 +301,15 @@ def test_ema_update_is_a_no_op_rather_than_an_error():
 
 
 def test_the_logged_terms_are_the_two_the_method_has():
+    """`frozen_feature_effective_rank` joins them under D-83, and only once the encoder is frozen.
+
+    It is not a loss term -- the two terms are still `end_point` and `readout`, which the sum below
+    asserts. It is the warm-up's collapse measurement, and under `random_frozen` (the shipped
+    default) the freeze happens on step 1, so it is present in the very first call's logs.
+    """
     _, logs = model().loss(batch())
-    assert set(logs) == {"end_point", "readout", "total", "encoder_frozen", "steps_taken"}
+    assert set(logs) == {"end_point", "readout", "total", "encoder_frozen", "steps_taken",
+                         "frozen_feature_effective_rank"}
     assert logs["total"] == pytest.approx(logs["end_point"] + logs["readout"], rel=1e-5)
     assert "info_nce" not in logs and "vc" not in logs and "sigreg" not in logs
 
