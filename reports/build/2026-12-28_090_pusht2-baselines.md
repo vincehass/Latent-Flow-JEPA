@@ -6,7 +6,7 @@ item: "instruction 089 items 2 and 3 — PLDM and SIGReg-WM on PushT-2"
 status: blocked
 branch: build/089-pusht2-baselines
 pr: ""
-commit: TBD
+commit: f31c501
 instruction: reports/orchestrator/2026-12-28_089_instruction.md
 tests: "2405 passed, 6 skipped, 4 deselected"
 fir_job_ids: []
