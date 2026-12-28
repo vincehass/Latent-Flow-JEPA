@@ -1357,8 +1357,14 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   So **HWM is 49.1× LF-Shoot and LatDiff 10.8×, both halves at one commit on one device on the full
   task.** The GRN-60 pairing (0.2508 against 0.0027, **92.9×**, both `mps` at `fdc81a2`) is matched
   too but on the toy graph, and it is the weaker evidence of the two.
-- **The caveat that stays.** Each probe cell is **one planning call with no episode count and no
-  spread**, in a record whose own `is_projection` is true. The ratio is attributed to that probe and
+- **The caveat that stays, in its corrected form.** Each probe cell is a **per-call median over five
+  evaluation episodes at one seed, with no interval** — `projection_basis` reads "per-step cost
+  measured over 500 phase-1 and 100 phase-2 steps and 5 episodes" and `measured.episodes` is 5. Thin,
+  but **measured**, and not one call: `is_projection: true` is true of the record's **GPU-hour
+  outputs**, which are scaled from this basis, and not of the 0.1031 itself. A caption saying
+  otherwise would discount a measured 49.1× to nothing, which is the error in the direction that
+  costs us the result. (My first version of this bullet said one call and cited `is_projection`;
+  VERIFY raised it and then corrected its own form of it.) The ratio is attributed to that probe and
   is never stated as a property of the methods.
 - **Why SIGReg-WM is kept at 29.9× while LatDiff goes at 10.8×, which the cost reason alone cannot
   explain.** Speed does not separate them and is not the criterion: SIGReg-WM is the baseline **built
