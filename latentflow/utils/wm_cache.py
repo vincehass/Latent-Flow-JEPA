@@ -52,6 +52,22 @@ CACHE_VERSION = 1
 # that are left out and why.
 TRAIN_KEY_FIELDS = ("steps", "batch_size", "lr", "grad_clip", "cosine_to_zero")
 
+# Fields of the `world_model` block that phase 1 provably does not read: they configure the
+# PLANNER's reward and nothing in the loss. `WorldModel.loss` contains no occurrence of any of
+# them, and the exclusion is defended by a measurement rather than by this comment -- a test
+# trains two models differing only in these fields and asserts the weights are identical, so if
+# one ever becomes weight-affecting the test goes red before any run is mis-keyed.
+#
+# Why excluded rather than simply left in, which would be the cautious-looking choice. The key's
+# promise is that a hit is the SAME model. A field that cannot change a weight does not threaten
+# that promise, and keeping it splits one model into two cache entries. Two costs follow, and the
+# second is the one that matters. It pays for a full phase-1 retrain per seed for an arm whose
+# phase 1 is identical, and on GRN-500 phase 1 is the expensive half. And it makes a reward
+# comparison UNPAIRED AT THE MODEL: the decoded and latent arms become two trainings whose
+# agreement nobody has checked, where with the field excluded they are the same checkpoint file
+# and the pairing is a fact about the filesystem rather than an assumption about determinism.
+PLANNER_ONLY_WM_FIELDS = ("latent_reward",)
+
 
 def model_class(method: str, baselines) -> str:
     """"lf" for anything of ours, the baseline's own name otherwise.
@@ -72,6 +88,10 @@ def world_model_spec(model_class_name: str, wm_kwargs: dict, baseline: dict, tra
     can change a weight is present, including the model class and the `baseline` block, which
     carries an external baseline's loss coefficients.
 
+    `PLANNER_ONLY_WM_FIELDS` is removed from the `world_model` block for the same reason the
+    planner is absent: those fields configure the reward the planner ranks with, and phase 1 never
+    reads them. See that constant for why this is the safe direction and not the risky one.
+
     `device_type` and `torch_version` are in the key because a hit has to be the *same* model,
     and float arithmetic on MPS, CUDA and CPU does not agree bit for bit. A CUDA checkpoint is
     therefore never handed to an MPS run; the cost is that the Fir cache and the laptop cache are
@@ -80,7 +100,8 @@ def world_model_spec(model_class_name: str, wm_kwargs: dict, baseline: dict, tra
     return {
         "cache_kind": "world_model",
         "model_class": model_class_name,
-        "world_model": dict(wm_kwargs),
+        "world_model": {k: v for k, v in dict(wm_kwargs).items()
+                        if k not in PLANNER_ONLY_WM_FIELDS},
         "baseline": dict(baseline or {}),
         "train": {k: train_fields[k] for k in TRAIN_KEY_FIELDS},
         "data": dict(data),
