@@ -88,10 +88,45 @@ def synthetic(n_seeds: int = 10) -> dict:
             centre = scale * softnash_bound(horizon, sizes, beta) * 0.5
             by_beta[str(beta)] = (centre + rng.normal(0, centre * 0.08, n_seeds)).tolist()
         centre16 = scale * softnash_bound(horizon, sizes, 16) * 0.45
+        annealed_vals = (centre16 + rng.normal(0, centre16 * 0.08, n_seeds)).tolist()
+        # The second row and the validity line have to be exercised too, for the same reason the
+        # sampled caret is: a self-test whose panels lack the fields the real data carries draws a
+        # figure structurally unlike the real one, and the row nobody tested is the row that
+        # breaks. The bound is deterministic per beta, exactly as the records have it.
+        bound_by_beta = {str(b): [softnash_bound(horizon, sizes, b)] * n_seeds
+                         for b in (1, 2, 4, 8, 16)}
         tasks[name] = {"horizon": horizon, "action_sizes": sizes,
                        "nashconv_by_beta": by_beta,
-                       "nashconv_annealed": (centre16
-                                             + rng.normal(0, centre16 * 0.08, n_seeds)).tolist()}
+                       "nashconv_bound_by_beta": bound_by_beta,
+                       "bound_slack_by_beta": {
+                           k: [b - v for b, v in zip(bound_by_beta[k], by_beta[k], strict=True)]
+                           for k in by_beta},
+                       "below_bound_by_beta": {
+                           k: [v < b for b, v in zip(bound_by_beta[k], by_beta[k], strict=True)]
+                           for k in by_beta},
+                       # beta = 16 and the anneal share this, which is requirement 2's premise.
+                       "beta_final_by_beta": {str(b): [float(b)] * n_seeds
+                                              for b in (1, 2, 4, 8, 16)},
+                       "beta_final_annealed": [16.0] * n_seeds,
+                       "nashconv_annealed_bound": [softnash_bound(horizon, sizes, 16)] * n_seeds,
+                       "bound_slack_annealed": [softnash_bound(horizon, sizes, 16) - v
+                                                for v in annealed_vals],
+                       "below_bound_annealed": [v < softnash_bound(horizon, sizes, 16)
+                                                for v in annealed_vals],
+                       # The float32 floor is part of the real figure's shape -- two of its six
+                       # arms are pinned -- so the self-test carries it for the same reason it
+                       # carries the sampled caret: a self-test that never exercises the hollow
+                       # markers never exercises the floor LINE either, and the row nobody tested
+                       # is the row that breaks. The two largest betas are marked, as they are in
+                       # the records.
+                       "nashconv_resolution_by_beta": {
+                           str(b): [{"resolution": 1.1920928955078125e-07,
+                                     "at_floor": b >= 16, "quanta": 4.0}] * n_seeds
+                           for b in (1, 2, 4, 8, 16)},
+                       "nashconv_annealed_resolution": [
+                           {"resolution": 1.1920928955078125e-07, "at_floor": True,
+                            "quanta": 27.0}] * n_seeds,
+                       "nashconv_annealed": annealed_vals}
         # Which panels are exact is a fact about the TASK, not about this synthetic data, so the
         # self-test carries it: the coordination game enumerates its four plans and the other two
         # cannot be enumerated at all. A self-test whose panels all read as exact would draw a
@@ -160,6 +195,21 @@ def panel(ax, name: str, spec: dict) -> dict:
                 marker="o", markersize=7, linestyle="none", color=style["color"],
                 markerfacecolor="white", markeredgewidth=1.4, zorder=6,
                 label="at float32 resolution")
+        # Instruction 073 2.1 requirement 1, narrowed by 2.2: the hollow markers above already say
+        # WHICH points are at the floor, and a second marking style on top of them is what 2.2
+        # warned against -- so what is added is the one thing missing, a horizontal reference at
+        # the resolution itself. A marker says "this point is a bound"; only the line says where
+        # the bound sits relative to the four arms above it. On an axis running 0.617 down to
+        # 3.6e-07 that is the difference between seeing two arms pinned and seeing them pinned a
+        # few multiples above 1.19e-07.
+        #
+        # The height is the COARSEST resolution among the seeds that are at the floor, which is the
+        # same `max` the hollow flag is keyed on: a line drawn at the finest would sit below seeds
+        # it is meant to bound.
+        floor = max((f for f, flag in zip(floors, at_floor, strict=True) if flag), default=0.0)
+        if floor > 0:
+            ax.axhline(floor, color=GREY, linewidth=0.9, linestyle=(0, (1, 2)), zorder=1,
+                       label="float32 resolution")
     ax.plot(betas, [bounds[b] for b in betas], label=r"$T\sum_i\log|\mathcal{A}^i|/\beta$",
             **BOUND_STYLE)
 
@@ -173,9 +223,14 @@ def panel(ax, name: str, spec: dict) -> dict:
         if anneal_at_floor:
             marker["markerfacecolor"] = "white"
             marker["markeredgecolor"] = series_style(2)["color"]
+        # Requirement 2: the anneal is drawn at `betas[-1]`, i.e. EXACTLY on top of the beta = 16
+        # marker, because both end at `beta_final` = 16.0 -- and both pin at the float32 floor, so
+        # on this panel they are indistinguishable by construction. The legend says "ends at
+        # beta=16" so that two coincident marks cannot be read as two arms that happened to agree.
         ax.errorbar([betas[-1]], [ap], yerr=[[ap - alo], [ahi - ap]],
                     color=series_style(2)["color"], ecolor=series_style(2)["color"],
-                    capsize=2, label=r"linear $1\!\to\!16$", zorder=5, **marker)
+                    capsize=2, label=r"linear $1\!\to\!16$ (ends at $\beta\!=\!16$)",
+                    zorder=5, **marker)
 
     ax.set_xscale("log", base=2)
     ax.set_yscale("log")
@@ -183,6 +238,39 @@ def panel(ax, name: str, spec: dict) -> dict:
     ax.set_xticklabels([f"{int(b)}" for b in betas])
     ax.set_xlabel(r"$\beta$")
     ax.set_title(name)
+
+    # Requirement 2's numbers, read from the records. `beta_final` is one value per arm; the
+    # anneal's is the thing that has to be stated, because it equals the largest beta's and that
+    # is WHY the two marks coincide.
+    finals_by_beta = spec.get("beta_final_by_beta") or {}
+    finals = {_key(b): sorted(set(finals_by_beta.get(_key(b), []))) for b in betas} or None
+    annealed_finals = sorted(set(spec.get("beta_final_annealed") or []))
+    annealed_final = annealed_finals[0] if len(annealed_finals) == 1 else None
+
+    # Requirement 3's numbers. Counted, never asserted: a filter outcome reported as "the bound
+    # held" without its count is the same claim with the evidence removed.
+    below = spec.get("below_bound_by_beta") or {}
+    below_counts = {_key(b): int(sum(below.get(_key(b), []))) for b in betas} if below else None
+    # The ANNEAL's ten are part of the count. It is an arm of this experiment -- the sixth -- and
+    # leaving it out gives 50 of 50 for a figure drawn from 60 records, which is the kind of total
+    # that looks complete because it is self-consistent.
+    below_annealed = spec.get("below_bound_annealed") or []
+    if below_counts is not None and below_annealed:
+        below_counts["annealed"] = int(sum(below_annealed))
+    below_total = (sum(below_counts.values()) if below_counts else None)
+    below_n = ((sum(len(v) for v in below.values()) + len(below_annealed)) if below else None)
+
+    # The recorded bound against the formula. The record is what the second row draws; this is the
+    # check on it, and it is an assertion rather than a note because a bound that disagrees with
+    # `softnash_bound` means the figure and `prop:softnash` are about different quantities.
+    recorded = spec.get("nashconv_bound_by_beta") or {}
+    for b in betas:
+        for got in recorded.get(_key(b), []):
+            if abs(float(got) - bounds[b]) > 1e-9 * max(1.0, abs(bounds[b])):
+                raise SystemExit(
+                    f"the record's `nashconv_bound` at beta={b} is {got!r} and "
+                    f"`softnash_bound` gives {bounds[b]!r}: the figure's second row and "
+                    f"`prop:softnash` would be about different quantities")
 
     verdict = p4_softnash_bound_and_trend(
         {b: spec["nashconv_by_beta"][_key(b)] for b in betas},
@@ -198,7 +286,59 @@ def panel(ax, name: str, spec: dict) -> dict:
             # weaker evidence from a lower bound than from a measurement. See
             # `scripts/run_e5_maze.py`'s docstring and docs/PAPER_TODO.md.
             "estimator": str(estimator.get("kind", "exact")),
-            "estimator_detail": estimator or None}
+            "estimator_detail": estimator or None,
+            # Requirement 2 as a number rather than as a picture. `beta_final` is read from the
+            # records; where the anneal's equals the largest beta's, the two are drawn at the same
+            # x and the figure cannot say they must be.
+            "beta_final": finals,
+            "annealed_beta_final": annealed_final,
+            "annealed_coincides_with_largest_beta": (
+                annealed_final is not None and bool(betas) and annealed_final == betas[-1]),
+            # Requirement 3. `below_bound` is a FILTER OUTCOME -- it says the bound held, not that
+            # the method is good, which is D-53(b)'s shape. It is reported here under `validity`,
+            # never inside `p4`, so that no caller can read it off this dict as a finding.
+            "validity": {"below_bound_seed_count": below_counts,
+                         "below_bound_seeds_total": below_total,
+                         "seed_runs_total": below_n,
+                         "note": ("below_bound is a filter outcome, not a result: it states that "
+                                  "the bound held, not that NashConv is low. It belongs on a "
+                                  "validity line and never in a finding.")}}
+
+
+def bound_panel(ax, name: str, spec: dict) -> None:
+    r"""The figure's second row: the controlled quantity, `nashconv_bound` and `bound_slack`.
+
+    Instruction 073 puts the outcome above and the controlled quantity below, which is Part B's
+    shape for every figure in the paper. The bound is what the experiment holds fixed at each
+    beta -- it is $T\sum_i\log|\mathcal{A}^i|/\beta$ and depends on nothing the method does -- so
+    it belongs on its own row rather than sharing an axis with the measurement it bounds.
+
+    `bound_slack` is `bound - nashconv`, per seed, from the record. **Drawn from the recorded
+    number, not recomputed here**: `panel` checks the record against `softnash_bound` and the
+    formula is the check, the record is what is plotted (PROTOCOL 5.12).
+    """
+    betas = sorted(float(b) for b in spec["nashconv_by_beta"])
+    bounds = spec.get("nashconv_bound_by_beta") or {}
+    slacks = spec.get("bound_slack_by_beta") or {}
+    if not bounds or not slacks:
+        ax.set_axis_off()
+        return
+    bound_pts = [float(np.median(bounds[_key(b)])) for b in betas]
+    slack_pts, slo, shi = [], [], []
+    for b in betas:
+        q, lo, hi = stratified_bootstrap_ci(np.asarray(slacks[_key(b)], float))
+        slack_pts.append(q)
+        slo.append(lo)
+        shi.append(hi)
+    ax.plot(betas, bound_pts, label=r"$T\sum_i\log|\mathcal{A}^i|/\beta$", **BOUND_STYLE)
+    style = series_style(1)
+    ax.plot(betas, slack_pts, label="bound slack", **style)
+    ax.fill_between(betas, slo, shi, color=style["color"], alpha=0.18, linewidth=0)
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    ax.set_xticks(betas)
+    ax.set_xticklabels([f"{int(b)}" for b in betas])
+    ax.set_xlabel(r"$\beta$")
 
 
 def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
@@ -206,9 +346,19 @@ def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
     if not tasks:
         raise SystemExit("the input has no `tasks`; nothing to plot")
     names = list(tasks)
-    fig, axes = new_figure(ncols=len(names), width=2.6, height=2.5)
+    # TWO ROWS (instruction 073): the outcome above, the controlled quantity below. The bound is
+    # fixed by the task and beta and depends on nothing the method does, so it is not an outcome
+    # and does not share the outcome's axis.
+    fig, axes = new_figure(ncols=len(names), nrows=2, width=2.6, height=2.3)
     summary = [panel(axes[0][i], name, tasks[name]) for i, name in enumerate(names)]
+    for i, name in enumerate(names):
+        bound_panel(axes[1][i], name, tasks[name])
     axes[0][0].set_ylabel("NashConv")
+    axes[1][0].set_ylabel("bound, slack")
+    # The x label belongs to the bottom row only: the two rows share the axis, and a label under
+    # the top row would read as the end of the figure.
+    for ax in axes[0]:
+        ax.set_xlabel("")
     # One legend for the whole figure, below it: the three panels share every series, and a legend
     # inside panel 0 sat on top of that panel's bound line.
     # Collected across ALL panels, not from panel 0 alone. The sampled-estimator caret and the
@@ -228,8 +378,14 @@ def build(data: dict, out: Path, formats=("pdf", "png")) -> dict:
     # tight_layout FIRST, then the legend: run the other way round it lays out around a legend it
     # then moves, and the legend lands on the middle panel's x-label.
     fig.tight_layout()
-    fig.legend(handles, labels, loc="lower center", ncol=len(labels),
-               bbox_to_anchor=(0.5, -0.13))
+    # At most three per row. `ncol=len(labels)` put all six on one line, which on a one-panel
+    # figure makes the legend several times wider than the axes: `savefig`'s bbox then grows to
+    # the legend and the panel lands in a corner of a mostly empty page. The row count follows the
+    # panel count so a three-panel figure still gets one line.
+    ncol = min(len(labels), max(3, len(names)))
+    rows_of_legend = (len(labels) + ncol - 1) // ncol
+    fig.legend(handles, labels, loc="lower center", ncol=ncol,
+               bbox_to_anchor=(0.5, -0.09 * rows_of_legend))
     written = save_figure(fig, out, formats)
     import matplotlib.pyplot as plt
     plt.close(fig)
@@ -261,9 +417,21 @@ def main() -> int:
         print(f"[fig-e5] wrote {p}")
     for panel_summary in result["panels"]:
         v = panel_summary["p4"]
-        print(f"[fig-e5] {panel_summary['task']}: below bound at every beta="
-              f"{v['below_bound_at_every_beta']}, Spearman rho={v['spearman_rho']:.3f}, "
+        # The FINDING: P4's pre-registered rule, applied unchanged.
+        print(f"[fig-e5] {panel_summary['task']}: Spearman rho={v['spearman_rho']:.3f}, "
               f"P4 supported={v['supported']}")
+        # The VALIDITY LINE, printed apart from it and labelled, because `below_bound` says the
+        # bound held and not that the method is good (instruction 073 2.1 requirement 3). It is
+        # the same separation the figure's caption has to keep.
+        val = panel_summary["validity"]
+        print(f"[fig-e5]   validity (not a finding): below_bound held for "
+              f"{val['below_bound_seeds_total']} of {val['seed_runs_total']} seed-runs "
+              f"({len(panel_summary['betas'])} beta arms plus the anneal); "
+              f"bound held at every beta={v['below_bound_at_every_beta']}")
+        if panel_summary.get("annealed_coincides_with_largest_beta"):
+            print(f"[fig-e5]   the anneal ends at beta_final="
+                  f"{panel_summary['annealed_beta_final']}, the largest beta on the axis, so the "
+                  f"two are drawn at the same x")
     return 0
 
 

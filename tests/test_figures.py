@@ -348,7 +348,10 @@ def test_build_closes_the_figure_it_made(built, name):
     assert built[name].number not in built[name].open_after
 
 
-@pytest.mark.parametrize(("name", "n_axes"), [("e5", 3), ("e6", 2), ("e8", 2)])
+# E5 is 3 columns x 2 ROWS since instruction 073: the outcome above, the controlled quantity
+# below. Six axes is its panel count, not a twin -- the rule this test enforces is about two
+# scales sharing ONE frame, and two rows are two frames.
+@pytest.mark.parametrize(("name", "n_axes"), [("e5", 6), ("e6", 2), ("e8", 2)])
 def test_each_figure_uses_panels_and_never_a_second_y_axis(built, name, n_axes):
     """Two scales in one frame makes the crossing an artefact of the limits. Never twinx.
 

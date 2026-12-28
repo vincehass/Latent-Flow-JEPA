@@ -228,14 +228,24 @@ def test_a_point_below_its_resolution_but_unflagged_is_not_marked(tmp_path):
 
 
 def test_a_spec_with_no_resolution_fields_still_draws(tmp_path):
-    """Every earlier `figure_data.json` lacks them, and so does `--self-test`'s synthetic input.
+    """Every earlier `figure_data.json` lacks them, so the no-resolution path has to keep working.
 
     No marker is the right answer there: a run that did not record a resolution has not earned a
     claim about one either way.
+
+    **The fields are stripped here rather than taken from `synthetic()`.** They used to be absent
+    from the synthetic input and this test read that as its fixture; instruction 073's floor line
+    made the self-test carry them, for the reason the sampled caret is already carried -- a
+    self-test that never exercises the floor marking never exercises the floor LINE either. So the
+    premise moved and the test now builds the case it is about instead of borrowing it.
     """
     from scripts.fig_e5 import build, synthetic
 
-    panel = build(synthetic(4), tmp_path / "fig", formats=("png",))["panels"][0]
+    data = synthetic(4)
+    for spec in data["tasks"].values():
+        spec.pop("nashconv_resolution_by_beta", None)
+        spec.pop("nashconv_annealed_resolution", None)
+    panel = build(data, tmp_path / "fig", formats=("png",))["panels"][0]
     assert panel["at_resolution_floor"] == [False] * 5
     assert panel["annealed_at_resolution_floor"] is False
 

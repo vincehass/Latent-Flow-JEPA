@@ -180,14 +180,35 @@ def aggregate(results_root: Path, experiment: str) -> dict:
     game = CoordinationGame()
     by_beta: dict[str, list[float]] = {}
     res_by_beta: dict[str, list[float]] = {}
+    # The figure's SECOND row (instruction 073: the outcome above, the controlled quantity below)
+    # is `nashconv_bound` and `bound_slack`, and both are read from the records rather than
+    # recomputed from `softnash_bound`, because PROTOCOL 5.12 wants the figure copied from the run
+    # that printed it. `fig_e5.py` still computes the bound from the formula and asserts the two
+    # agree: the recorded number is what is drawn, the formula is the check on it.
+    bound_by_beta: dict[str, list[float]] = {}
+    slack_by_beta: dict[str, list[float]] = {}
+    below_by_beta: dict[str, list[bool]] = {}
+    final_by_beta: dict[str, list[float]] = {}
     annealed: list[float] = []
     annealed_res: list[float] = []
+    annealed_bound: list[float] = []
+    annealed_slack: list[float] = []
+    annealed_below: list[bool] = []
+    annealed_final: list[float] = []
     for beta in (*BETAS, ANNEALED):
         d = Path(results_root, experiment, beta_label(beta), TASK, METHOD)
         vals, res = [], []
+        bounds_, slacks_, belows_, finals_ = [], [], [], []
         for p in sorted(d.glob("seed_*.json")):
             m = json.loads(p.read_text())["metrics"]
             vals.append(float(m["nashconv_exact"]))
+            bounds_.append(float(m["nashconv_bound"]))
+            slacks_.append(float(m["bound_slack"]))
+            belows_.append(bool(m["below_bound"]))
+            # `beta_final` is carried because beta = 16 and the anneal END at the same value and
+            # are therefore drawn on top of each other (instruction 073 2.1 requirement 2). A
+            # figure cannot say that two coincident markers must coincide; the number can.
+            finals_.append(float(m["beta_final"]))
             # VERIFY report 054 note 1, ruled by ORCHESTRATOR instruction 032 3: the records
             # carry the resolution the NashConv was measured at and `figure_data.json` did not,
             # so the two points sitting on the float32 floor were indistinguishable in the plot
@@ -207,17 +228,34 @@ def aggregate(results_root: Path, experiment: str) -> dict:
             continue
         if beta == ANNEALED:
             annealed, annealed_res = vals, res
+            annealed_bound, annealed_slack = bounds_, slacks_
+            annealed_below, annealed_final = belows_, finals_
         else:
-            by_beta[str(int(beta))] = vals
-            res_by_beta[str(int(beta))] = res
+            key = str(int(beta))
+            by_beta[key] = vals
+            res_by_beta[key] = res
+            bound_by_beta[key] = bounds_
+            slack_by_beta[key] = slacks_
+            below_by_beta[key] = belows_
+            final_by_beta[key] = finals_
     if not by_beta:
         raise SystemExit(f"no records under {Path(results_root, experiment)}; run without "
                          f"--aggregate first")
     spec = {"horizon": game.horizon, "action_sizes": list(action_sizes(game)),
-            "nashconv_by_beta": by_beta, "nashconv_resolution_by_beta": res_by_beta}
+            "nashconv_by_beta": by_beta, "nashconv_resolution_by_beta": res_by_beta,
+            "nashconv_bound_by_beta": bound_by_beta, "bound_slack_by_beta": slack_by_beta,
+            # `below_bound` is a FILTER OUTCOME, not a result (instruction 073 2.1 requirement 3):
+            # it says the bound held, not that the method is good. It travels so the figure can
+            # put it on a validity line, and it is deliberately not part of any panel's finding.
+            "below_bound_by_beta": below_by_beta,
+            "beta_final_by_beta": final_by_beta}
     if annealed:
         spec["nashconv_annealed"] = annealed
         spec["nashconv_annealed_resolution"] = annealed_res
+        spec["nashconv_annealed_bound"] = annealed_bound
+        spec["bound_slack_annealed"] = annealed_slack
+        spec["below_bound_annealed"] = annealed_below
+        spec["beta_final_annealed"] = annealed_final
     return {"tasks": {PANEL: spec}}
 
 
