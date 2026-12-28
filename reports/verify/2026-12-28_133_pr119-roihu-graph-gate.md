@@ -161,3 +161,42 @@ is about to put **273 cost records of a 413-CPU-h production corpus** in that di
 thing standing between them and a table is a sentence in a prompt file. Cite the two prompt lines, and
 the rule is worth a decision row of its own now that the directory's contents have stopped matching
 its name.
+
+---
+
+## Second addendum — the corpus size, which I quoted as a point estimate and should not have
+
+Note (a) above says the corpus goes from 1.2 GB to "about 3.3 GB". **That figure is a small-sample
+ratio applied to a corpus total, and it is probably too low. The honest answer is a range, 3.1 to
+4.4 GB, and one real shard settles it.**
+
+A second measurement, to separate fixed bytes from marginal: **40 plans with `--record-steps` is
+429,143 B** against 111,789 at 10. Fitting the two points exactly gives **10,578 B a plan and 6,004 B
+fixed per shard**, so a real 1,750-plan shard projects to **18.5 MB** and 240 of them to **4.44 GB** —
+**36 % above** what the ratio gave.
+
+**Why the two disagree, which is the part worth keeping.** The 2.7163x was measured at ten plans and
+then multiplied into a figure measured at 1,750. On the same arrays the without-case compresses from
+**4,116 B a plan at n = 10 to 2,857 at n = 1,750** (`docs/BUDGET.md`'s 1.2 GB over 420,000 plans) — a
+factor of **1.44 better at scale**. So:
+
+| | projected corpus |
+|---|---|
+| ratio method (what note (a) used) | **3.26 GB** |
+| two-point fit, no gain from scale | **4.44 GB** |
+| two-point fit, the same 1.44 gain the without-case shows | **3.09 GB** |
+
+Which is right depends on how `o_steps` compresses at 1,750 rows, and nothing measurable here in under
+a couple of hours decides it.
+
+**Two consequences.** A disk request should be sized at the **top** of the range, because the downside
+is asymmetric on a partition the template itself records as 10T of 10T. And the first real shard
+discriminates at once: **`shard_bytes_on_disk` near 18.5 MB means the fit holds and the corpus is
+≈4.4 GB; near 12.9 MB means it compresses like the without-case and the corpus is ≈3.1 GB.** Stated
+before those shards run, so it is a prediction rather than a reading.
+
+**The fault is mine and it is a familiar one wearing new clothes: a ratio is a quantity measured at a
+scale, and multiplying it into a total measured at another scale is the same error as reading a value
+off the wrong level of a record.** It passed my own review because 2.7163 was measured to four figures
+and to the byte on two machines — precision in the ratio said nothing about whether it transfers, and
+the four figures are exactly what made the product look measured.
