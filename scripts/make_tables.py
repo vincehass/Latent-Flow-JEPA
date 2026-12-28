@@ -439,19 +439,32 @@ TAB_PERTURBSEQ = Table(
 # **The first of those rules is now false of the corpus, measured 2026-12-28 (VERIFY).** It says no
 # new runs are needed because every cell reads `main1`. `results/main1/` holds **10 records, all
 # `lf_shoot`**, and **0 of 3** columns on every one -- no record anywhere with `experiment ==
-# "main1"` carries `val_effective_rank`. So **eight of the nine rows have no record of any kind**,
+# "main1"` carries `val_effective_rank`. Those ten are at **seeds 0-9, one each** -- exactly
+# `EVAL_SEEDS`, so the gap is nine methods wide and not a seed short of anything. So **eight of the
+# nine rows have no record of any kind**,
 # and the one that does carries none of the columns. The CODE gap is closed (`run.py:358-362` writes
 # all three), which is why report 111 deferred this as "Main-1 predates the code"; what the deferral
 # understated is that a re-run of `lf_shoot` alone fills **one row of nine**. The table costs nine
 # methods x ten seeds of Main-1, and `docs/PAPER_TODO.md` row 59 carries that price.
 #
-# **And the substitute that is sitting right beside it must not be taken.** The records that DO
-# carry all three columns are `main1_tune`'s **23, method `world_model`** -- the right columns with
-# the wrong provenance. Reading them here would be #99's pooling fault inverted: not two arms
-# collapsed into one cell, but **one arm's tuning sweep printed as nine methods' audit**. The
-# experiment gate stops it today; this comment is what stops it after someone adds an override,
-# because anyone asking why the table is empty finds those 23 first. (`main1_tune` also holds 18 LF
-# records carrying 0 of 3, so the pool is not even uniform within its own experiment.)
+# **And the substitute sitting beside it must not be taken.** The records that DO carry all three
+# columns are `main1_tune`'s **23, method `world_model`** -- the right columns with the wrong
+# provenance. The split is a **perfect partition**: 23 of 23 `world_model` records carry 3 of 3 and
+# 17 of 17 LF records carry none, because these columns come from **phase 1** and an LF record is a
+# planner run on a cached world model. (A grep finds 18 LF files; one is
+# `main1_tune/GRN-500/lf_shoot/selected.json`, which carries `experiment` and `method` and no
+# `seed`.)
+#
+# **The dangerous edit is NOT an experiment override, and naming it wrongly was this warning's one
+# job (VERIFY report 126).** Pointing the experiment at `main1_tune` prints **nothing**: `world_model`
+# is a row of no table in this file (`grep -c 'Row(.*"world_model"'` returns 0 across all seven), so
+# that edit produces an empty table rather than a misleading one. **The edit that would use the 23 is
+# a METHOD REMAP, and it is tempting for a defensible reason** -- D-18 says the five LF methods share
+# one world model per seed, so the shared model's latent health looks like it *is* the LF rows'.
+# Two measurements refute it. The 23 sit at **seeds 100-119** (107, 116 and 119 twice) against this
+# table's **0-9** -- report 110's pooling at cell level -- and **HWM, SIGReg-WM, PLDM and LatDiff
+# each train their own phase 1**, so the remap would fill five rows of nine while looking like it
+# filled the table. A reader holding that remap is not reading a warning about overrides.
 #
 # Two rules from section 3, both structural rather than promised:
 #  * no new runs -- every cell reads `main1`, which `tab:grn` already reads, and the three metrics
