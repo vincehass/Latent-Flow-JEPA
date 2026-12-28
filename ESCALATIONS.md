@@ -16,11 +16,20 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   squared end-state distance**, recorded in all 48 records. Checked rather than assumed: it takes
   **20 distinct values across PLDM's 20 configurations and 8 across SIGReg-WM's 8**, so it
   discriminates everywhere the tie-break is needed.
+- **The ruling's best defence, and it is VERIFY's (report 128), not mine.** `pusht.py:354` is
+  `-np.sum((state.block_pose[:2] - goal) ** 2)`, which `reward` exponentiates, and `success` at
+  `pusht.py:350` thresholds **those same two numbers** against `success_radius`. So the tie-break is
+  **the primary key at finer resolution on the same geometry**, not a second quantity brought in
+  because the first was flat -- which is the objection a referee would raise, and the reason BUILD's
+  refusal of `median_block_displacement` was right: that one measures a different geometry.
 - **RULING. The PushT-2 tie-break is `mean_log_reward`, maximised**, and three things travel with it
   or it is not written down honestly:
   1. **Its estimand is the mean SQUARED distance, not the mean distance.** The two order differently
-     when episode variance differs, and the unsquared form **is not recorded** -- `extra.episodes`
-     holds only `n`, `noise`, `seed`, `set` on this task. No field is added mid-campaign
+     when episode variance differs, and the unsquared form is **not answerable from any committed
+     artifact** (VERIFY report 128, stronger than the "not recorded" I first wrote): these records
+     carry **no per-episode distances at all** -- `extra.episodes` is four scalars and there is no
+     `per_episode` block -- so whether the winner survives the unsquared form cannot be settled
+     without re-running, not merely without a new field. No field is added mid-campaign
      (instruction 058 3); the register states which quantity the cell was chosen by.
   2. **The no-op reference is reported beside the chosen value.** `mean_log_reward_noop` is
      **-0.023048 at all 20 PLDM configurations** -- one constant, because it is the same episode set
@@ -47,9 +56,20 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   sits at **1.370-1.469 across a 20x change in `baseline.sigreg_weight` (0.01 to 0.2)** and a 4x
   change in `n_projections` (256 to 1024). A term that was doing anything would move something over
   20x; this moves rank by 7 %, which is under seed noise.
-- **Measured directly, and it is inert at every scale rather than only at collapse.** `sigreg(z)`
-  returns **5.04e-6** at `std(z) = 1e-6` and **1.82e-6** at `std(z) = 1.0`, with gradient norm
-  **4.0e-13** at the collapsed scale. The cause is two constants in
+- **Measured directly, and VERIFY report 128 sharpened the mechanism past what I first wrote.** My
+  own line said the penalty is "inert at every scale rather than only at collapse", on
+  **5.04e-6** at `std(z) = 1e-6` against **1.82e-6** at `std(z) = 1.0` with gradient norm 4.0e-13.
+  **The first figure reproduces to six digits and the second does not** -- VERIFY reads 6.97e-07 at
+  unit scale -- because **neither number means anything without the batch shape**, which my entry
+  did not give (mine: 256x128; VERIFY's: 512x128). Chasing that gap found the real property, which
+  is stronger and differently shaped: **below the bandwidth the statistic is a DATA-INDEPENDENT
+  CONSTANT.** 5.039938969e-06 to nine figures at 512x128, 64x128 and 2048x128 at `std = 1e-9`, and
+  at 512x64 at `std = 1e-3` -- it is simply the value the quadrature takes on an all-zero latent,
+  and the 1e-13 gradient is the same fact restated, a constant having no gradient. It begins to
+  move only around `std` 0.05-0.2, the bandwidth's own scale. **So the baseline had no penalty in
+  the collapse regime rather than a penalty that failed there**, and at unit scale the statistic is
+  data-dependent, which is exactly why it is shape-dependent and why my "inert at every scale" was
+  wrong. The cause is two constants in
   `latentflow/baselines/sigreg.py`: nodes on **[0.2, 4]** against `w(t) = exp(-t^2/(2 * 0.1^2))`, so
   **96.1 % of the quadrature weight falls on the first node** and the last node's weight is 0 to
   machine precision. At t = 0.2 a fully collapsed projection differs from the reference by
@@ -62,8 +82,8 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   LeWM reimplementation -- both use **`w(t) = exp(-t^2/2)`, i.e. bandwidth 1**, with nodes on
   **[0, 3]** and **17** knots. Both also multiply the statistic by **N**, which the paper's text does
   not state.
-- **What each candidate correction buys, measured before any is applied** (256 x 128 samples, the
-  projections pinned):
+- **What each candidate correction buys, measured before any is applied** (**256 x 128 samples**,
+  the projections pinned -- the shape is part of the figure, per report 128):
 
   | variant | value at std 1e-6 | value at std 1.0 | grad norm at std 1e-6 |
   |---|---|---|---|
