@@ -6,9 +6,9 @@ one random draw**, and the control that would have said so was already in the re
 its own docstring says it answers "when a planner does badly, is that the world model or the
 search?".
 
-Nine of the ten GRN-500 seeds have now been run against `lf_shoot`'s Main-1 records, episode for
-episode on the same graph. Seed 3 is still running and will be added before this is read into
-anything.
+**All ten** GRN-500 seeds have now been run against `lf_shoot`'s Main-1 records, episode for episode
+on the same graph. Seed 3 landed after VERIFY's review of the nine and is included here; every figure
+below is the ten-seed population, and where a number changed with it the change is stated.
 
 ## 1. What was measured, and why the pairing is the whole instrument
 
@@ -25,7 +25,7 @@ seed run, matching `lf_shoot`'s `graph_n_edges`.
 
 **The acceptance criterion is a tolerance and not a hash, and the first version of it was wrong.**
 VERIFY and I had both written that the control's `distance_start` must hash-match `lf_shoot`'s. They
-are not byte-equal: the maximum absolute difference over all nine seeds is **7.11e-15**, a JSON float
+are not byte-equal: the maximum absolute difference over all ten seeds is **7.11e-15**, a JSON float
 round-trip. A sha over serialised floats tests JSON round-tripping, not episode identity. I would not
 have caught this at a tolerance of 1e-9.
 
@@ -44,6 +44,7 @@ only as the per-seed summary.
 | 0 | 1.2479 | 1.2621 | 57 of 100 | -1.40 % |
 | 1 | 1.2483 | 1.2337 | 40 of 100 | +1.49 % |
 | 2 | 1.2074 | 1.2157 | 58 of 100 | -0.83 % |
+| 3 | 1.2480 | 1.2373 | 47 of 100 | +1.05 % |
 | 4 | 1.2937 | 1.2907 | 45 of 100 | +0.30 % |
 | 5 | 1.2332 | 1.2267 | 49 of 100 | +0.63 % |
 | 6 | 1.2180 | 1.2262 | 60 of 100 | -0.85 % |
@@ -51,10 +52,12 @@ only as the per-seed summary.
 | 8 | 1.2392 | 1.2902 | 68 of 100 | -5.07 % |
 | 9 | 1.2235 | 1.2256 | 50 of 100 | -0.20 % |
 
-**Taking the seed as the resampling unit, which is what it is here -- nine environments, not nine
-training runs -- the mean difference is -0.639 % of the start distance, 95 % bootstrap CI
-[-1.897 %, +0.334 %].** The interval contains zero. The random plan is the better of the two at
-**five of nine environments**, and on the pooled 900 episodes it wins **472**.
+**Taking the seed as the resampling unit, which is what it is here -- ten environments, not ten
+training runs -- the mean difference is -0.471 % of the start distance, 95 % bootstrap CI
+[-1.677 %, +0.456 %].** The interval contains zero. The random plan is the better of the two at
+**five of ten environments**, and on the pooled 1,000 episodes it wins **519**. (At the nine seeds
+VERIFY reviewed: -0.639 %, CI [-1.897 %, +0.334 %], five of nine, 472 of 900 -- reproduced to the
+digit from `extra.per_episode` independently of our stored summary fields, report 115.)
 
 **So LF-Shoot's planner is not separable from a single uniform draw on GRN-500.** That is the
 finding, and it is stated as a null rather than as equivalence: 45 of 100 is not evidence of no
@@ -64,14 +67,23 @@ difference, and the honest form is the interval, whose widest excursion in LF-Sh
 ### 2.1 The bound that makes this a result rather than a shrug
 
 A null between two methods is uninformative if the task's plan choice barely matters. **It is not the
-task.** `greedy_oracle` carries `distance_ratio_to_start` in 1,000 committed shards, 200 episodes at
-each of the ten seeds:
+task.** `greedy_oracle` carries `distance_ratio_to_start` in 1,000 committed records, and ten of
+them are at the seeds this comparison is about:
 
 | | `distance_ratio_to_start` |
 |---|---|
-| greedy oracle, ten seeds | **0.5742 - 0.6588**, mean 0.6233 |
+| greedy oracle, **the ten seeds the planner was evaluated on** | **0.5814 - 0.6514** |
 | LF-Shoot, ten seeds | 1.2157 - 1.2907 |
-| random plan, nine seeds | 1.2074 - 1.2937 |
+| random plan, ten seeds | 1.2074 - 1.2937 |
+
+**The population, corrected twice and now read off the records rather than inferred.**
+`results/grn500-oracle/` holds **1,000 records at 1,000 DISTINCT seeds spanning 0 to 9099, two
+episodes each -- one record per seed.** Exactly **ten** of those seeds are in `EVAL_SEEDS`, and the
+row above is those ten. My "200 episodes a seed" came from grouping the shards by `seed // 1000`,
+which pooled **a hundred distinct environments into each "block"**, so the 0.5742 - 0.6588 I first
+quoted is a range of block means and is **neither population**: all 1,000 seeds give 0.5285 - 0.7133.
+**Replacing one wrong population with another is worse than the first error**, because the second
+arrived in a correction and reads as checked.
 
 **No overlap, and the two groups fall on opposite sides of 1.0.** A search over the true simulator
 removes about 0.38 of the start distance; LF-Shoot and the random plan each *increase* it by about
@@ -85,15 +97,30 @@ none of the five quantities ESC-016 has been arguing about. It is three distance
 
 - **Scoped to `lf_shoot`.** Four of the five LF families have no eval-seed GRN-500 records at all, so
   nothing here is said about LF-CEM, LF-GFN, LF-GFN-product or LF-Joint.
-- **The oracle comparison is unpaired.** Its 200 episodes per seed are the tau-calibration
-  *validation* episodes, not these; seed 0's first start distances read 27.15, 27.19, 27.27 against
-  the control's 25.68, 23.96, 23.91. The population is larger than the "n=2 per record" figure I used
-  earlier -- each shard holds 2 episodes and there are 100 shards a seed -- but the episodes are
-  still a different set, so the oracle bounds the task and does not pair with either method.
-- **Seed 8 carries the mean.** Its -5.07 % is six times the median absolute per-seed difference
-  (0.83 %), and with it dropped the mean difference turns positive. The interval already reflects
-  this, which is the reason for quoting the interval rather than the mean.
-- **One seed short.** Nine of ten; seed 3 is running.
+- **The oracle comparison is unpaired, and the limit is sharper than that word.** At seeds 0, 1 and
+  7, **not one** oracle start distance appears among `lf_shoot`'s hundred at a tolerance of 1e-9, and
+  the oracle's starts run higher (seed 0: 27.15, 27.19, 27.27 against 25.68, 23.96, 23.91). Neither
+  record carries `graph_seed`, so **whether the two even share the environment is not decidable from
+  `results/`** (VERIFY, report 115). The oracle therefore bounds the TASK and pairs with neither
+  method. It does not touch the conclusion: the separation is one-sided under all three oracle
+  populations, and the ratio already normalises by the start distance.
+- **Seed 8, and the sentence that was wrong twice over -- first by assertion, then by population.**
+  I wrote that dropping seed 8 turns the mean positive, having never computed it. **At the nine
+  seeds VERIFY reviewed it does not**: -0.0853 % by the mean of per-seed means, -0.0853 % pooled over
+  the remaining 800 episodes, -0.0944 % as a ratio of sums, negative under all three denominators
+  (report 115). **At the ten seeds it does**: **+0.0403 %**, because seed 3's +1.05 % lands on the
+  side that moves it.
+  **So the finding is neither of our sentences: the sign of the seed-8-dropped mean is not stable to
+  adding one environment**, which says the quantity is unresolved in both directions rather than that
+  either method is ahead. Seed 8 accounts for **91 % of the ten-seed mean's magnitude** (0.471 ->
+  0.040) and **42 % of the summed absolute per-seed differences**; both denominators are named,
+  because the two figures differ and neither is wrong.
+  **The decision that followed the false premise was still the right one** -- quote the interval,
+  never the mean -- so the decision stands and both versions of the sentence go. **The rare direction
+  of error: careful to the point of misstating the result against ourselves**, and a referee who
+  recomputes finds it where finding it costs us credit. **That the next seed happened to vindicate
+  the claim does not retire the fault**, since the claim was never measured at any population.
+- **Complete at ten of ten.** Nothing is pending.
 
 ## 3. What this changes
 
