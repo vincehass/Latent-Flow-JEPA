@@ -101,9 +101,10 @@ def _quantised_distance(env: PushT2, state, cont: np.ndarray, goal) -> float:
 
 def generate(env: PushT2, n_episodes: int, first_index: int, data_seed: int,
              goal_directed_fraction: float, epsilon: float, best_of: int = 1,
-             search_epsilon: float = 0.35) -> dict:
+             search_epsilon: float = 0.35, record_steps: bool = False) -> dict:
     cfg = env.cfg
     o0, plans, oT, goals, index, is_train = [], [], [], [], [], []
+    o_steps: list = []
     n_success = n_success_cont = n_success_directed = 0
     rewards, displacement, quant_gap = [], [], []
     for i in range(n_episodes):
@@ -121,7 +122,21 @@ def generate(env: PushT2, n_episodes: int, first_index: int, data_seed: int,
             n_success_cont += int(env.success(end_cont, goal))
         else:
             plan = rng.integers(0, N_ACTIONS, size=(cfg.horizon, cfg.n_pushers)).astype(np.int16)
-        end, _ = env.rollout_discrete(state, plan)
+        if record_steps:
+            # DEV-028 / D-85. `rollout`'s own trace is `block_pose` alone, so the states have to
+            # be kept and observed here.
+            end, states = env.rollout_discrete_states(state, plan)
+            # **A GENERATOR OF ITS OWN, and this is the whole design of the flag.** `observe`
+            # draws noise, so taking T-1 extra observations from `rng` would move the episode
+            # stream and every later episode with it -- the corpus would differ at `--record-steps`
+            # on in ways that have nothing to do with the recording. Derived from the episode's own
+            # index, so it is deterministic and reproduces, and disjoint from `rng`, so the
+            # episodes are bit-identical with the flag on and off. A test asserts that rather than
+            # trusting this comment.
+            step_rng = make_rng(data_seed, f"pusht2-{cfg.n_pushers}-steps", idx)
+            o_steps.append(np.stack([st.observe(step_rng, cfg.sigma) for st in states[:-1]]))
+        else:
+            end, _ = env.rollout_discrete(state, plan)
         if directed:
             quant_gap.append(float(np.linalg.norm(end.block_pose[:2] - end_cont.block_pose[:2])))
         o0.append(state.observe(rng, cfg.sigma))
@@ -145,6 +160,9 @@ def generate(env: PushT2, n_episodes: int, first_index: int, data_seed: int,
         "goals": np.stack(goals).astype(np.float32),
         "episode_index": np.asarray(index, dtype=np.int64),
         "is_train": np.asarray(is_train, dtype=bool),
+        # Absent, not empty, when the flag is off: `np.savez` would store a (0,)-shaped array and
+        # the loader's "does this shard carry it" test would read as yes.
+        **({} if not o_steps else {"o_steps": np.stack(o_steps).astype(np.float32)}),
         "_stats": {
             "success_rate_of_the_data": n_success / max(n_episodes, 1),
             "mean_reward_of_the_data": float(np.mean(rewards)),
@@ -197,6 +215,11 @@ def main() -> None:
                          "uniform one. D-26 uses 0.1 on Maze2D-N; here the reference plan is "
                          "already quantised onto a 25-cell grid, which is itself a perturbation, "
                          "so the default is 0 and the value is recorded either way")
+    ap.add_argument("--record-steps", action="store_true",
+                    help="also store o_steps: the observations at t = 1..T-1, which D-85's "
+                         "multi-step term needs and no shipped shard carries (DEV-028). The "
+                         "episodes are bit-identical with this on or off -- the extra "
+                         "observations draw their noise from a separate generator.")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -217,7 +240,8 @@ def main() -> None:
     cpu0 = resource.getrusage(resource.RUSAGE_SELF).ru_utime
     data = generate(env, per_shard, args.shard * per_shard, args.data_seed,
                     args.goal_directed_fraction, args.epsilon,
-                    best_of=args.best_of, search_epsilon=args.search_epsilon)
+                    best_of=args.best_of, search_epsilon=args.search_epsilon,
+                    record_steps=args.record_steps)
     stats = data.pop("_stats")
     wall = time.time() - t0
     cpu = resource.getrusage(resource.RUSAGE_SELF).ru_utime - cpu0
