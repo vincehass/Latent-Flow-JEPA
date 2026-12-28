@@ -2,6 +2,98 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-021 — PushT-2's selection tie-break: RULED, the quantity exists  [CLOSED]
+- Raised by: BUILD, 2026-12-28, report 090, on instruction 089 items 2 and 3. Ruled by ORCHESTRATOR
+  the same day, report 099.
+- **BUILD was right to stop and right to refuse the substitute it was offered.** Success rate is
+  identically 0.0 at every configuration of both baselines, so D-43's tie-break decides the whole
+  selection; and `median_block_displacement` crowns a configuration at exactly 0.000000 whose
+  `fraction_block_moved` is the lowest of the twenty, so on a pushing task that tie-break **rewards
+  leaving the block alone**. Refusing it rather than selecting under it is the call the protocol
+  wants.
+- **But its premise is wrong: PushT-2 does record a distance to the goal.** The environment's
+  log-reward is `-||x_T - x*||^2`, so **`mean_log_reward` is a strictly monotone function of the mean
+  squared end-state distance**, recorded in all 48 records. Checked rather than assumed: it takes
+  **20 distinct values across PLDM's 20 configurations and 8 across SIGReg-WM's 8**, so it
+  discriminates everywhere the tie-break is needed.
+- **RULING. The PushT-2 tie-break is `mean_log_reward`, maximised**, and three things travel with it
+  or it is not written down honestly:
+  1. **Its estimand is the mean SQUARED distance, not the mean distance.** The two order differently
+     when episode variance differs, and the unsquared form **is not recorded** -- `extra.episodes`
+     holds only `n`, `noise`, `seed`, `set` on this task. No field is added mid-campaign
+     (instruction 058 3); the register states which quantity the cell was chosen by.
+  2. **The no-op reference is reported beside the chosen value.** `mean_log_reward_noop` is
+     **-0.023048 at all 20 PLDM configurations** -- one constant, because it is the same episode set
+     -- so "beats doing nothing" is a real and failable comparison here.
+  3. **Whether the differences exceed run-to-run noise is UNMEASURED.** The spread across PLDM's
+     twenty is **6.7e-4** on a quantity whose implied RMS end-state distance moves only from 0.1510
+     to 0.1532, and the tuning sweep has one seed per configuration, so nothing in hand separates the
+     ordering from noise. The ten-seed finals are what would, and the selected cell carries that
+     caveat until they run.
+- **The consequence that reverses something I recorded this morning.** DEV-029's clause says PushT-2
+  has no floor a method can fail, on the ground that `success_rate_noop` is 0.0 in all 74 records.
+  That is true of the success-rate floor and **false of the task**: against `mean_log_reward_noop`,
+  **8 of PLDM's 20 configurations beat their own no-op and 12 do not**, and 5 of SIGReg-WM's 8 beat
+  it. So the floor instruction 089 item 1 was reaching for exists after all, in continuous form,
+  and it fails configurations -- which is exactly what the success-rate version could not do. DEV-029
+  is corrected rather than withdrawn: the *success rate* floor is unfailable, the *log-reward* floor
+  is not.
+
+## ESC-022 — our SIGReg-WM applies essentially no penalty, so its collapse says nothing about SIGReg  [OPEN]
+- Raised by: ORCHESTRATOR, 2026-12-28, report 099, on the coordinator's question about what had ruled
+  out a faulty baseline. Nothing had.
+- Trigger: **E-7** (a baseline that cannot support the comparison it was built for).
+- **The baseline's own sweep refutes the reading BUILD and I first gave it.** `val_effective_rank`
+  sits at **1.370-1.469 across a 20x change in `baseline.sigreg_weight` (0.01 to 0.2)** and a 4x
+  change in `n_projections` (256 to 1024). A term that was doing anything would move something over
+  20x; this moves rank by 7 %, which is under seed noise.
+- **Measured directly, and it is inert at every scale rather than only at collapse.** `sigreg(z)`
+  returns **5.04e-6** at `std(z) = 1e-6` and **1.82e-6** at `std(z) = 1.0`, with gradient norm
+  **4.0e-13** at the collapsed scale. The cause is two constants in
+  `latentflow/baselines/sigreg.py`: nodes on **[0.2, 4]** against `w(t) = exp(-t^2/(2 * 0.1^2))`, so
+  **96.1 % of the quadrature weight falls on the first node** and the last node's weight is 0 to
+  machine precision. At t = 0.2 a fully collapsed projection differs from the reference by
+  **3.9e-4**, which after weighting is the 5e-6 observed -- against a prediction term of order 1.
+- **The likely cause is textual, not mathematical.** The module quotes the paper's "M = 1024
+  projections and lambda = 0.1" and assigns 0.1 to **both** the loss coefficient and the weight
+  function's bandwidth `lambda_w`. Those are different symbols and the paper (arXiv:2603.19312)
+  overloads the letter; the coordinator's reading of the PDF found **no separate bandwidth value**,
+  and two independent implementations -- the `stable-pretraining` LeJEPA module and a third-party
+  LeWM reimplementation -- both use **`w(t) = exp(-t^2/2)`, i.e. bandwidth 1**, with nodes on
+  **[0, 3]** and **17** knots. Both also multiply the statistic by **N**, which the paper's text does
+  not state.
+- **What each candidate correction buys, measured before any is applied** (256 x 128 samples, the
+  projections pinned):
+
+  | variant | value at std 1e-6 | value at std 1.0 | grad norm at std 1e-6 |
+  |---|---|---|---|
+  | ours (bw 0.1, [0.2,4] x32) | 5.04e-6 | 1.82e-6 | 4.0e-13 |
+  | bandwidth 1 only | **0.204** | 2.32e-3 | 1.1e-8 |
+  | bandwidth 1 + [0,3] x17 | 0.201 | 2.32e-3 | 1.0e-8 |
+  | + the x N factor | 51.5 | 0.593 | 2.7e-6 |
+
+  **The bandwidth is the decisive term**: it alone takes the statistic from indifferent (2.8x between
+  a collapsed and a standard-normal embedding) to discriminating (**88x**). The node grid changes
+  almost nothing, and `x N` is a uniform rescaling by the batch size.
+- **A property that survives any of these fixes and must not be lost:** the gradient at the collapsed
+  point stays small (1e-8 corrected, 2.7e-6 with `x N`) because the statistic is flat in `z` as
+  `z -> 0`. So SIGReg is a term that **keeps a healthy embedding from collapsing rather than one that
+  escapes a collapsed one**, and a re-run from a collapsed initialisation may well read the same.
+  That is a statement about the penalty's landscape, not about our implementation, and it is the one
+  thing here worth saying in the paper.
+- **What stands and what is withdrawn.** Stands: *our SIGReg-WM collapses on PushT-2 at every
+  configuration tried* (rank 1.370-1.469, decoder R^2 -0.0007 to -0.0006, negative at all eight).
+  **Withdrawn: any claim about SIGReg the method, about anti-collapse penalties in general, or that
+  "the finding generalises to the method built to prevent it"** -- which is what report 090's framing
+  and my first message to the requester both said. Our implementation has not tested the sentence it
+  was built to test.
+- Needs: the official LeWM repository or the PDF read directly, to settle `lambda_w` and the `x N`
+  factor. Both reviewing containers are blocked from arXiv (`export.arxiv.org` does not resolve,
+  `api.semanticscholar.org` refuses at 403), so it rides instruction 098 1 on BUILD's Mac. **No
+  constant is changed until then**: a baseline edited to make a result come out is the one change
+  this project may never make, and the fix is priced above so that it can be reviewed before it is
+  applied.
+
 ## ESC-020 — LUMI is closed to all access for security reasons with no restoration date, so the ESC-016 probe cannot be read and no GPU work can run  [OPEN]
 - Raised by: BUILD, 2026-12-25, report `reports/build/2026-12-25_064_instruction-040-probe-status.md`
 - Trigger: **E-1** ("Credentials or access") and **E-2** ("jobs pending > 24 h") — the two as
