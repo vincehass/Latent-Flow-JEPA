@@ -45,6 +45,17 @@ def _the_name() -> str:
         "has been scrubbed after all -- which would be a reversal of the 2026-12-28 ruling and is "
         "not something a test should paper over."
     )
+    # VERIFY report 131: this file's own failure mode, arriving through the one input it does not
+    # check. The regex finds one distinct name and three occurrences today, so `names[0]` is right.
+    # But a future DEVIATIONS entry approved by someone else, landing earlier in the file, would
+    # make the guard grep for THAT name -- and then it passes while enforcing nothing. It cannot
+    # fire until a second approver exists, which is why it is an assertion rather than a rewrite.
+    assert len(set(names)) == 1, (
+        "docs/DEVIATIONS.md carries more than one `Approved by:` name "
+        f"({sorted(set(names))}), so this guard can no longer infer whose name the rule is "
+        "about. Name the requester explicitly here rather than reading the first match, or "
+        "the guard greps for the wrong name and passes while enforcing nothing."
+    )
     return names[0]
 
 
