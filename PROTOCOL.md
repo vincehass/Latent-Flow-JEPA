@@ -402,6 +402,35 @@ items 1-7 and are cited by that number.
       agree; a figure in no record has no witness either, and the audit that agrees there is quoting
       the caveat. **Both failures look like care from outside.**
 
+22. **Replacing one wrong population with another is worse than the first error, because the second
+    arrives in a correction and reads as checked.** Item 21 is a figure with **no** witness; this is a
+    figure whose witness was **swapped under cover of diligence**. Both descriptions had a population
+    behind them and neither had the right one, and the second was written in the sentence that
+    announced the first as fixed, where a reviewer's attention has already been spent.
+    - **The instance (report 091, VERIFY report 115).** The oracle's range was first cited as "n=2
+      episodes a record, unpaired", then corrected to "200 episodes at each of the ten seeds". The
+      records are **1,000 at 1,000 DISTINCT seeds spanning 0 to 9099, two episodes each, one record
+      per seed**, of which **ten** are in `EVAL_SEEDS`. The correction came from grouping shards by
+      `seed // 1000`, which **pools a hundred distinct environments into each "block"**, so the range
+      quoted was a range of block means and was **neither population**: the matched ten read
+      0.5814-0.6514 and all thousand read 0.5285-0.7133.
+    - **So a corrected population is stated by the query that selects it**, not by its size: "the ten
+      seeds in `EVAL_SEEDS`" is checkable, "200 episodes a seed" is a shape that several different
+      groupings can produce.
+    - **And a near-agreement between two statistics is the easiest kind of discrepancy to call
+      rounding.** The same report's per-seed column was the mean of per-episode fractions where its
+      own prose described a ratio of sums; the two differ by two thousandths of a percentage point in
+      the mean, and only VERIFY's independent figure at one seed -- +1.070 % against +1.045 % --
+      exposed it. **Where two estimands are available, the table states which one its columns are,
+      and the arithmetic between its own columns is checked** (here column 2 minus column 3 equals
+      column 5 to 2.9e-16).
+    - **How this item got here is its own instance of the register fault it sits beside.** It was
+      first committed to the branch of the report it describes, where item 21 does not exist, so the
+      edit silently did nothing and the commit's subject announced an item its diff did not contain.
+      **A register item belongs on the branch that holds the register**, and an assertion that the
+      anchor text was found is the cheapest guard -- it fired, and the commit went out anyway because
+      the push was in the same command.
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
