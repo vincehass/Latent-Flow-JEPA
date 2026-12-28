@@ -141,6 +141,17 @@ none of the five quantities ESC-016 has been arguing about. It is three distance
    would be handed to a search that, on this task, performs like one draw.
 3. **Nothing here moves a floor or a bar.** The control selects nothing and enters no table cell.
 
+## 3.1 A correction to this branch's own history
+
+**Commit `688b98b` on this branch is titled "PROTOCOL item 22, and the estimand the per-seed column
+actually was" and contains only the second half.** The `PROTOCOL.md` edit asserted that item 21's text
+was present, item 21 lives on `orch/090`, the assertion fired, and the commit and the push were in one
+command so it went out regardless. **An honest body under an overstated subject is still a branch that
+reads as closed, and the subject is what survives a squash** -- the same fault as PR #99, by my own
+hand, in the commit adding the register item about corrections that read as checked.
+
+**Item 22 is on `orch/090` as `653b7ef`**, with the branch mistake recorded in the item itself.
+
 ## 4. The practice this bought
 
 **A control that already exists, with a docstring naming the question it answers, is the easiest kind
