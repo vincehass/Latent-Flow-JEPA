@@ -41,16 +41,12 @@ fi
 # not a check that the figure is there) committed inside the instrument built to stop its cousin.
 # What replaces it says only what it did: the exception that admits each path, and a grep whose
 # verdict is printed only when the grep is clean and only over the files it opened.
-echo "DRAFT GATE: clean. Touched under paper/, each with the .gitignore exception that admits it:"
-for f in $touched; do
-  case "$f" in
-    paper/tables/*) rule="!paper/tables/ -- generated, numbers only" ;;
-    paper/README.md) rule="!paper/README.md -- prose BY DESIGN, so read its diff yourself" ;;
-    *) rule="(no exception; the block above should have caught this)" ;;
-  esac
-  added=$(git diff --numstat "$mb" HEAD -- "$f" | cut -f1)
-  echo "  $f  (+${added:-0} lines)  $rule"
-done
+# VERIFY report 118, REQUIRED FIX. The scan used to run AFTER the clean header, so a blocking
+# run's FIRST line read "DRAFT GATE: clean. Touched under paper/..." and "BLOCKED" arrived three
+# lines later -- the exit status being invisible to someone watching a terminal. The one-liner's
+# deeper defect was crying wolf until readers scrolled past it, and **output that opens with
+# "clean" and ends in a block trains the opposite habit at the same cost**. So: decide first,
+# print second. Nothing above this point states a verdict.
 # Markers of a paper source rather than a generated table. Deliberately NOT a surname or the
 # venue's name: this file is committed to a public repo, so the thing being searched for must not
 # be the thing we are hiding.
@@ -69,6 +65,16 @@ if [ -n "$hits" ]; then
   for f in $hits; do grep -nEI "$markers" "$f" | sed "s|^|  $f:|"; done
   exit 1
 fi
+echo "DRAFT GATE: clean. Touched under paper/, each with the .gitignore exception that admits it:"
+for f in $touched; do
+  case "$f" in
+    paper/tables/*) rule="!paper/tables/ -- generated, numbers only" ;;
+    paper/README.md) rule="!paper/README.md -- prose BY DESIGN, so read its diff yourself" ;;
+    *) rule="(no exception; the block above should have caught this)" ;;
+  esac
+  added=$(git diff --numstat "$mb" HEAD -- "$f" | cut -f1)
+  echo "  $f  (+${added:-0} lines)  $rule"
+done
 # "read its diff yourself" is an instruction nobody follows, so print it. The one allowed path
 # whose content the markers cannot vouch for is the prose one, and a draft pasted there as
 # markdown passes this gate by design -- the only thing that catches it is a human reading the
