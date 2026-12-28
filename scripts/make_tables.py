@@ -436,9 +436,27 @@ TAB_PERTURBSEQ = Table(
 # different reason: it is pixel-only (`latentflow.baselines.PIXEL_ONLY_BASELINES`) and GRN-500 has
 # no frames for it to encode.
 #
+# **The first of those rules is now false of the corpus, measured 2026-12-28 (VERIFY).** It says no
+# new runs are needed because every cell reads `main1`. `results/main1/` holds **10 records, all
+# `lf_shoot`**, and **0 of 3** columns on every one -- no record anywhere with `experiment ==
+# "main1"` carries `val_effective_rank`. So **eight of the nine rows have no record of any kind**,
+# and the one that does carries none of the columns. The CODE gap is closed (`run.py:358-362` writes
+# all three), which is why report 111 deferred this as "Main-1 predates the code"; what the deferral
+# understated is that a re-run of `lf_shoot` alone fills **one row of nine**. The table costs nine
+# methods x ten seeds of Main-1, and `docs/PAPER_TODO.md` row 59 carries that price.
+#
+# **And the substitute that is sitting right beside it must not be taken.** The records that DO
+# carry all three columns are `main1_tune`'s **23, method `world_model`** -- the right columns with
+# the wrong provenance. Reading them here would be #99's pooling fault inverted: not two arms
+# collapsed into one cell, but **one arm's tuning sweep printed as nine methods' audit**. The
+# experiment gate stops it today; this comment is what stops it after someone adds an override,
+# because anyone asking why the table is empty finds those 23 first. (`main1_tune` also holds 18 LF
+# records carrying 0 of 3, so the pool is not even uniform within its own experiment.)
+#
 # Two rules from section 3, both structural rather than promised:
 #  * no new runs -- every cell reads `main1`, which `tab:grn` already reads, and the three metrics
-#    are now in a full run's record for that reason;
+#    are now in a full run's record for that reason (see above: TRUE of the code, FALSE of the
+#    records as they stand);
 #  * if a baseline's rank is BETTER than LF's, the table says so. Nothing here sorts, highlights or
 #    filters rows, so a baseline above LF prints above LF. An audit that can only flatter is not an
 #    audit.
