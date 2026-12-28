@@ -44,6 +44,26 @@ report 082). GRN-500's 413.3 CPU-h were **already spent** on Fir in December, so
 the 7 January login window and not on new generation compute -- the same blocker as the γ=0 ten-seed
 arm and Main-1's re-run.
 
+### 2.1 What "the simulators pass through the states" is worth, read in the source
+
+The sentence is true of the simulation and **false of the code, in opposite ways on the two tasks**,
+so the generator work is not symmetric and the cheaper task is the harder one:
+
+* **GRN-500 can emit them for nothing.** `envs/grn.py::rollout_plan` already takes `record_every`
+  and returns a trace of `profile(x)`; at `record_every = MICRO_STEPS` that is one observation per
+  plan action, so `o_steps` is `trace[:-1]` and the marginal cost is the arrays, not the
+  integration. **The intermediates were discarded for free during the 413.3 CPU-h already spent.**
+* **PushT-2 cannot, yet.** `envs/pusht.py::rollout` traces **`block_pose` alone** -- three numbers
+  -- while the observation is `state.observe(rng, sigma)`, block pose plus pusher poses plus noise.
+  The rollout would have to retain the states. And `observe` draws from the episode generator, so
+  recording per-step observations **moves the random stream** and every later episode with it: the
+  flag must draw that noise from a generator of its own, or be taken as producing a different
+  corpus -- which it does regardless, since the arm requires regeneration.
+
+Recorded here rather than left for whoever writes the generator, because the ~46 CPU-minute figure
+prices the *episodes* and not this, and reading it as the whole cost is how an estimate becomes
+wrong in our favour.
+
 ## 3. Checks
 
 13 tests. Five attempts to break it, each asserted to land: the term also charging t = T (**1**),

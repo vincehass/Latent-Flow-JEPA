@@ -1271,4 +1271,17 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   t = 1 .. T-1, t = T already being `o_T`. Cost: PushT-2 ~46 CPU-minutes for 6,000 episodes
   (measured, report 082); GRN-500's 413.3 CPU-h were already spent on Fir in December, so its arm
   waits on the 7 January login window rather than on new generation compute.
+- **"Both simulators pass through the intermediate states" is true of the SIMULATION and false of
+  the code, in opposite ways on the two tasks. Checked in the source rather than carried forward.**
+  * GRN-500: `envs/grn.py::rollout_plan` already takes `record_every` and returns a trace of
+    `profile(x)`, and at `record_every = MICRO_STEPS` that is exactly one observation per plan
+    action -- so `o_steps` is `trace[:-1]` and costs **no extra simulation**, only the arrays. The
+    intermediates were therefore discarded for free during the 413.3 CPU-h already spent.
+  * PushT-2: `envs/pusht.py::rollout` returns a trace of **`block_pose` alone**, three numbers,
+    while the observation is `state.observe(rng, sigma)` -- block pose, pusher poses and noise.
+    **So its trace is not `o_t` and the generator cannot emit `o_steps` without the rollout
+    retaining the states.** And `observe` draws from the episode generator, so recording per-step
+    observations **moves the random stream** and every later episode with it; the flag must either
+    draw that noise from a generator of its own or be understood as producing a different corpus,
+    which it does anyway since the arm requires regeneration.
 - Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 093.
