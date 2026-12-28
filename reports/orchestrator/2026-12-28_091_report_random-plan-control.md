@@ -39,22 +39,32 @@ throwaway run it replaces to sixteen digits at seed 0, n=3: **1.3226648739738414
 shared constant and the comparison belongs on the 100 paired per-episode distances. The ratio is kept
 only as the per-seed summary.
 
-| seed | random plan | LF-Shoot | episodes the random plan wins | mean difference, % of start distance |
+| seed | random plan | LF-Shoot | episodes the random plan wins | difference, % of start distance |
 |---|---|---|---|---|
-| 0 | 1.2479 | 1.2621 | 57 of 100 | -1.40 % |
-| 1 | 1.2483 | 1.2337 | 40 of 100 | +1.49 % |
+| 0 | 1.2479 | 1.2621 | 57 of 100 | -1.41 % |
+| 1 | 1.2483 | 1.2337 | 40 of 100 | +1.46 % |
 | 2 | 1.2074 | 1.2157 | 58 of 100 | -0.83 % |
-| 3 | 1.2480 | 1.2373 | 47 of 100 | +1.05 % |
+| 3 | 1.2480 | 1.2373 | 47 of 100 | +1.07 % |
 | 4 | 1.2937 | 1.2907 | 45 of 100 | +0.30 % |
-| 5 | 1.2332 | 1.2267 | 49 of 100 | +0.63 % |
-| 6 | 1.2180 | 1.2262 | 60 of 100 | -0.85 % |
-| 7 | 1.2323 | 1.2307 | 45 of 100 | +0.18 % |
-| 8 | 1.2392 | 1.2902 | 68 of 100 | -5.07 % |
-| 9 | 1.2235 | 1.2256 | 50 of 100 | -0.20 % |
+| 5 | 1.2332 | 1.2267 | 49 of 100 | +0.65 % |
+| 6 | 1.2180 | 1.2262 | 60 of 100 | -0.82 % |
+| 7 | 1.2323 | 1.2307 | 45 of 100 | +0.16 % |
+| 8 | 1.2392 | 1.2902 | 68 of 100 | -5.10 % |
+| 9 | 1.2235 | 1.2256 | 50 of 100 | -0.21 % |
+
+**The last column is `sum(d_control - d_LF) / sum(d_start)`, so column 2 minus column 3 IS column 5**
+-- checked, maximum discrepancy 2.9e-16 over the ten. **It was a different estimand until this
+revision**, the mean of the per-episode fractions `(d_control - d_LF)/d_start`, which weights an
+episode with a near start more heavily and is **not** the quantity the paragraph above it describes.
+The two agree to about two thousandths of a percentage point (-0.471 % against -0.473 %), which is why
+nothing looked wrong; **the disagreement with VERIFY's independent recomputation at seed 3 -- +1.045 %
+against +1.070 % -- is what exposed it, and a near-agreement between two statistics is the easiest
+kind of discrepancy to call rounding.** Neither reading changes the result: the drop-seed-8 figure is
++0.0406 % against +0.0403 %, and both put five of ten below zero.
 
 **Taking the seed as the resampling unit, which is what it is here -- ten environments, not ten
-training runs -- the mean difference is -0.471 % of the start distance, 95 % bootstrap CI
-[-1.677 %, +0.456 %].** The interval contains zero. The random plan is the better of the two at
+training runs -- the mean difference is -0.473 % of the start distance, 95 % bootstrap CI
+[-1.684 %, +0.455 %].** The interval contains zero. The random plan is the better of the two at
 **five of ten environments**, and on the pooled 1,000 episodes it wins **519**. (At the nine seeds
 VERIFY reviewed: -0.639 %, CI [-1.897 %, +0.334 %], five of nine, 472 of 900 -- reproduced to the
 digit from `extra.per_episode` independently of our stored summary fields, report 115.)
@@ -108,12 +118,12 @@ none of the five quantities ESC-016 has been arguing about. It is three distance
   I wrote that dropping seed 8 turns the mean positive, having never computed it. **At the nine
   seeds VERIFY reviewed it does not**: -0.0853 % by the mean of per-seed means, -0.0853 % pooled over
   the remaining 800 episodes, -0.0944 % as a ratio of sums, negative under all three denominators
-  (report 115). **At the ten seeds it does**: **+0.0403 %**, because seed 3's +1.05 % lands on the
+  (report 115). **At the ten seeds it does**: **+0.0406 %**, because seed 3's +1.05 % lands on the
   side that moves it.
   **So the finding is neither of our sentences: the sign of the seed-8-dropped mean is not stable to
   adding one environment**, which says the quantity is unresolved in both directions rather than that
-  either method is ahead. Seed 8 accounts for **91 % of the ten-seed mean's magnitude** (0.471 ->
-  0.040) and **42 % of the summed absolute per-seed differences**; both denominators are named,
+  either method is ahead. Seed 8 accounts for **91 % of the ten-seed mean's magnitude** (0.473 ->
+  0.041) and **42 % of the summed absolute per-seed differences**; both denominators are named,
   because the two figures differ and neither is wrong.
   **The decision that followed the false premise was still the right one** -- quote the interval,
   never the mean -- so the decision stands and both versions of the sentence go. **The rare direction
