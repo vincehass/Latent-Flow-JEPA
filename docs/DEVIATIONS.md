@@ -1272,3 +1272,40 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   whether the encoder receives gradient. And it is not a remedy for collapse — a frozen encoder
   cannot collapse, so a frozen arm that works is the known recipe working.
 - Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 092.
+
+## DEV-029 — "20 uniformly sampled configurations" is above the grid for eight of thirteen methods
+
+- Item / experiment: every tuned cell in every table. Surfaced by BUILD on 2026-12-28 while reading
+  instruction 089: SIGReg-WM's sweep returns **8** configurations, not 20.
+- Appendix says: `app:common` asks for "20 uniformly sampled configurations per (method, task)".
+- We do instead, and why: `sample_configs` draws **without replacement from the product grid**, so
+  it returns `min(20, |grid|)`. That is not a cut and no run was thinned -- it is what the search
+  spaces hold. **Measured over all thirteen method configs rather than the one that raised it**,
+  which is the half that matters:
+
+  | method | search keys | grid |
+  |---|---|---|
+  | `pldm` | 6 | 2304 |
+  | `world_model` | 5 | 144 |
+  | `hwm` | 4 | 36 |
+  | `latdiff` | 3 | 24 |
+  | `sigreg_wm` | 2 | **8** |
+  | `dino_wm`, `dino_wm_warmup` | 2 | **6** |
+  | `lf_cem`, `lf_gfn`, `lf_gfn_product`, `lf_joint`, `lf_no_partition` | 2 | **4** |
+  | `lf_shoot` | 0 | **none** |
+
+  **Eight of thirteen are under 20, and the five LF planners are the smallest of all**, which is
+  DEV-008's planner-only reading showing up as a number: each LF method varies its planner block
+  alone with the shared world model frozen, so its grid is small **by construction**. The baselines'
+  grids are the published intervals (D-5). Verified at the sampler:
+  `sample_configs(sigreg_wm.search_space, 20, seed) -> 8 distinct`.
+- Effect on any number or prediction: **none** -- every run already behaved this way, so no result
+  moves and nothing is re-run. What moves is what the paper may **say**: "20 uniformly sampled
+  configurations" is false for eight rows, and a referee reading it against a record showing 8 finds
+  an unexplained gap. `PAPER_TODO` row 85 sends "up to 20, capped at the product grid" to
+  `app:common` with the per-method counts.
+- **Open and NOT answered here: `lf_shoot` has no `search_space` at all.** Whether its planner truly
+  has no hyper-parameter of its own, or a block is missing, is a question for whoever owns D-5's
+  grids; it is recorded rather than guessed, and it is the one row where the gap might be a defect
+  rather than a description.
+- Approved by: ORCHESTRATOR (2026-12-28), report 095. Raised by BUILD.
