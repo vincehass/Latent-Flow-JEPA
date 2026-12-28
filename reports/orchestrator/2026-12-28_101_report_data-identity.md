@@ -14,18 +14,22 @@ reference that resolves to nothing is the fault this loop finds most often.
 ## 1. What was measured
 
 VERIFY report 127 found `data_provenance` absent from all 48 of instruction 089's records. The
-corpus-wide figure, over every committed record carrying a `config` block:
+corpus-wide figure, **every row measured on this branch's head** and not carried across revisions:
 
 | | |
 |---|---|
-| records with a `config` block | **1,423** |
+| records carrying a `git_sha` | **1,472** |
+| records with a `config` block | **1,472** |
 | of those, `config.data` **non-null** | **0** |
 | records carrying `extra.data_provenance` | **71** — GRN-500 47, GRN-40 13, GRN-60 11 |
+| **unable to name their bytes** | **1,401** |
 | tasks outside GRN naming their corpus | **none, ever** |
 
-VERIFY's population is the 1,472 records carrying a `git_sha`, giving **1,401 unable to name their
-bytes**; the two denominators differ by this branch's 48 records plus one. Both are stated with the
-query that selects them, which is the practice PROTOCOL item 26 now carries.
+**The two selectors do not differ. They select the same 1,472 here, and the same 1,423 on `main`.**
+The earlier 1,423 in this report was a `main` figure standing among branch figures, and the 49 is
+this branch's 48 new records plus one — **a revision difference, not a selector one.** Said wrongly
+first, in a report citing item 26, which is why that item now reads revisions before populations and
+prints the revision beside any count. (VERIFY reports 127 and 132.)
 
 **This is not a missing measurement.** All four loaders build a provenance dict and attach it to the
 dataset; the GRN-500 fall-through was the only path that read it back out. A value was computed on
