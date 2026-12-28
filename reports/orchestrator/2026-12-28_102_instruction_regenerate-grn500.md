@@ -48,6 +48,10 @@ drifted, since they come out of a simulation rather than an RNG draw. **That is 
 reproduction and proves nothing about a different machine**, which is exactly why this is §0:
 one graph build before 413 CPU-hours.
 
+**`mean_in_degree` is 3.84 here against `configs/tasks/grn500.yaml`'s `mean_in_degree: 4`, and that
+is not a discrepancy**: the config states the requested degree and the identity records the realised
+one. Do not "fix" the config to match the gate.
+
 **Acceptance: all nine fields equal, exactly. No tolerance, on any of them.** These are hashes, not
 floats; a tolerance is not available and a near-miss is a different environment. If any field
 differs, **stop and report it** — do not generate, and do not try to find which operation diverged
@@ -66,8 +70,16 @@ bit-identical in every other array.
 
 **This is a generation requirement, not a review note.** Without it the corpus costs CPU-hours and
 D-85's GRN-500 arm is still unrunnable on it, and there is no second pass that adds the field.
-`carries_o_steps` rides inside `data_provenance`, which PR #114 made reachable on every save path, so
-confirm on the first record written that the field is **present and true** before launching the rest.
+**Confirm it by opening the shard, not by reading a record** (VERIFY report 130's required fix, and
+the step as I first wrote it could not have been done). `carries_o_steps` is written by the **dataset
+loader**, `latentflow/data/grn.py:379`, when a training run reads the shards; the generator's own
+record is the cost record at `scripts/gen_grn_data.py:592` and carries no such field. So after one
+shard no record holds it at all, and the step as written would have forced either a false failure
+report or a training job it was not priced for. The working check is cheaper: `np.load` the shard and
+assert `"o_steps" in files`, printing its shape. The key is **absent rather than empty** when the flag
+is off — report 124 measured that on two real shards, `(8, 4, 40)` with it and gone without, every
+other array bit-identical. `carries_o_steps` is the right confirmation at §3 step 3's first training
+run, where a record exists and #114's fix puts the provenance on every save path.
 
 Twenty shards per seed plus D-22's four top-up shards, ten seeds, exactly as `docs/BUDGET.md:284,286`
 describe. Nothing about the task, the split, the horizon or the seeds changes.
@@ -92,7 +104,8 @@ regenerated corpus is what they get re-run on, and the comparison is stated at t
 ## §3 — order of work
 
 1. §0's gate. Stop if it fails.
-2. One seed's first shard with `--record-steps`; confirm `carries_o_steps` on the written record.
+2. One seed's first shard with `--record-steps`; open it with `np.load` and confirm `o_steps` is
+   present, printing its shape. Not a record check — see §1.
 3. The remaining shards, ten seeds, as an array job.
 4. Report the measured CPU cost against the 413.3 projection, and the billing-unit factor.
 
