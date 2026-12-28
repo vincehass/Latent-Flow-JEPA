@@ -9,9 +9,34 @@ The appendix figures are *upper bounds* from the preliminary per-run budgets (5 
 | sweep | runs | distinct world models | phase-1 trainings saved |
 |---|---|---|---|
 | the ten-seed **final** runs, five LF methods | 50 | **10** | **40** |
-| the **tuning** sweep, five LF methods | 65 | 63 | 2 |
+| the **tuning** sweep, five LF methods | **17** | **4** | **13** |
 
-Two things follow, and the second is a correction to the sentence above. (a) In the final runs the saving is the 80 % the plan assumes — one world model per seed, five methods reading it. (b) **The tuning sweep shares essentially nothing, by construction**: each method draws its own 20 configurations (the sampler seed is a function of (method, task), D-36) and each configuration runs at its own seed 100+j, so no two tuning runs ask for the same world model except by coincidence. The saving is in the final runs only, and the final-run figure assumes the five methods end up tuned to the **same** `world_model` block — which the protocol does not guarantee, since each tunes its own. `scripts/wm_cache_plan.py --final --selected-root …` recomputes it from the real `selected.json` files once the tuning cells finish, and that is the number to re-plan against. Whether the five LF methods should share **one** tuned world model (LF's selection, as BUILD report 017 §6 item 2 raises for LF-Shoot) is a protocol question for ORCHESTRATOR: if they do, the 40 stands; if they do not, it falls towards 0 and the GRN-500 main-run budget rises by up to 4× the phase-1 cost per seed.
+**The LF tuning row read 65 runs until 2026-12-28 and the figure was never produced by the script.**
+`app:common` asks for 20 configurations per (method, task) and the row multiplied that out; but
+`sample_configs` draws **without replacement from the product grid**, so `budget_plan.py`'s own
+`n_configs` returns `min(20, |grid|)` -- and on GRN-500 the five LF methods draw **4, 4, 4, 4 and 1**
+(`lf_shoot` has no `search_space`, and the sampler returns the empty configuration), which is
+**17 runs**. The script has always been right and its docstring has always said so; the table was
+the stale copy, which is the usual direction. Reproduce with
+`python scripts/wm_cache_plan.py --task grn500`, which prints the runs, the distinct keys and the
+saving; or, for the configuration counts alone, `n_configs(task, method)` over `LF_METHODS`.
+DEV-029 holds the per-method grid sizes for all thirteen methods and the sentence `app:common` now
+owes.
+
+**And correcting the count refuted the prose beside it, which is the half that matters here.** The
+row's third and fourth columns read 63 distinct of 65 and 2 saved, under the stated reason that *a
+tuning sweep shares essentially nothing, by construction* -- each method drawing its own
+configurations at its own seed. Recomputed: **17 runs need 4 distinct world models and save 13
+phase-1 trainings**, a sharing rate of better than four to one, and `wm_cache_plan.py`'s own output
+shows why -- all five methods land on tuning seeds 100 to 103 with **identical** `world_model`
+blocks, because DEV-008 makes each LF grid planner-only. The sweep shares almost everything. The
+"shares essentially nothing" sentence was true of a sweep in which each method draws twenty
+configurations of its own, which is the sweep the 65 described and not the sweep the code runs:
+**the wrong count and the wrong reason were one mistake, and fixing the number alone would have left
+the explanation standing.** `scripts/wm_cache_plan.py`'s closing NOTE says the same thing and is
+wrong for the same reason; it is corrected there too.
+
+Two things follow, and the second is a correction to the sentence above. (a) In the final runs the saving is the 80 % the plan assumes — one world model per seed, five methods reading it. (b) **The tuning sweep's saving is real but is not the final runs' saving**: the four distinct keys are the four tuning seeds, so phase 1 is trained once per seed and read by five planners, while the final-run figure assumes the five methods end up tuned to the **same** `world_model` block — which the protocol does not guarantee, since each tunes its own. `scripts/wm_cache_plan.py --final --selected-root …` recomputes it from the real `selected.json` files once the tuning cells finish, and that is the number to re-plan against. Whether the five LF methods should share **one** tuned world model (LF's selection, as BUILD report 017 §6 item 2 raises for LF-Shoot) is a protocol question for ORCHESTRATOR: if they do, the 40 stands; if they do not, it falls towards 0 and the GRN-500 main-run budget rises by up to 4× the phase-1 cost per seed.
 
 ## The GRN-500 GPU rate, projected from a 60-step probe (instruction 015 §3)
 

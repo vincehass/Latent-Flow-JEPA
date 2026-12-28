@@ -166,10 +166,18 @@ def main() -> None:
               "--selected-root\n      once the tuning cells are finished, and read that number "
               "instead.")
     if not args.final:
-        print("NOTE: a tuning sweep shares almost nothing by construction -- each method draws "
-              "its\n      own configurations (a per-method sampler seed) and each configuration "
-              "runs at\n      its own seed 100+j, both of which are in the key. The saving is "
-              "in the final\n      runs.")
+        # This note said the opposite until 2026-12-28, and the figures printed above it had been
+        # refuting it all along: on GRN-500 the five LF methods need 4 keys for 17 runs. The
+        # premise it reasoned from -- each method drawing its own twenty configurations -- is what
+        # `app:common` asks for and not what the grids hold (DEV-029), and an LF grid is
+        # planner-only (DEV-008), so the `world_model` block is identical across methods at a given
+        # tuning seed. A note that explains the numbers above it should be read against them.
+        print("NOTE: what a tuning sweep shares depends on the grids, so read the keys above "
+              "rather\n      than this note. Where a method's search space touches only its "
+              "planner (DEV-008),\n      every method at one tuning seed asks for the SAME world "
+              "model and phase 1 is\n      trained once per seed. Where a search space varies the "
+              "world model itself, the\n      per-method sampler seed and the per-configuration "
+              "seed 100+j are both in the key,\n      and almost nothing is shared.")
 
 
 if __name__ == "__main__":
