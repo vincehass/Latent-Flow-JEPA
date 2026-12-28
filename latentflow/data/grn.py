@@ -352,7 +352,9 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
         keep = np.ones(len(joined["is_train"]), dtype=bool)
     else:
         raise ValueError("split must be 'train', 'validation' or 'all'")
-    sel = {k: joined[k][keep] for k in ("o_0", "plans", "o_T", "plan_index")}
+    keys = ("o_0", "plans", "o_T", "plan_index")
+    keys = keys + ("o_steps",) if "o_steps" in joined else keys
+    sel = {k: joined[k][keep] for k in keys}
     if max_examples is not None:
         sel = {k: v[:max_examples] for k, v in sel.items()}
     bare = sorted(name for name, sha in shard_sha.items() if not sha)
@@ -370,6 +372,11 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
         "shards_without_split_sha256": len(bare),
         # named, not just counted, so a half-regenerated seed is visible in the record
         "shards_without_split_sha256_names": bare,
+        # VERIFY report 121: the two tasks must answer "could this corpus feed D-85's multi-step
+        # term" the same way, so this key lands here in the same change that gives GRN the flag
+        # rather than afterwards. It is a property of the DATA a result is read against, not of the
+        # run's config.
+        "carries_o_steps": bool("o_steps" in joined),
         "shard_split_sha256_values": sorted({sha for sha in shard_sha.values() if sha}),
         "plan_sources": sorted({src for src in shard_source.values() if src}),
         "shards_without_plan_source": len(bare_source),
@@ -377,7 +384,8 @@ def load_grn_dataset(data_root: str | Path, graph_seed: int, split: str = "train
     }
     return GRNEndPointDataset(sel["o_0"], sel["plans"], sel["o_T"], sel["plan_index"],
                               unperturbed_profile=unperturbed, graph_seed=graph_seed,
-                              split=split, provenance=provenance)
+                              split=split, provenance=provenance,
+                              o_steps=sel.get("o_steps"))
 
 
 def load_grn_eval_set(data_root: str | Path, graph_seed: int,
