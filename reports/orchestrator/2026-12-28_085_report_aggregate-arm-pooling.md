@@ -31,12 +31,24 @@ cells built:  ('PushT-2', 'lf_cem') -> 60 records     ('PushT-2', 'lf_gfn') -> 1
 
 - without the flag, it fails loudly — `seeds [0,0,0,0,0,0,1,1,...] != 0..9`;
 - **with the flag, it wrote the cell out**: `n_seeds: 60`, an IQM and a seed-bootstrap CI computed
-  over six objectives, and the only trace was `_config_hash` listing **six** entries beside one set of
-  numbers.
+  over six objectives, `_config_hash` listing **six** entries beside one set of numbers, and `_seeds`
+  holding **each of 0-9 repeated six times**.
 
 **So the one flag a partial run needs also switched off the check that has nothing to do with
-partiality.** A reader opening `summary.json` sees a cell; the six hashes are a field they would have
-to think to look at.
+partiality.**
+
+**The two guards are not two views of one check** (VERIFY report 110's correction of my first
+write-up, which said the six hashes were the only trace). The duplicated `_seeds` list was in the
+file: so the **hash** guard catches pooling that the summary would never have shown, and the
+**duplicate-seed** guard catches pooling that it did show and nobody read. Two different failures of
+the record, and only one of them is a reading failure.
+
+Two further facts from the same review, each worse than the version I wrote. The pre-fix refusal
+*without* the flag named the **symptom** -- a sixty-element seed list -- so it recommended the one
+flag whose name says seeds are the problem: the old ordering did not merely fail to refuse, **it
+pointed at the step that did the harm.** And the pooled cell's `_git_sha` holds **one** entry, so the
+provenance gate passes cleanly on six objectives; nothing already in the pipeline was going to catch
+this.
 
 ## 2. The fix, and what it deliberately does not do
 

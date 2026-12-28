@@ -85,3 +85,24 @@ def test_a_complete_clean_cell_still_aggregates(tmp_path):
         _record(tmp_path, "e", "lf_cem", seed, "one_hash", sr=0.5)
     out = _run(tmp_path, "e")
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_an_incomplete_seed_set_is_refused_without_the_flag(tmp_path):
+    """The premise the rest of this file rests on, and nothing was measuring it.
+
+    `--allow-partial` exists to admit an incomplete SEED set; the two guards above were moved out
+    from behind it on the ground that mixing configurations is a different question. That argument
+    is only worth anything if the seed rule it is being separated from is actually enforced here.
+
+    It was not tested. `aggregate.py`'s check can be replaced with `if False:` and the whole suite
+    stays green, because the one test a grep for the message finds -- `test_a_cell_missing_a_seed
+    _is_tbd` -- is asserting `make_tables.py`'s **separate copy** of the same rule, which marks a
+    cell \\TBD instead of exiting. Two hand-maintained copies of one rule with the same message
+    text, the tested copy not the one this change rearranges. (VERIFY report 110.)
+    """
+    for seed in (0, 1, 2, 3, 4, 5, 6, 7, 9):          # eight is missing
+        _record(tmp_path, "e", "lf_cem", seed, "one_hash", sr=0.5)
+    out = _run(tmp_path, "e")
+    assert out.returncode != 0, out.stdout
+    assert "!= 0..9" in out.stdout + out.stderr
+    assert not (tmp_path / "e" / "summary.json").exists()
