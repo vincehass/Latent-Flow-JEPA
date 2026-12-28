@@ -1321,6 +1321,16 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   configurations" is false for eight rows, and a referee reading it against a record showing 8 finds
   an unexplained gap. `PAPER_TODO` row 85 sends "up to 20, capped at the product grid" to
   `app:common` with the per-method counts.
+- **PushT-2 has no floor a method can fail, and the register is where that belongs** (VERIFY report
+  122; report 095 2 for the full account). Instruction 089 item 1 asked for a trivial floor and
+  named a method that does not exist; the withdrawal then answered the gap with `success_rate_noop`,
+  which **74 records carry and which reads 0.0 in all 74** -- and 0.0 there is **structural**, since
+  a no-op leaves the block where it started and the goal is drawn independently of it. So "we beat
+  the no-op" is satisfied by a single success and **no method can fail it**, which measures nothing
+  about the methods. The floor that would is the **uniform random plan**: GRN-500 has it
+  (report 091, #105) and PushT-2 does not -- `success_rate_random` and `success_rate_uniform` occur
+  **0 times** in `results/`. Recorded here rather than ordered as a run, and `tab:twoagent`'s PushT-2
+  group may not describe `success_rate_noop` as a baseline a method cleared.
 - **Open and NOT answered here: `lf_shoot` has no `search_space` at all.** Whether its planner truly
   has no hyper-parameter of its own, or a block is missing, is a question for whoever owns D-5's
   grids; it is recorded rather than guessed, and it is the one row where the gap might be a defect

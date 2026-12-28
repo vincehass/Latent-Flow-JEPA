@@ -259,8 +259,17 @@ def _config_fields_the_model_reads():
     and as `self.cfg.predictor_norm` nowhere else, so the closure cannot see it. Including
     `__init__` was tried and is too broad in the other direction -- it pulls in `obs_dim`,
     `action_sizes`, `encoder_width` and five more, which `world_model_kwargs` sets from the task's
-    own dimensions and which no YAML should declare. There is no scope that is right for both, so
-    the construction-time case is on `KNOWN_UNDECLARED` by name.
+    own dimensions and which no YAML should declare. There is no scope that is right for both.
+
+    **This paragraph said the construction-time case was "on `KNOWN_UNDECLARED` by name", and that
+    was false twice over:** `KNOWN_UNDECLARED` is the empty frozenset six lines above, and
+    `predictor_norm` has been declared in every method file since report 076, so the example it
+    cites is not an exemption either. It also implied the gap was covered, and it was not --
+    `encoder_frozen`, read in `__init__` alone, merged in #107 declared nowhere and reachable from
+    no entry point, which is precisely the case this sentence claimed was handled. The scope
+    problem is real and the answer is a second test over the whole dataclass with its exemptions
+    carrying reasons: `test_every_dataclass_field_is_declared_or_carries_a_reason` and
+    `UNDECLARED_BY_DESIGN` at the end of this file.
     """
     import ast
     import inspect
@@ -378,3 +387,86 @@ def test_the_closure_sees_more_than_the_lexical_rule():
     closure = _config_fields_the_model_reads()
     assert lexical < closure, "the closure found no field the lexical rule missed"
     assert "predictor_residual" in closure and "predictor_residual" not in lexical
+
+
+# Every `WorldModelConfig` field that no config file declares, with the reason it does not, written
+# as a map rather than a list so that each exemption has to say which of three different things it
+# is. VERIFY report 123 2 asked for this after `encoder_frozen` and `multistep_eta` both shipped
+# declared nowhere: the tests above walk the fields `loss` READS, so a field nothing in `loss`
+# touches is invisible to them, and `encoder_frozen` is read in `__init__` alone.
+#
+# **The three groups are not one gap.** The first two are correct and must stay; only the third is
+# a gap, and recording it as one is the point.
+UNDECLARED_BY_DESIGN: dict[str, str] = {
+    # 1. The task's own dimensions. `world_model_kwargs` sets these from `task_dims`, and a YAML
+    #    that declared them could disagree with the data the run is reading.
+    "obs_dim": "task dimension, from task_dims",
+    "action_sizes": "task dimension, from task_dims",
+    "horizon": "task dimension, from task_dims",
+    "measure_dim": "task dimension, from task_dims; absent rather than defaulted (D-58)",
+    # 2. Declared, but one level down. `world_model.predictor.{layers,width}` IS in every method
+    #    file and IS settable -- `apply_override(cfg, "world_model.predictor.layers=7")` returns 7 --
+    #    so these are reachable under a different name, not unreachable.
+    "predictor_layers": "declared as world_model.predictor.layers",
+    "predictor_width": "declared as world_model.predictor.width",
+    # 3. **Genuinely unreachable: six architecture widths no config file declares and no override
+    #    can set.** Every run ever recorded used their dataclass defaults, so a `tab:hparams` or
+    #    `app:impl` figure for any of them is quoting a Python default and not a configuration.
+    #    Left as they are rather than declared: adding them to the thirteen files changes nothing a
+    #    run does, and nothing in the project needs to vary them. Recorded so that the next person
+    #    who wants to sweep an encoder width finds out here rather than from a silent refusal.
+    "encoder": "architecture, dataclass default only",
+    "encoder_layers": "architecture, dataclass default only",
+    "encoder_width": "architecture, dataclass default only",
+    "action_embed_dim": "architecture, dataclass default only",
+    "info_critic_width": "architecture, dataclass default only",
+    "variance_head_width": "architecture, dataclass default only",
+}
+
+
+def test_every_dataclass_field_is_declared_or_carries_a_reason():
+    """The whole dataclass, not the fields `loss` happens to read.
+
+    `encoder_frozen` (#107) and `multistep_eta` (#108) both merged declared in no config file, so
+    `apply_override` refused them by name and the arms could be reached only by editing source. The
+    tests above could not see either: they walk the call closure of `WorldModel.loss`, and
+    `encoder_frozen` is read in `__init__`. **A scope narrower than the question is the fault those
+    tests were themselves written about, one level up.**
+
+    Measured on 2026-12-28: 29 fields, 17 declared in the merged config, 12 not -- of which four are
+    task dimensions, two are declared one level down under `world_model.predictor`, and six are
+    architecture widths that no entry point can set.
+    """
+    from latentflow.models.world_model import WorldModelConfig
+    from latentflow.utils.config import load_config
+
+    cfg = load_config(ROOT / "configs/base.yaml", ROOT / "configs/methods/world_model.yaml",
+                      ROOT / "configs/tasks/grn500.yaml")
+    block = cfg["world_model"]
+    fields = set(WorldModelConfig.__dataclass_fields__)
+    undeclared = {f for f in fields if f not in block}
+
+    unexplained = sorted(undeclared - set(UNDECLARED_BY_DESIGN))
+    assert not unexplained, (
+        f"{unexplained} is a WorldModelConfig field that no config file declares, so "
+        f"`--probe-override world_model.{unexplained[0]}=...` is refused by name and the only way "
+        f"to set it is to edit source. Declare it in all thirteen method files, or add it to "
+        f"UNDECLARED_BY_DESIGN with which of the three reasons applies.")
+
+    stale = sorted(set(UNDECLARED_BY_DESIGN) - undeclared)
+    assert not stale, f"{stale} is declared now; take it off UNDECLARED_BY_DESIGN"
+
+
+def test_the_two_fields_declared_one_level_down_really_are_settable():
+    """Group 2 of `UNDECLARED_BY_DESIGN` is the one claim in that map that can be checked rather
+    than asserted, and it is the one that would otherwise excuse a real gap: "it is declared
+    somewhere else" is exactly what a wrong exemption says."""
+    from latentflow.utils.config import apply_override, load_config
+
+    cfg = load_config(ROOT / "configs/base.yaml", ROOT / "configs/methods/world_model.yaml",
+                      ROOT / "configs/tasks/grn500.yaml")
+    for field, override in (("predictor_layers", "world_model.predictor.layers"),
+                            ("predictor_width", "world_model.predictor.width")):
+        assert "declared as" in UNDECLARED_BY_DESIGN[field]
+        out = apply_override(cfg, f"{override}=7")
+        assert out["world_model"]["predictor"][override.rsplit(".", 1)[1]] == 7

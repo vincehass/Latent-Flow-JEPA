@@ -85,3 +85,59 @@ is now possible to order one, which it was not. Seed 107's γ=0 record (BUILD, 0
 §1.1 of instruction 090 at the first of three seeds — `val_decoder_r2` **+0.0065**, the lowest of the
 four corners, `val_effective_rank` **1.0261** — and one seed of three is not a verdict; the rollout
 read-out had no prediction attached and is not being read post hoc.
+
+## 4. Added on VERIFY report 123 2 — the test that would have caught both flags
+
+The tests that exist walk the call closure of `WorldModel.loss`, so a field `loss` never touches is
+invisible to them, and `encoder_frozen` is read in `__init__` alone. **A scope narrower than the
+question is the fault those tests were themselves written about, one level up.**
+
+`test_every_dataclass_field_is_declared_or_carries_a_reason` walks `__dataclass_fields__` instead:
+**29 fields, 17 declared in the merged config, 12 not.** The twelve are not one gap, and
+`UNDECLARED_BY_DESIGN` is a map rather than a list so each has to say which of three things it is:
+
+| group | fields | status |
+|---|---|---|
+| the task's own dimensions, from `task_dims` | `obs_dim`, `action_sizes`, `horizon`, `measure_dim` | correct, must stay |
+| declared one level down | `predictor_layers`, `predictor_width` | **settable** as `world_model.predictor.{layers,width}`, checked |
+| architecture widths | `encoder`, `encoder_layers`, `encoder_width`, `action_embed_dim`, `info_critic_width`, `variance_head_width` | **genuinely unreachable** |
+
+**The third group is a finding and is recorded rather than closed.** Six architecture widths can be
+set from no config file and no override, so every run ever recorded used their dataclass defaults —
+**a `tab:hparams` or `app:impl` figure for any of them is quoting a Python default, not a
+configuration.** Declaring them would change nothing a run does and nothing in the project needs to
+vary them; what the exemption buys is that the next person wanting to sweep an encoder width finds
+out here instead of from a silent refusal.
+
+Group 2 has its own test, because *"it is declared somewhere else"* is exactly what a wrong
+exemption says, and it is the one claim in that map that can be checked rather than asserted.
+
+### 4.1 The docstring that said this was already handled
+
+`tests/test_configs.py` claimed the construction-time case was *"on `KNOWN_UNDECLARED` by name"*.
+False twice: `KNOWN_UNDECLARED` is the empty frozenset six lines above it, and its example
+`predictor_norm` has been declared in every method file since report 076. **And it implied the gap
+was covered when `encoder_frozen` — read in `__init__` alone — was the uncovered case.** Rewritten to
+say what is not covered and to point at the new test. This was on the standing list VERIFY has been
+carrying since #85; it is here because this is the first branch to touch that file.
+
+### 4.2 Two sabotages that did not land, and both were the sabotage's fault
+
+Adding a field to the dataclass left **104 passed**, and removing the nested `predictor` block left
+**104 passed** — both read as the test being blind. Neither edit had applied: the first anchored on
+`multistep_eta`, which is on #108 and not on this branch, and the second on a block-style mapping
+where the file has a one-line flow mapping. With the anchors asserted, both land at **1 failed**.
+**A sabotage that silently edits nothing reports the test as broken, which is the same false
+negative the sabotage exists to rule out** — assert the edit, not just the result.
+
+## 5. Also on this branch, from VERIFY report 122 and 124
+
+- **DEV-029 contradicted itself inside one entry.** Its closing line read "tuned over no
+  configurations at all", which is the claim limb (b) three lines above exists to overturn: it slid
+  from *no search space* to *no configurations*, and only the first is true. Replaced with VERIFY's
+  wording. **An entry that contradicts itself is the register's worst case, because either reading is
+  citable in good faith**, and the slip came from compressing a two-part correction into one line.
+- **The `success_rate_noop` correction had reached no register** — three reports and zero entries.
+  Now a DEV-029 clause: PushT-2 has no floor a method can fail, the one that would is the uniform
+  random plan, and `tab:twoagent`'s PushT-2 group may not describe the no-op as a baseline a method
+  cleared.
