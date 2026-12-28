@@ -11,6 +11,17 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   `fraction_block_moved` is the lowest of the twenty, so on a pushing task that tie-break **rewards
   leaving the block alone**. Refusing it rather than selecting under it is the call the protocol
   wants.
+- **What was measured.** Instruction 089 items 2 and 3, run in full up to the selection step, all at
+  `4bdc7f4` with `git_dirty=false` and all against `data/pusht2` (never `data/pusht2_k192`):
+
+  | sweep | configs | wall | `success_rate`, every configuration |
+  |---|---|---|---|
+  | `world_model` (`--phase1-only`, the prerequisite) | 20 | 1.323 h | n/a — phase 1 |
+  | `pldm` | 20 | 1.525 h | **0.0 in 20 of 20** |
+  | `sigreg_wm` | 8 | 1.167 h | **0.0 in 8 of 8** |
+
+  The sweeps are otherwise sound: 20 of 20 and 8 of 8 scored on `validation_seed` 54321, 50
+  episodes, `"set": "validation"`, at `budget_fraction` 0.5 — the protocol's envelope exactly.
 - **But its premise is wrong: PushT-2 does record a distance to the goal.** The environment's
   log-reward is `-||x_T - x*||^2`, so **`mean_log_reward` is a strictly monotone function of the mean
   squared end-state distance**, recorded in all 48 records. Checked rather than assumed: it takes

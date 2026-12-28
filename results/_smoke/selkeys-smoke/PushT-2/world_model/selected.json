@@ -1,0 +1,154 @@
+{
+  "chosen": {
+    "world_model.decoder_weight_eta": 1.0,
+    "world_model.ema": 0.999,
+    "world_model.info_lambda": 0.001,
+    "world_model.info_sigma": 0.01,
+    "world_model.vc_gamma": 1.0
+  },
+  "config_hash_of_winner": "130eaf7b49e3",
+  "expected_records": 20,
+  "experiment": "main3_tune",
+  "git_shas_in_sweep": [
+    "4bdc7f418e5895fe97366993a5c211e798d3b42b"
+  ],
+  "method": "world_model",
+  "metric": "val_end_point_relative",
+  "n_records": 4,
+  "overrides": [
+    "world_model.decoder_weight_eta=1.0",
+    "world_model.ema=0.999",
+    "world_model.info_lambda=0.001",
+    "world_model.info_sigma=0.01",
+    "world_model.vc_gamma=1.0"
+  ],
+  "selected_config_index": 7,
+  "selected_seed": 107,
+  "selected_value": 0.3184231284819186,
+  "task": "pusht2",
+  "validity_floor": {
+    "n_eligible": 4,
+    "n_rejected": 16,
+    "r2_floor": 0.5,
+    "rank_fraction": 0.1,
+    "rejected": [
+      {
+        "config_index": 0,
+        "reasons": [
+          "effective rank 11.4 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 8.03 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 1,
+        "reasons": [
+          "effective rank 10 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 7.76 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 2,
+        "reasons": [
+          "effective rank 10.7 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 8.09 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 3,
+        "reasons": [
+          "effective rank 1.73 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 2.01 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 5,
+        "reasons": [
+          "effective rank 1.93 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 1.88 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 6,
+        "reasons": [
+          "effective rank 10.6 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 8.48 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 9,
+        "reasons": [
+          "effective rank 10.7 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 7.78 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 10,
+        "reasons": [
+          "effective rank 5.52 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 4.81 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 11,
+        "reasons": [
+          "effective rank 1.7 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 1.98 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 12,
+        "reasons": [
+          "effective rank 2.28 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 2.03 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 14,
+        "reasons": [
+          "effective rank 1.18 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 1.21 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 15,
+        "reasons": [
+          "effective rank 4.13 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 3.61 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 16,
+        "reasons": [
+          "effective rank 11.7 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 8.96 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 17,
+        "reasons": [
+          "effective rank 10.1 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 7.92 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 18,
+        "reasons": [
+          "effective rank 1.98 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 1.93 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      },
+      {
+        "config_index": 19,
+        "reasons": [
+          "effective rank 11.2 < 12.8 (= 0.1 x d, d=128)",
+          "target effective rank 8.27 < 12.8 (= 0.1 x d, d=128; the metric divides by this target's variance, so the score above it is not evidence)"
+        ]
+      }
+    ],
+    "winner_decoder_r2": 0.9785090857958612,
+    "winner_effective_rank": 21.29107860096289,
+    "winner_latent_dim": 128,
+    "winner_target_effective_rank": 18.1848703949721
+  },
+  "world_model_git_sha": "4bdc7f418e5895fe97366993a5c211e798d3b42b"
+}

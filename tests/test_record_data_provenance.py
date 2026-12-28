@@ -152,31 +152,52 @@ def _value_for(dict_node: ast.Dict, key: str):
 
 
 def test_every_grn_record_is_given_the_provenance_that_was_built():
-    """Both halves: the key is present, **and** its value is the dict built from both splits.
+    """Both halves: the key reaches the record, **and** its value is the dict built from both
+    splits.
 
     VERIFY report 073's second required fix. The first version of this test asserted only that the
     key appeared, so putting `train_data.provenance` back into both records -- the exact regression
-    the fix undoes -- left it passing with `data_provenance` built and discarded. A key is not a
-    value, and a test that checks the name a value was built under is not checking what was written.
+    the fix undoes -- left it passing with the provenance built and discarded. A key is not a value.
+
+    **Rewritten by report 101, with the guarantee intact and the shape changed.** The runner no
+    longer builds a bare `data_provenance` name inside the GRN branch: it builds one
+    `data_identity` dict after the task dispatch, for every task, because the per-branch copy was
+    the reason no record outside GRN has ever named its corpus. So the name this test looked
+    for is gone while the thing it protects is in more records than before. Two notes for whoever
+    reads this next:
+      * the merge happens inside `_write_record`, the single route to `save_result`, so a GRN
+        `extra` that does not mention it is now correct and the per-`extra` assertion is gone;
+      * the stronger check moved to `tests/test_data_identity.py`, which runs the whole path and
+        **opens the record the runner wrote**. That is a better instrument than any AST assertion:
+        a built-and-discarded dict cannot survive it, and this gap survived a file that already
+        asserted the runner's record block by reading its text.
     """
-    extras = _grn_record_extras()
-    assert len(extras) >= 2, f"expected the phase-1 and planning records, found {len(extras)}"
-    for node, keys in extras:
-        assert "data_provenance" in keys, (
-            f"the `extra` at line {node.lineno} writes a GRN record without data_provenance")
-        value = _value_for(node.value, "data_provenance")
-        assert isinstance(value, ast.Name) and value.id == "data_provenance", (
-            f"the `extra` at line {node.lineno} writes data_provenance as "
-            f"{ast.dump(value) if value is not None else None}, not the dict built from both splits")
+    assert len(_grn_record_extras()) >= 2, "expected the phase-1 and planning records"
+    src = RUN_PY.read_text()
+    # Every record leaves through `_write_record`, which writes it for all six callers, so the
+    # per-`extra` assertion this test used to make is now about the wrong object: a GRN `extra`
+    # that does not mention it is CORRECT.
+    assert "    extra.update(data_identity)\n" in src, (
+        "`_write_record` no longer merges `data_identity`, so no record names its bytes")
+    assert src.count("data_identity=data_identity") == src.count("_write_record(") - 1, (
+        "a `_write_record` caller does not pass it")
 
 
 def test_the_provenance_written_covers_both_splits():
     """A phase-1 record's headline metrics are validation numbers, so training bytes alone
-    cannot explain them."""
+    cannot explain them.
+
+    Report 101: assembled once, under `data_identity`, and the assertion that it is built exactly
+    once is the part that matters -- a second assembly is how a branch starts disagreeing with the
+    others about what a record says.
+    """
     tree = ast.parse(RUN_PY.read_text())
     built = [n for n in ast.walk(tree)
              if isinstance(n, ast.Assign)
-             and any(isinstance(t, ast.Name) and t.id == "data_provenance" for t in n.targets)]
-    assert len(built) == 1, f"expected one data_provenance assignment, found {len(built)}"
-    keys = {k.value for k in built[0].value.keys if isinstance(k, ast.Constant)}
+             and any(isinstance(t, ast.Name) and t.id == "data_identity" for t in n.targets)]
+    assert len(built) == 1, f"expected one data_identity assignment, found {len(built)}"
+    outer = {k.value for k in built[0].value.keys if isinstance(k, ast.Constant)}
+    assert outer == {"data_provenance", "data_root"}, outer
+    prov = _value_for(built[0].value, "data_provenance")
+    keys = {k.value for k in prov.keys if isinstance(k, ast.Constant)}
     assert keys == {"train", "validation"}, keys
