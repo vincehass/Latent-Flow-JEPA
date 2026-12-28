@@ -40,7 +40,7 @@ class PushT2EndPointDataset:
 
     def __init__(self, o0: np.ndarray, plans: np.ndarray, oT: np.ndarray, goals: np.ndarray,
                  episode_index: np.ndarray, n_pushers: int = N_PUSHERS, split: str = "train",
-                 provenance: dict | None = None):
+                 provenance: dict | None = None, o_steps: np.ndarray | None = None):
         if not (len(o0) == len(plans) == len(oT) == len(goals) == len(episode_index)):
             raise ValueError("o_0, plans, o_T, goals and episode_index must have equal length")
         order = np.argsort(episode_index, kind="stable")      # deterministic, shard-free
@@ -51,6 +51,11 @@ class PushT2EndPointDataset:
         self.episode_index = torch.as_tensor(np.asarray(episode_index)[order], dtype=torch.long)
         self.split = split
         self.provenance = dict(provenance or {})
+        # DEV-028 / D-85. `None` on every shard generated before `--record-steps`, which is all of
+        # them; the shape is checked here rather than at the first optimiser step, because a
+        # mis-shaped array would otherwise broadcast inside the loss.
+        self.o_steps = (None if o_steps is None else
+                        torch.as_tensor(np.asarray(o_steps)[order], dtype=torch.float32))
         if self.plans.ndim == 2:                              # (n, T) -> (n, T, 1)
             self.plans = self.plans[:, :, None]
         self._n_pushers = int(n_pushers if n_pushers > 0 else self.plans.shape[2])
@@ -60,6 +65,13 @@ class PushT2EndPointDataset:
             raise ValueError(
                 f"o_0 is {self.o0.shape[1]} wide, not 7 + 2 x {self._n_pushers}; "
                 f"`PushTState.observe()` returns `7 + 2N`")
+        if self.o_steps is not None:
+            want = (len(self.o0), self.plans.shape[1] - 1, self.o0.shape[1])
+            if tuple(self.o_steps.shape) != want:
+                raise ValueError(
+                    f"o_steps is {tuple(self.o_steps.shape)}, not {want}: (N, T-1, obs_dim). "
+                    f"t = T is o_T's and t = 0 is o_0's, so T-1 intermediate observations are "
+                    f"expected and a different count would broadcast inside the loss.")
         if self.goals.shape[1] != 2:
             raise ValueError(
                 f"goals are {self.goals.shape[1]} wide, not 2. PushT-2's goal is the BLOCK's "
@@ -90,7 +102,8 @@ class PushT2EndPointDataset:
         # `xT=oT`: the observation IS the measurement here -- there is no image in front of it, so
         # `task_dims._pusht2` leaves `measure_dim` unset and the decoder's width is `obs_dim`.
         return EndPointBatch(o0=self.o0[idx], plan=self.plans[idx], oT=self.oT[idx],
-                             xT=self.oT[idx], rows=torch.as_tensor(idx, dtype=torch.long))
+                             xT=self.oT[idx], rows=torch.as_tensor(idx, dtype=torch.long),
+                             o_steps=None if self.o_steps is None else self.o_steps[idx])
 
     def iter_batches(self, batch_size: int, generator: torch.Generator | None = None,
                      shuffle: bool = True, drop_last: bool = True,
@@ -135,6 +148,8 @@ def load_pusht2_dataset(data_root: str | Path, n_pushers: int = N_PUSHERS, split
             f"no shards in {root}. Generate them with "
             f"`python scripts/gen_pusht2_data.py --n-pushers {n_pushers} ...`")
     parts: dict[str, list] = {k: [] for k in EXPECTED_KEYS}
+    have_steps: list[bool] = []
+    step_parts: list = []
     for path in shards:
         with np.load(path) as z:
             missing = [k for k in EXPECTED_KEYS if k not in z.files]
@@ -142,7 +157,22 @@ def load_pusht2_dataset(data_root: str | Path, n_pushers: int = N_PUSHERS, split
                 raise ValueError(f"{path} is missing {missing}; regenerate it")
             for k in EXPECTED_KEYS:
                 parts[k].append(z[k])
+            # DEV-028's optional key. **All or nothing across the shards**: a corpus half of which
+            # carries intermediates would silently train the multi-step term on a subset of the
+            # episodes, and which subset would depend on the glob's order.
+            have_steps.append("o_steps" in z.files)
+            if have_steps[-1]:
+                step_parts.append(z["o_steps"])
+    if any(have_steps) and not all(have_steps):
+        carried = [p.name for p, h in zip(shards, have_steps) if h]
+        raise ValueError(
+            f"{sum(have_steps)} of {len(shards)} shards in {root} carry `o_steps` ({carried}). "
+            f"It is all or nothing: a corpus that carries intermediates for some episodes would "
+            f"train D-85's multi-step term on a subset chosen by the glob's order. Regenerate the "
+            f"rest with `--record-steps`, or delete the ones that have it.")
     joined = {k: np.concatenate(v) for k, v in parts.items()}
+    if all(have_steps) and step_parts:
+        joined["o_steps"] = np.concatenate(step_parts)
     order = np.argsort(joined["episode_index"], kind="stable")
     joined = {k: v[order] for k, v in joined.items()}
     if split != "all":
@@ -158,11 +188,15 @@ def load_pusht2_dataset(data_root: str | Path, n_pushers: int = N_PUSHERS, split
         "shard_sha256": [_sha256(path) for path in shards],
         "n_examples": len(joined["episode_index"]),
         "max_examples": None if max_examples is None else int(max_examples),
+        # In the record, because "was this corpus able to feed the multi-step term" is a property
+        # of the data a result is read against, not of the run's config.
+        "carries_o_steps": bool(joined.get("o_steps") is not None),
     }
     return PushT2EndPointDataset(o0=joined["o_0"], plans=joined["plans"], oT=joined["o_T"],
                                  goals=joined["goals"],
                                  episode_index=joined["episode_index"],
-                                 n_pushers=int(n_pushers), split=split, provenance=provenance)
+                                 n_pushers=int(n_pushers), split=split, provenance=provenance,
+                                 o_steps=joined.get("o_steps"))
 
 
 __all__ = ["GOAL_DIRECTED_FRACTION", "HORIZON", "N_TRAIN_EPISODES", "N_VAL_EPISODES",

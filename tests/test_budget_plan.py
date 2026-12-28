@@ -209,3 +209,33 @@ def test_every_probe_record_behind_the_projection_is_named():
     assert d["per_method_gpu_h"]["lf_gfn"]["n_probe_records"] == 4
     assert all(d["per_method_gpu_h"][m]["n_probe_records"] == 1
                for m in (*LF[1:], *BASE)), "only LF-GFN was repeated"
+
+
+def test_the_numbers_docs_budget_md_quotes_for_the_lf_tuning_sweep():
+    """`docs/BUDGET.md`'s LF tuning row read 65 runs, 63 distinct world models and 2 saved for
+    weeks, while this script printed 17, 4 and 13 to anyone who ran it.
+
+    The row was arithmetic on `app:common`'s "20 configurations per (method, task)" rather than on
+    the grids, which hold 4, 4, 4, 4 and 1 (DEV-029) -- and the prose beside it reasoned from the
+    same false premise, concluding that a tuning sweep shares essentially nothing when it shares
+    better than four to one. So this pins the three numbers the document quotes, not because they
+    are interesting, but because a hand-copied figure drifted from its own tool and nothing went
+    red. If a grid changes, this fails and `docs/BUDGET.md:8-14` is the file to open.
+    """
+    from latentflow.utils.tuning import sample_configs, sampler_seed
+    from scripts.budget_plan import n_configs
+
+    counts = {m: n_configs("grn500", m) for m in LF}
+    assert counts == {"lf_gfn": 4, "lf_gfn_product": 4, "lf_joint": 4, "lf_cem": 4, "lf_shoot": 1}
+    assert sum(counts.values()) == 17, "docs/BUDGET.md's LF tuning row quotes 17 runs"
+    # `lf_shoot`'s 1 is the EMPTY configuration, which is a different claim from "none": the sweep
+    # runs one lf_shoot cell and varies nothing in it. Both VERIFY and ORCHESTRATOR wrote "none".
+    assert sample_configs({}, 20, sampler_seed("lf_shoot", "grn500")) == [{}]
+
+    out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/wm_cache_plan.py"),
+                          "--task", "grn500"], cwd=ROOT, capture_output=True, text=True,
+                         check=True)
+    assert "17 run(s) need 4 distinct world model(s)" in out.stdout
+    assert "13 training run(s) saved" in out.stdout
+    assert "shares almost nothing by construction" not in out.stdout, (
+        "the note that the figures above it refute")

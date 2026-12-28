@@ -61,14 +61,25 @@ class EndPointBatch:
     oT: torch.Tensor
     xT: torch.Tensor
     rows: torch.Tensor | None = None
+    # (B, T-1, obs_dim): the observations at t = 1 .. T-1, for D-85's multi-step term. `None` on
+    # every corpus generated before DEV-028, which is all of them, and then **absent from
+    # `as_dict()` entirely** rather than present as `None` -- `WorldModel.loss` tests membership
+    # with `"o_steps" not in batch` and raises when the term is on, so a key carrying `None` would
+    # turn that explanatory refusal into a `TypeError` several lines later. t = T is `oT`'s and is
+    # not repeated here; t = 0 is `o0`'s.
+    o_steps: torch.Tensor | None = None
 
     def as_dict(self) -> dict:
-        return {"o0": self.o0, "plan": self.plan, "oT": self.oT, "xT": self.xT}
+        d = {"o0": self.o0, "plan": self.plan, "oT": self.oT, "xT": self.xT}
+        if self.o_steps is not None:
+            d["o_steps"] = self.o_steps
+        return d
 
     def to(self, device) -> EndPointBatch:
         """`rows` stays where it is: it indexes the dataset's CPU tensors, not the device's."""
         return EndPointBatch(*(t.to(device) for t in (self.o0, self.plan, self.oT, self.xT)),
-                             rows=self.rows)
+                             rows=self.rows,
+                             o_steps=None if self.o_steps is None else self.o_steps.to(device))
 
 
 class GRNEndPointDataset:
