@@ -155,9 +155,12 @@ class DINOWMWorldModel(WorldModel):
         for p in self.encoder.parameters():
             p.requires_grad_(flag)
 
-    @property
-    def encoder_is_frozen(self) -> bool:
-        return not any(p.requires_grad for p in self.encoder.parameters())
+    # `encoder_is_frozen` is INHERITED from `WorldModel` and deliberately not redefined here.
+    # It lived in this file first; report 092 added the identical property to the parent so that
+    # the two arms compared in `tab:robust` share one predicate, and a comment saying so while two
+    # byte-identical copies existed is exactly the #97 fault -- a sentence disclaiming a
+    # duplication it created. `tests/test_encoder_frozen.py` asserts the subclass resolves to the
+    # parent's object, which is the only form of "one predicate" a grep cannot drift away from.
 
     def maybe_freeze(self) -> bool:
         """Freeze the encoder once `pretrain_steps` have been taken. Returns whether it is frozen.
