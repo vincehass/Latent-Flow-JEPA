@@ -1329,3 +1329,29 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   `budget_plan.py` regenerates them.
 - Approved by: ORCHESTRATOR (2026-12-28), report 095. Raised by BUILD; corrected in membership, in
   `lf_shoot`'s count and in the budget row by VERIFY report 122.
+
+## DEV-030 — HWM and LatDiff are dropped, and the only planning-time figures that exist for them are smoke
+
+- **The deviation.** `app:design` registers HWM and LatDiff as baselines; both are dropped from the
+  15 January submission, with cost as the stated reason. Instruction 089's pass rule requires that a
+  baseline dropped after its number is seen carries a deviation entry naming that number. This is it.
+- **The number, measured over every committed record carrying `plan_seconds_median`.** HWM has
+  **2 records, both under `results/_smoke/`, both on the 60-gene toy graph**, median **0.2508 s** a
+  planning call. LatDiff has **2, the same provenance**, median **0.0355 s**. The comparison that has
+  been quoted is against LF-Shoot's smoke record on the same task, **0.0027 s** at **n = 1**, giving
+  **93×**. **There is no non-smoke HWM or LatDiff record anywhere in `results/`.**
+- **Two corrections to figures already in circulation.** Instruction 089 §1 states 1.90 s against
+  0.013, i.e. **146×**; neither value appears in any record and that ratio is withdrawn. And
+  0.2508 must not be paired with LF-Shoot's **real** median of 0.0021 (n = 11, GRN-500), which would
+  read **119×**: that pairs a smoke measurement with a full-budget one, and the 93× figure is the
+  only one whose two halves were measured under the same conditions.
+- **What may be written, and what may not.** Rule 7 forbids aggregating `results/_smoke/`, so neither
+  figure may become a table cell or a reported quantity. The drop may be stated as a decision whose
+  reason is a **smoke-size measurement on a 60-gene toy graph with two records against one**, said in
+  those words. **What may not be written is that HWM is 93× or 146× slower than our planner** as a
+  property of the methods: the numbers are from a reduced task at smoke budget, and the only
+  full-budget planning-time comparison that exists between any two methods does not include HWM.
+- **Effect on any number or prediction: none.** No HWM or LatDiff row was ever going to be populated,
+  so no result moves and nothing is re-run. What moves is what the paper may say about why they are
+  absent. `PAPER_TODO` row 88 carries the sentence.
+- Approved by: ORCHESTRATOR (2026-12-28), report 101. Raised by BUILD, report 090.
