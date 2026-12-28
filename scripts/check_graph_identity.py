@@ -10,6 +10,20 @@ project's own image, so the generator is deterministic from the seed -- `steady_
 says nothing about a DIFFERENT machine, which is the only thing this script exists to test: a
 different BLAS, a different libm or a different SERGIO build can move a float and change a hash.
 
+**Read a mismatch by WHICH fields differ, not how many: only four of the nine discriminate.**
+Across the ten committed references `n_genes`, `n_edges` (1,920) and `mean_in_degree` (3.84) are
+identical on every seed, and `graph_seed` is the input rather than a result, so a machine that built
+a different graph while keeping the edge count still prints four OK lines. The five hashes each take
+ten distinct values across the seeds -- seed 0's edges are `52cdb82f02f2f423` and seed 7's
+`9844caeb3ed19c08` -- which is also why one seed tests nothing about another. (Measured by VERIFY,
+report 133 addendum.)
+
+`--all-seeds` runs the ten IN SERIES, about nine minutes, which does not fit a 15-minute test
+partition once the environment build is counted. On such a partition run ten single-seed
+invocations in parallel instead, one per allocated CPU; the per-seed workdir default already keeps
+them from sharing a SERGIO scratch directory, which is the thing that breaks when builds run at
+once.
+
 Acceptance is all nine fields equal, exactly. These are hashes, so no tolerance is available and a
 near miss is a different environment. On a mismatch, stop: the arm needs a different plan, not a
 repair. `config.graph_identity` is written by `scripts/random_plan_control.py::graph_identity`, and
