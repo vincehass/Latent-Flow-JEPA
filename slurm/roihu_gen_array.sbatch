@@ -35,10 +35,15 @@ cd "$ROOT/repo"
 # at one allocated CPU, and letting the BLAS take cores would bill cores that do no work. The
 # generation itself is a SERGIO integration loop, not a matrix workload.
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export LF_SERGIO_DIR="$ROOT/sergio"
+VENV="$ROOT/venv"
 # shellcheck disable=SC1091
-. "$ROOT/venv/bin/activate"
+source "$VENV/bin/activate"
+# AFTER the activation, never before: activating puts the venv's own paths first, so a PYTHONPATH
+# exported earlier would be overtaken and the job could import `latentflow` from somewhere other
+# than this checkout -- the fault job 10369408 hit, where a record named a commit whose library
+# code never ran. `tests/test_submit_sh.py` caught this exact ordering here before the job ran.
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 
 task="$SLURM_ARRAY_TASK_ID"
 seed=$(( task / 24 ))
