@@ -439,6 +439,13 @@ def test_every_dataclass_field_is_declared_or_carries_a_reason():
     Measured on 2026-12-28: 29 fields, 17 declared in the merged config, 12 not -- of which four are
     task dimensions, two are declared one level down under `world_model.predictor`, and six are
     architecture widths that no entry point can set.
+
+    **Three files answer three different questions about a new field, and all three must be run.**
+    This one asks whether it is DECLARED; `test_encoder_frozen.py` whether the arm is REACHABLE and
+    usable; `test_task_dims.py` whether it is PINNED in the kwargs dict the world-model cache keys
+    on. With `encoder_frozen` undeclared they fail 1, 2 and 2. They are not three copies of one
+    predicate, which is why the way to find them is to grep a sibling coefficient's name rather than
+    to remember which files they are (`PROTOCOL.md` item 24).
     """
     from latentflow.models.world_model import WorldModelConfig
     from latentflow.utils.config import load_config

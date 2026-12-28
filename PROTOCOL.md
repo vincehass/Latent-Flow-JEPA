@@ -475,10 +475,19 @@ items 1-7 and are cited by that number.
       neutered statement and the original are the same statement. **The anchor assertion cannot catch
       this, because the edit did apply.** The control settles it: with `encoder_frozen` undeclared in
       all thirteen method files, the intact assertion fails and the neutered one does not, so exactly
-      one test moves and it is the new one. **Over `tests/test_configs.py` alone that reads 1 failed
-      against 104 passed (ORCHESTRATOR's reproduction); over VERIFY's wider selection it reads 5
-      against 4.** The two figures are the same finding at two populations, and each is stated with
-      the selection that produced it, because a count without its query is the fault item 22 names.
+      one test moves and it is the new one. **Over `tests/test_configs.py` alone that reads
+      1 failed, 103 passed with the assertion intact and 104 passed with it neutered; over the three
+      files together it reads 5 failed against 4.** The two figures are the same finding at two
+      populations, and each is stated with the selection that produced it, because a count without
+      its query is the fault item 22 names -- the 5 was first written with no files named, on the
+      report that applies that rule.
+    - **The decomposition of that 5 is worth more than the correction (VERIFY), and it is the
+      cheerful mirror of the #107 fault.** The three files are not three copies of one predicate:
+      `test_configs.py` asks whether the field is **declared**, `test_encoder_frozen.py` whether the
+      arm is **reachable and usable**, `test_task_dims.py` whether it is **pinned in the kwargs dict
+      the cache keys on** -- 1, 2 and 2 failures, three questions, three reasons to go red. **Which
+      is why the replacement practice works without anyone remembering the list: grep a sibling
+      coefficient's name and run every file that mentions it, and all three turn up.**
     - **So the practice has two legs: assert the match, AND make the condition non-vacuous before
       neutering the assertion that reads it.** Guarding only the anchor leaves standing the case that
       looks most like a hole -- a passing suite with the guard visibly removed -- and that is the
