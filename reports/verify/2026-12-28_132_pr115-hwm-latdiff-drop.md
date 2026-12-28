@@ -82,3 +82,39 @@ Rule 7 holds, and with the figures above the drop may be stated as resting on a 
 cost probe, with the ratio given **for that probe** and attributed to it, rather than as a property of
 the methods. That last restriction is right and should stay: a planning-time ratio from one call on
 one device is not a method comparison, however well matched its two halves are.
+
+---
+
+# Addendum — correcting my own caveat, before it reaches a caption
+
+Two things about the probe records that I got wrong in §4, found while checking whether the ratio's
+halves are measurements at all. Both matter because the caption is being written from my sentence.
+
+**1. The values are measured, and `is_projection: True` must not be read as applying to them.**
+`plan_seconds_median` lives only at `extra.projection.measured.plan_seconds_median` in these records
+— `metrics` carries none — and `projection_basis` says what that block is: *"per-step cost measured
+over 500 phase-1 and 100 phase-2 steps and 5 episodes, scaled to the configured 20000/0 steps and 100
+episodes."* So the `measured` block is the **input** to the projection and the projected GPU-hour
+fields are its output. `is_projection: True` is true of the record's cost estimates, not of 0.1031.
+
+A caption saying "in a record whose own `is_projection` is true" will be read as *this number is a
+projection*, which would discount a measured 49.1× to nothing. The accurate form is that the ratio's
+two halves are measured per-call medians taken from the measured basis of a record whose GPU-hour
+figures are projected.
+
+**2. My "no episode count" was wrong: `measured.episodes` is 5.** The top-level `n_episodes` is
+absent, which is what I read, but the measured block records `episodes: 5`, `wm_steps: 500`,
+`eval_seconds: 48.106336` and `phase2_seconds: 0.000362`. So the caveat is not *one call with no
+episode count* — it is **a median over five episodes** at 500 phase-1 and 100 phase-2 steps, with no
+seed replication and therefore still no spread across runs.
+
+That is thin but it is not a single call, and the difference is exactly the kind a referee checks.
+The caveat as it should be stated: a per-call median over five episodes on one device at one commit,
+one seed, no interval.
+
+**The selector lesson is the other session's and it cut both ways.** Reading `metrics` alone hid all
+three probe records from their query; walking the record found them for me but handed me a value from
+a block named `projection`, which I then described with a caveat drawn from the wrong level of the
+same record. **Walking the record is necessary and not sufficient — the level a value came from is
+part of the value**, and this is the tenth instance in this project of a field read at a level
+somebody assumed.
