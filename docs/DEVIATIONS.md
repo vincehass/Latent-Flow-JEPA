@@ -1292,13 +1292,24 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   | `sigreg_wm` | 2 | **8** |
   | `dino_wm`, `dino_wm_warmup` | 2 | **6** |
   | `lf_cem`, `lf_gfn`, `lf_gfn_product`, `lf_joint`, `lf_no_partition` | 2 | **4** |
-  | `lf_shoot` | 0 | **none** |
+  | `lf_shoot` | 0 | **1, the empty configuration** |
 
-  **Eight of thirteen are under 20, and the five LF planners are the smallest of all**, which is
-  DEV-008's planner-only reading showing up as a number: each LF method varies its planner block
-  alone with the shared world model frozen, so its grid is small **by construction**. The baselines'
-  grids are the published intervals (D-5). Verified at the sampler:
-  `sample_configs(sigreg_wm.search_space, 20, seed) -> 8 distinct`.
+  **Eight of thirteen are under 20**, which is DEV-008's planner-only reading showing up as a
+  number: each LF method varies its planner block alone with the shared world model frozen, so its
+  grid is small **by construction**. The baselines' grids are the published intervals (D-5).
+  Verified at the sampler: `sample_configs(sigreg_wm.search_space, 20, seed) -> 8 distinct`.
+
+  **Two corrections to the sentence that first stated this, both from VERIFY report 122 and both
+  about membership rather than count.** (a) *"The five LF planners at 4 each"* is exact in count and
+  wrong in membership: `LF_METHODS` is `(lf_gfn, lf_gfn_product, lf_joint, lf_cem, lf_shoot)`,
+  identical in `scripts/run.py:121`, `scripts/wm_cache_plan.py:52` and `scripts/budget_plan.py:33`,
+  so **`lf_no_partition` is not one of the five and the fifth of the five has no search space at
+  all**. (b) `lf_shoot`'s row is **1 and not none** -- `search_space` is absent, and
+  `sample_configs({}, 20, seed)` returns `[{}]`, the empty configuration -- which `n_configs`'
+  docstring already said and both VERIFY and I wrote down wrongly. So the sweep still runs one
+  `lf_shoot` cell; what it does not do is vary anything in it. **The true sentence is sharper than
+  the one it replaces: the arm carrying Main-1's ten GRN-500 seeds and the whole random-plan
+  comparison was tuned over no configurations at all.**
 - Effect on any number or prediction: **none** -- every run already behaved this way, so no result
   moves and nothing is re-run. What moves is what the paper may **say**: "20 uniformly sampled
   configurations" is false for eight rows, and a referee reading it against a record showing 8 finds
@@ -1308,4 +1319,13 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   has no hyper-parameter of its own, or a block is missing, is a question for whoever owns D-5's
   grids; it is recorded rather than guessed, and it is the one row where the gap might be a defect
   rather than a description.
-- Approved by: ORCHESTRATOR (2026-12-28), report 095. Raised by BUILD.
+- **It also moves a budget row, which is the one place a count of configurations is spent rather
+  than described.** `docs/BUDGET.md:11-14` prices "the **tuning** sweep, five LF methods" at **65
+  runs** and its prose says "each method draws its own 20 configurations". Measured through
+  `scripts/budget_plan.py`'s own `n_configs`, the five draw 4, 4, 4, 4 and **1**: **17 runs, not
+  65.** The script was right all along -- `n_configs` takes the minimum and its docstring says
+  "LF-Shoot has one" -- so what is stale is the table a reader opens, which is the usual direction.
+  The row is corrected here rather than recomputed by hand for the other sweeps, since
+  `budget_plan.py` regenerates them.
+- Approved by: ORCHESTRATOR (2026-12-28), report 095. Raised by BUILD; corrected in membership, in
+  `lf_shoot`'s count and in the budget row by VERIFY report 122.

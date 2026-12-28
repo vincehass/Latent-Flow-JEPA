@@ -22,10 +22,23 @@ it **already exists**; nothing was missing there either.
 arm, and inventing a planner so that an instruction can be satisfied is the `abl_*` shape again — the
 instruction becomes the authority for its own object.
 
-**And the floor the item wanted is already in hand.** PushT-2's trivial floor is
-`success_rate_noop`; over all of `results/` it takes **exactly one distinct value, 0.0**. The
-sentence about its absence letting a weak row look like a result was true of a quantity we had
-already measured. GRN-500's counterpart is the random-plan control (report 091, #105).
+**And the floor the item wanted is NOT `success_rate_noop`, which is what I put in its place.**
+The measurement is right -- **74 records carry it (PushT-2 `lf_cem` 62, `lf_gfn` 11, Maze2D-2
+`lf_gfn` 1), one distinct value, 0.0, in all 74**, reproduced here against VERIFY's independent
+count -- and the conclusion drawn from it was not. **0.0 is structural:** a no-op leaves the block
+where it started, the goal is drawn independently, and the quantity cannot read anything else, so
+**"we beat the no-op" is satisfied by one success and no method can fail it**. That is #86's
+`below_bound` shape: a bound every candidate clears measures nothing about the candidates. The floor
+item 1 was reaching for is the **uniform random plan** -- GRN-500 has it (report 091, #105) and
+PushT-2 does not: `success_rate_random` and `success_rate_uniform` occur **0 times** in `results/`.
+Recorded as a sentence in DEV-029, not ordered as a run.
+
+**The shape of my error, which is the part worth keeping: the withdrawal exists because instruction
+089 named a quantity that does not exist, and the withdrawal itself answered the gap with a
+different quantity that does exist but cannot do the job.** Substituting an available measurement for
+a missing one is one move away from inventing the missing one, and it is harder to catch, because
+every figure in the sentence is true. VERIFY found it by asking what the floor would do if a method
+were worse, which is the question a count of distinct values cannot answer.
 
 The withdrawal is written into **instruction 089 itself**, not only here: the document that carries
 the defect is the one a reader opens.
