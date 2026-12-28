@@ -1330,28 +1330,52 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
 - Approved by: ORCHESTRATOR (2026-12-28), report 095. Raised by BUILD; corrected in membership, in
   `lf_shoot`'s count and in the budget row by VERIFY report 122.
 
-## DEV-030 — HWM and LatDiff are dropped, and the only planning-time figures that exist for them are smoke
+## DEV-030 — HWM and LatDiff are dropped, and every planning-time record either has is a smoke record
 
 - **The deviation.** `app:design` registers HWM and LatDiff as baselines; both are dropped from the
   15 January submission, with cost as the stated reason. Instruction 089's pass rule requires that a
   baseline dropped after its number is seen carries a deviation entry naming that number. This is it.
-- **The number, measured over every committed record carrying `plan_seconds_median`.** HWM has
-  **2 records, both under `results/_smoke/`, both on the 60-gene toy graph**, median **0.2508 s** a
-  planning call. LatDiff has **2, the same provenance**, median **0.0355 s**. The comparison that has
-  been quoted is against LF-Shoot's smoke record on the same task, **0.0027 s** at **n = 1**, giving
-  **93×**. **There is no non-smoke HWM or LatDiff record anywhere in `results/`.**
-- **Two corrections to figures already in circulation.** Instruction 089 §1 states 1.90 s against
-  0.013, i.e. **146×**; neither value appears in any record and that ratio is withdrawn. And
-  0.2508 must not be paired with LF-Shoot's **real** median of 0.0021 (n = 11, GRN-500), which would
-  read **119×**: that pairs a smoke measurement with a full-budget one, and the 93× figure is the
-  only one whose two halves were measured under the same conditions.
-- **What may be written, and what may not.** Rule 7 forbids aggregating `results/_smoke/`, so neither
-  figure may become a table cell or a reported quantity. The drop may be stated as a decision whose
-  reason is a **smoke-size measurement on a 60-gene toy graph with two records against one**, said in
-  those words. **What may not be written is that HWM is 93× or 146× slower than our planner** as a
-  property of the methods: the numbers are from a reduced task at smoke budget, and the only
-  full-budget planning-time comparison that exists between any two methods does not include HWM.
-- **Effect on any number or prediction: none.** No HWM or LatDiff row was ever going to be populated,
-  so no result moves and nothing is re-run. What moves is what the paper may say about why they are
-  absent. `PAPER_TODO` row 88 carries the sentence.
-- Approved by: ORCHESTRATOR (2026-12-28), report 101. Raised by BUILD, report 090.
+- **The population, counted by walking every record rather than reading `metrics`.** `plan_seconds_median`
+  appears in two places: in `metrics`, and nested at `extra.projection.measured` in the GPU cost
+  probes. **HWM has four records, LatDiff three, and all seven are under `results/_smoke/`:**
+
+  | method | s / call | device | commit | record |
+  |---|---|---|---|---|
+  | HWM | 0.0255 | mps | `51327b5` | `_smoke/baseline-smoke/GRN-40` |
+  | HWM | **0.0572** | H100 | `47893f0` | `_smoke/g1-gpu-cost-probe/grn500` |
+  | HWM | **0.1031** | MI250X | `5a8bc9e` | `_smoke/lumi-gpu-cost-probe/grn500` |
+  | HWM | 0.2508 | mps | `fdc81a2` | `_smoke/wm-share/GRN-60` |
+  | LatDiff | 0.0214 | mps | `51327b5` | `_smoke/baseline-smoke/GRN-40` |
+  | LatDiff | **0.0227** | MI250X | `5a8bc9e` | `_smoke/lumi-gpu-cost-probe/grn500` |
+  | LatDiff | 0.0355 | mps | `51327b5` | `_smoke/baseline-smoke2/GRN-40` |
+
+  **Three of the seven are on the full `grn500` task, not a reduced one.** Smoke-size and
+  reduced-task are different claims and must not be collapsed into one sentence.
+- **The pairing to use is the LUMI cost probe, on the task the paper is about.** Nine methods, every
+  record on one MI250X, eight of nine at `5a8bc9e`: HWM 0.1031, SIGReg-WM 0.0627, LatDiff 0.0227,
+  LF-CEM 0.0106, PLDM 0.0083, LF-Joint 0.0041, LF-GFN 0.0039, LF-GFN-(x) 0.0029, **LF-Shoot 0.0021**.
+  So **HWM is 49.1× LF-Shoot and LatDiff 10.8×, both halves at one commit on one device on the full
+  task.** The GRN-60 pairing (0.2508 against 0.0027, **92.9×**, both `mps` at `fdc81a2`) is matched
+  too but on the toy graph, and it is the weaker evidence of the two.
+- **The caveat that stays.** Each probe cell is **one planning call with no episode count and no
+  spread**, in a record whose own `is_projection` is true. The ratio is attributed to that probe and
+  is never stated as a property of the methods.
+- **Why SIGReg-WM is kept at 29.9× while LatDiff goes at 10.8×, which the cost reason alone cannot
+  explain.** Speed does not separate them and is not the criterion: SIGReg-WM is the baseline **built
+  to prevent the collapse this paper measures**, so it is the one that can falsify the finding, and
+  that is why it is paid for. ESC-022 is the open question about whether our implementation of it can
+  do that job; the drop rule is about cost, and this row says so rather than letting it read as
+  arbitrary.
+- **Two figures withdrawn.** Instruction 089 §1's **146×** (1.90 s against 0.013) is in no record.
+  And 0.2508 must not be paired with LF-Shoot's full-budget 0.0021 for **119×**: that crosses
+  provenance, and it is the attractive error because it uses the better-sampled denominator and so
+  reads as the more careful number.
+- **Effect on any number or prediction: none.** No HWM or LatDiff row was ever going to be populated.
+  What moves is what the paper may say about why they are absent. `PAPER_TODO` row 88 carries it.
+- **This entry's first version undercounted, and the mechanism is worth keeping.** It said two records
+  each, all on the 60-gene graph, and 93× as the only matched pairing. The selector read `metrics`
+  alone, so the three probe records — including the best evidence, on the full task — were invisible,
+  and the error pointed at the weaker claim. **A quantity can live outside `metrics` in a record that
+  still carries it**; walk the record. (VERIFY report 132.)
+- Approved by: ORCHESTRATOR (2026-12-28), report 101. Raised by BUILD, report 090; counts, tasks and
+  the LUMI pairing corrected by VERIFY report 132.
