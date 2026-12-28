@@ -78,3 +78,30 @@ the guard gone. **The key's name is not the guard's signature.** What the arm ne
 failure be *explanatory*, since the thing being prevented is a quiet fallback, so the match is now
 on a phrase only the guard contains and the sabotage lands at 1 failed. **An exception type plus the
 name of the thing that is missing is the assertion a language built for you anyway.**
+
+
+## 4. VERIFY report 120's required fix: the arm was unreachable from every entry point
+
+**`multistep_eta` was declared in no config file.** `tests/test_configs.py` is 102 passed on main
+and **26 failed** on `d821808`, once per method file in each of its two declaration tests -- and the
+consequence is larger than a red test: `apply_override` refuses a key no config declares, so the arm
+could not be reached by YAML **or** by `--probe-override`. **F-16's shape with the override route
+additionally closed.** Fixed by declaring `multistep_eta: 0.0` beside `decode_rollout_eta` in all
+thirteen method YAMLs, same idiom, D-85 named -- not `KNOWN_UNDECLARED`, which is for
+construction-time fields while this one is read in `loss`.
+
+Measured after the fix rather than asserted: `apply_override(cfg, "world_model.multistep_eta=0.5")`
+now returns 0.5, and the negative control still holds -- a misspelling is refused. 115 passed over
+`test_configs.py` and `test_multistep.py`.
+
+**Why my own suite missed it is #78 again**, and the diagnosis is VERIFY's: the neighbourhood was
+chosen by *what the objective touches*, and the file that reds is the one pinning the **config
+dict**, which the objective does not touch. `test_multistep.py` alone is 13 passed.
+
+### 4.1 The same question asked of the sibling branch, which is the cheap half of this
+
+`encoder_frozen` (#107) could have carried the identical fault, so it was checked rather than
+assumed: `tests/test_configs.py` is **102 passed** on `orch/093`. The two differ for a reason worth
+keeping -- **`encoder_frozen` is read in `__init__` and `multistep_eta` in `loss`**, and the
+declaration test is about the fields the objective reads. A fault found in one branch is a query to
+run against every branch open at the time.

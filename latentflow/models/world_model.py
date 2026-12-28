@@ -677,10 +677,18 @@ class WorldModel(nn.Module):
         c = self.cfg
         z0 = self.encode(batch["o0"])
         if c.multistep_eta != 0.0:
-            # One rollout, not two: the intermediates and the end point come from the same pass,
-            # so the multi-step term cannot be measuring a trajectory the end-point term did not
-            # take. `rollout_states(...)[:, -1]` is bit-identical to `rollout(...)`, asserted in
+            # One rollout, not two: the intermediates and the end point come from the same pass.
+            # `rollout_states(...)[:, -1]` is bit-identical to `rollout(...)`, asserted in
             # `tests/test_multistep.py` rather than assumed.
+            #
+            # **What this does NOT buy, because the reason matters more than the saving** (VERIFY,
+            # report 120): the usual justification -- that the term would otherwise score a
+            # trajectory the end-point term did not take -- is true here only because `step` holds
+            # no dropout and no noise and `encode(o0)` is bit-equal across calls, so two passes
+            # cannot differ. **Nothing in the suite reds if that stops being true**: a second
+            # rollout was tried as a sabotage and stayed green, correctly. So this is a saving and
+            # a guard against a *future* stochastic step, not a property any test is holding
+            # today, and it is written as a clause rather than left to read as one.
             rollout_states = self.rollout_states(z0, batch["plan"])
             z_T_hat = rollout_states[:, -1]
         else:
