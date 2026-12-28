@@ -307,6 +307,22 @@ The structural half is parsed off the syntax tree rather than grepped, for the r
 `tests/test_run_cell_axes.py` gives at length: the first version of that guard passed on a comment
 carrying the branch's text.
 
+> **A fifth sabotage, which these four missed. Added 2026-12-29 after VERIFY report 127 §3.**
+> VERIFY emptied `_write_record`'s body of its `record_selection_keys` call — the fix itself — and
+> got **30 passed**. The four sabotages above test the helper in isolation and test that nothing
+> bypasses the writer; neither observes the writer *using* the helper, so the one line this pull
+> request exists to add was the one line no test covered. Reproduced here before fixing: 30 passed.
+>
+> Closed on this branch by two cases that call `_write_record` and read the record back off disk —
+> the only form of the claim whose removal can fail. VERIFY's exact sabotage now gives
+> **1 failed, 31 passed**:
+>
+>     E       KeyError: 'val_episode_success_rate'
+>     FAILED test_the_writer_puts_the_selection_keys_in_the_file_it_writes
+>
+> The lesson is the file's own docstring one level up: a test of the parts and a test of the
+> boundary do not add up to a test of the join.
+
 ## 6. What instruction 089 §3 asked to record
 
 | asked | delivered |
@@ -357,4 +373,7 @@ number in this report comes from those records as written.
 | new test | 8 cases, 4 sabotages, all caught |
 | ruff | 1 error in `scripts/run.py:1419`, **pre-existing** — same block at `:1394` before this branch, confirmed by stashing |
 | full suite | **2405 passed, 6 skipped, 4 deselected in 759.66 s**, pytest exit 0, read from the file and not through a pipe |
+| full suite after VERIFY 127's fix and §5.1's fifth sabotage | **2412 passed, 6 skipped, 4 deselected in 809.02 s**, exit 0 (2405 at the reviewed head `874fb25`, plus VERIFY's five cases and this branch's two) |
+| VERIFY 127's required fix | applied on this branch at `25c057c`, `data_identity` a **required** keyword on `_write_record` |
+| VERIFY 127 §3's sabotage | was **30 passed**; now **1 failed, 31 passed** |
 | the count against report 084's 2406 | 2406 includes the 9 cases of `test_probe_override_gamma_zero.py`, which lives on the unmerged `build/090-1-gamma0-probe`; 2406 − 9 + this branch's 8 = **2405**, so no test was lost |

@@ -51,6 +51,34 @@ Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vi
   was attributed to tau.** Fixed on this branch (one writer, `_write_record`, plus
   `tests/test_selection_keys_every_task.py`); the fix is a recording fix and changes no measured
   quantity, and it does **not** unblock the selection — it makes the refusal name limb 1 instead.
+- **AMENDED 2026-12-29 by BUILD, narrowing limb 2, after VERIFY report 127 §5.** Limb 2 above says
+  D-43's tie-break "cannot be written for this task". That is **too strong and is corrected here.**
+  The *key* `val_episode_distance_mean` still cannot be written: PushT-2 has no `distance_mean` and
+  no `extra.per_episode` block, so there is nothing to rename from, and that part stands. But VERIFY
+  measured a quantity I did not look for: **`mean_log_reward` is present in 20 of 20 PLDM and 8 of 8
+  SIGReg-WM records and takes 20 and 8 distinct values**, so a discriminating quantity does exist in
+  these records. `latentflow/envs/pusht.py:354` defines it as `-||x_T - x*||^2` over the block
+  position, and D-44 records for GRN-500 that "selecting by distance and selecting by `log R` are
+  the same ordering" — so by the project's own stated equivalence this is the order-equivalent of
+  mean final distance, and my "no tie-break exists" was wrong.
+  **Three qualifications, none of which restores the original claim and none of which unblocks the
+  selection:**
+  1. **Limb 1 alone still blocks it.** `select_config.py` refuses a degenerate sweep *before* any
+     tie-break is consulted, and success rate is identically 0.0 at all 28 configurations. **ESC-021
+     stands on limb 1.** The tie-break question only becomes live once limb 1 is answered.
+  2. **Its scale is the caveat VERIFY attaches**, quoted because it travels with the number: the
+     whole range of the quantity across all 28 baseline records is **−0.023462 to −0.022788, a span
+     of 6.74e-4**, with the no-op floor inside that range and one seed per configuration. "A
+     tie-break that discriminates is not thereby a tie-break that means something, and this one
+     separates configurations over 0.07 % of the quantity's magnitude."
+  3. **The equivalence D-44 asserts is itself loose**, and this is the first task where it would be
+     load-bearing. `mean_log_reward` is the mean of **−d²**, while D-43's tie-break is the mean of
+     **d**. Those are not the same ordering in general — Jensen separates them — so the two agree on
+     a single episode and may disagree across configurations averaged over 50. On GRN-500 nothing
+     turned on the difference; here the tie-break would decide the entire selection, so it would.
+  **BUILD still proposes nothing and has selected nothing.** What changes is only that a reader of
+  limb 2 should not conclude the records hold no usable quantity; they hold one, of a scale and a
+  derivation that are Vincent's to weigh.
 - **Scope.** This blocks instruction 089's ten-seed finals for both baselines, and it will block our
   own five LF methods' PushT-2 planner sweep identically whenever that is scheduled, since the
   obstruction is the task's metric set and not the method. `tab:twoagent` currently has no rows at

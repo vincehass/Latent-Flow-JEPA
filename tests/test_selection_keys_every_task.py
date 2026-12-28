@@ -20,6 +20,12 @@ Two halves, because either alone passes while the defect is live:
     appear exactly when the quantity they rename exists -- PushT-2 has `success_rate` and no
     `distance_mean`, so it gets the primary key and not the tie-break, and that asymmetry is the
     thing a reader of a PushT-2 tuning cell needs to know;
+  * the writer half calls `_write_record` and reads the record back off disk, because the first
+    version of this file had a hole VERIFY report 127 §3 found by sabotage: with
+    `_write_record` no longer calling `record_selection_keys` at all, **30 passed**. Testing a
+    helper in isolation and testing that nothing bypasses the writer together still do not test
+    that the writer uses the helper, and the fix was the one thing neither half observed;
+
   * the structural half asserts, off the syntax tree, that `main()` reaches `save_result` through
     **no** direct call. A sixth task added tomorrow cannot forget a step it cannot reach around.
     Parsed rather than grepped for the reason `tests/test_run_cell_axes.py` gives at length: the
@@ -29,6 +35,7 @@ Two halves, because either alone passes while the defect is live:
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -121,3 +128,49 @@ def test_main_reaches_save_result_through_no_direct_call():
         f"main() calls save_result directly at line(s) {[n.lineno for n in direct]}; every record "
         f"must go through the one writer that applies D-43's selection keys, or a task branch can "
         f"omit them and its tuning sweep becomes unselectable without anything failing")
+
+
+# ------------------------------------------------------- the writer actually applies them
+# VERIFY report 127 section 3: with the body of `_write_record` emptied of its
+# `record_selection_keys` call, every test above still passed. A helper that works and a writer
+# nothing bypasses do not add up to a writer that calls the helper. This reads the record back off
+# disk, which is the only form of the claim that the fix's removal can fail.
+def _runner():
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run as run_module
+    return run_module
+
+
+def test_the_writer_puts_the_selection_keys_in_the_file_it_writes(tmp_path):
+    """The record on disk carries the primary key, for a task that measures a success rate."""
+    run_module = _runner()
+    metrics = dict(SHAPES["pusht2"])
+    tune = _tune()
+    written = run_module._write_record(
+        tmp_path, "selkeys", "PushT-2", "pldm", 100, metrics, {"seed": 100},
+        device="cpu", wall_time_s=1.0, extra={"tune": tune}, tune_record=tune,
+        episode_seed=54321, n_episodes=50, data_identity={})
+    record = json.loads(Path(written).read_text())
+    assert record["metrics"][PLANNER_SELECTION_METRIC] == 0.0, (
+        f"the written record has no {PLANNER_SELECTION_METRIC}, so `_write_record` did not apply "
+        f"D-43's selection keys and every planner sweep on this task is unselectable")
+    assert record["extra"]["tune"]["episode_set"] == "validation"
+    assert record["extra"]["tune"]["episode_seed"] == 54321
+    # and the tie-break is still absent, from the file as from the dict: PushT-2 has no distance
+    assert PLANNER_SELECTION_TIEBREAK not in record["metrics"]
+
+
+def test_the_phase1_writer_is_the_one_caller_that_writes_no_episode_key(tmp_path):
+    """`episode_seed=None` has to mean "no episode set", not "forgot": checked on the file."""
+    run_module = _runner()
+    metrics = {"val_end_point_relative": 0.318}
+    tune = {"config_index": 7}
+    written = run_module._write_record(
+        tmp_path, "selkeys", "PushT-2", "world_model", 107, metrics, {"seed": 107},
+        device="cpu", wall_time_s=1.0, extra={"tune": tune}, tune_record=tune,
+        episode_seed=None, n_episodes=None, data_identity={})
+    record = json.loads(Path(written).read_text())
+    assert record["metrics"]["val_end_point_relative"] == 0.318
+    assert PLANNER_SELECTION_METRIC not in record["metrics"]
+    assert "episode_set" not in record["extra"]["tune"]
