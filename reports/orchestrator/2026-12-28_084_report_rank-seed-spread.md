@@ -24,13 +24,22 @@ estimator is not the variable.
 
 **The validation population is not the variable either, and this was my own first answer.** Rank is
 `exp` of the entropy of the normalised singular values of an N × d matrix, and N differs between
-record families: **two** records in `results/` carry `n_val_examples` 1,000 and **96** carry 5,000. A
-quantity computed from a sample spectrum at two population sizes differing 5× is exactly the kind of
-thing that moves while a ratio-of-sums like R² does not, so I predicted this was it. **Measured, at
-d = 128, over four spectra from flat to sharply decaying: the ratio between N = 1,000 and N = 5,000
-is 0.995 to 1.018.** One to two percent, not three-fold. **The hypothesis is refuted, and it would
-have been a confident wrong answer handed to BUILD** — it had the right shape, the right asymmetry
-between rank and R², and a real 5× difference in the records to point at.
+record families. A quantity computed from a sample spectrum at two population sizes differing 5× is
+exactly the kind of thing that moves while a ratio-of-sums like R² does not, so I predicted this was
+it. **Measured, at d = 128, over four spectra from flat to sharply decaying: the ratio between
+N = 1,000 and N = 5,000 is 0.995 to 1.018.** One to two percent, not three-fold. **The hypothesis is
+refuted, and it would have been a confident wrong answer handed to BUILD** — it had the right shape,
+the right asymmetry between rank and R², and a real 5× difference in the records to point at.
+
+**And the count I first gave for how many records that would have touched was wrong, in my own
+favour** (VERIFY's required fix on this PR). I wrote "**two** records carry `n_val_examples` 1,000 and
+**96** carry 5,000", which is a count over `GRN-500/world_model` paths with the population unstated.
+Over every record carrying `val_effective_rank` it is **76 at 1,000 and 59 at 5,000**, of **135**; over
+every record carrying the field at all, **90 at 5,000, 76 at 1,000, 15 at 300 and 9 at 0**, of 190, and
+it appears only in `metrics`. **The majority of rank-carrying records sit at the smaller N.** So the
+hypothesis was not a long shot about two stray files — **had it been true it would have been decisive
+for most of the corpus**, and the error ran in the direction that made a live possibility look
+irrelevant. **It is refuted by the measurement, which is the only thing that was ever refuting it.**
 
 ## 2. What is true, and it is worse than the thing BUILD flagged
 
@@ -47,11 +56,24 @@ latent diagnostics, grouped by (arm, git sha, step count):
 | `main1_tune` | `863edce` | 20 | 1.056 – 18.720 | 17.72× | 0.4462 |
 | `esc016_decode_online/decode_online_eta1.0` | `2430c2a` | 3 | 13.584 – 14.927 | **1.10×** | 0.0356 |
 
-**The decoder R² column is the control.** On the widest arm, three runs of one objective at one
-commit produce ranks of 1.165, 15.873 (η=1.0's sibling) and 43.414 while their decoder R² moves by
-**0.0118**. If both quantities moved together this would be ordinary variation in how well a model
-trained; one moving by an order of magnitude where the other moves by a hundredth is a property of
-the quantity.
+**The decoder R² column is the control — and it has to be read as a RATIO, not as an absolute span,
+because as an absolute span row 5 of this very table contradicts it** (VERIFY's second required fix).
+`main1_tune` at n = 20 spans **0.4462** in decoder R², from −0.2080 to 0.2383, which is no hundredth
+and it is the row with the most seeds. An R² near zero cannot have a large absolute span whatever it
+does, so an absolute-span argument is partly an artefact of where these R²s sit.
+
+**On the ratio the claim is stronger, not weaker.** Taking max/min within each group over the nine arms
+where decoder R² stays positive (a ratio is meaningless across a sign change): **24.01× against 1.75×,
+16.86 against 1.87, 13.43 against 3.99, 7.32 against 1.25, 4.76 against 3.52, 4.36 against 1.32, 4.13
+against 1.24, 1.14 against 1.04, and 1.10 against 1.09.** **Rank's relative spread exceeds the
+decoder's in 9 of 9, by more than 2× in seven of them and by up to 13.7×.**
+
+**And the ordering carries more than the extremes do.** The two arms where the two quantities agree to
+within a hundredth — 1.10 against 1.09 and 1.14 against 1.04 — are **both `decode_online` arms**, the
+third lever, the best models in the escalation. The widest-scatter arms are the collapsed ones. So the
+instability is not a property of the metric everywhere: **it is what the metric does when the latent it
+is measuring has no stable spectrum to estimate**, which is the regime every eligibility decision in
+ESC-016 has been made in.
 
 **So BUILD's 3.4× is smaller than the ordinary scatter of the same arm, and there is nothing for a
 commit hunt to find.** The two records it compared are not the same model either: `main1_tune/seed_107`
