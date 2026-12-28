@@ -19,7 +19,14 @@
 # t = 1..T-1, which D-85's multi-step term needs and which no shipped shard carries (DEV-028).
 # There is no second pass that adds the field: a corpus generated without it has to be generated
 # again. Measured cost of carrying it, 10 plans each way on the orchestrator's container:
-# 41,155 bytes without and 111,789 with, i.e. 2.72x the bytes and under 2 % of the time.
+# 41,155 bytes without and 111,789 with, i.e. 2.72x the bytes, reproduced to the byte by VERIFY.
+# The time cost is 0.042 % measured on `cpu_s_per_plan` (5.2868 against 5.2891). A ratio of the two
+# WALL clocks says +4.5 % and is the wrong instrument: both runs are almost entirely the one-off
+# graph build, so that ratio measures the fixed cost, not the flag.
+#
+# The corpus goes from 1.2 GB to about 3.3 GB, and **the file count does not move**: 240 shards
+# either way. Only the byte quota is spent, not the 1.1M-file one, which is the half of the disk
+# problem that was already at its limit.
 #SBATCH --job-name=lf-grn-gen
 #SBATCH --partition=small
 #SBATCH --cpus-per-task=1
@@ -51,6 +58,11 @@ shard=$(( task % 24 ))
 
 args=(--mode data --graph-seed "$seed" --shard "$shard" --n-plans 1750 --n-shards 24
       --record-steps --data-root "$ROOT/data/grn500" --results-root "$ROOT/results/_smoke")
+# `_smoke` is the convention every `pilot-grn-cost` record already follows, and these 240 are cost
+# records of a PRODUCTION corpus, so after this job the path no longer means "smoke" wherever it is
+# read as a shorthand for that (VERIFY report 133). It also sits under $ROOT, not in the repository,
+# so nothing here enters `results/` until someone copies it; whoever does owes that distinction a
+# line, because rule 7 forbids aggregating `_smoke` and these are not the records it is aimed at.
 if [ "$shard" -ge 20 ]; then
   args+=(--split-file data/splits/grn500_compositional.npz)
 fi
