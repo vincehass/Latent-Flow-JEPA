@@ -62,7 +62,12 @@ args=(--mode data --graph-seed "$seed" --shard "$shard" --n-plans 1750 --n-shard
 # records of a PRODUCTION corpus, so after this job the path no longer means "smoke" wherever it is
 # read as a shorthand for that (VERIFY report 133). It also sits under $ROOT, not in the repository,
 # so nothing here enters `results/` until someone copies it; whoever does owes that distinction a
-# line, because rule 7 forbids aggregating `_smoke` and these are not the records it is aimed at.
+# line, because `prompts/BUILD.md` rule 7 forbids aggregating `_smoke` and these are not the records
+# that rule is aimed at. NOT `PROTOCOL.md` rule 7, which is about deviations needing a DEVIATIONS
+# line and does not mention `_smoke` anywhere: a reader who follows a bare "rule 7" to the protocol
+# concludes the constraint does not exist. The verification half is `prompts/VERIFY.md` line 64, and
+# D-88 is the ruling -- the PATH excludes a record whatever produced it, and promoting one into a
+# reported number is a deliberate commit naming which records moved.
 if [ "$shard" -ge 20 ]; then
   args+=(--split-file data/splits/grn500_compositional.npz)
 fi
