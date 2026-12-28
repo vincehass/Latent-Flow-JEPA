@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-22)
+### Review lessons (items 8-23)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -438,6 +438,27 @@ items 1-7 and are cited by that number.
       **A register item belongs on the branch that holds the register**, and an assertion that the
       anchor text was found is the cheapest guard -- it fired, and the commit went out anyway because
       the push was in the same command.
+
+23. **A record holds two dicts whose key names overlap, so the wrong one answers for the keys it
+    happens to share.** The `sr_2_pusher` lesson was that a `.get` on a name that does not exist
+    returns "not measured", indistinguishable from a measurement that is absent. This is its
+    container form, and it is harder to see: the reader is in the wrong dict, the keys it shares
+    resolve normally, and only the key that distinguishes the two comes back missing -- which reads
+    as *the thing was not recorded* rather than *you are looking in the wrong place*.
+    - **The instance (instruction 090 §1, found by BUILD, 2026-12-28).** The instruction wrote the
+      probe's provenance as `tune.probe_overrides` and `tune.data_seed`. A record carries **both**
+      `config.tune` and `extra.tune`, and `config.tune` is `{"config_index": 7, "data_seed": 100}`
+      -- a strict subset. So a reader pointed at `config.tune` finds `data_seed` and `config_index`
+      resolving, finds **no** `probe_overrides`, and reports that the probe recorded nothing it
+      changed. BUILD reported an empty dict from exactly that path; the data is as the instruction
+      describes, and only the address was wrong.
+    - **So a record path in an instruction is written from its root**, `extra.tune.probe_overrides`
+      and not `tune.probe_overrides`, wherever more than one container in the record answers to the
+      same leaf name. A bare path is an abbreviation that costs nothing to expand and, once wrong,
+      is confirmed by its own siblings.
+    - **And the positive control is free, as it was for `sr_2_pusher`: a sibling resolving while its
+      neighbour returns nothing is the cheapest evidence that the container, not the measurement, is
+      what is missing.** The rule is the same instrument read one level up.
 
 ## 6. How VERIFY signs off or rejects
 
