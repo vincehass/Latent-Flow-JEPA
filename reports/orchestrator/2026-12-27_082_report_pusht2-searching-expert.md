@@ -13,8 +13,13 @@ candidate 0 being the episode's own plan and candidates 1…K−1 drawn at `sear
 `expert_best_of` and `expert_search_epsilon`, because a shard that does not say which expert drew it
 cannot be compared with one that does.
 
-**K is 192 and the perturbation 0.35 because that is what the calibration record used**, committed
-**2026-12-12**, not because these are the values that came out best here. Picking K from the new
+**K is 192 and the perturbation 0.35, neither chosen from this measurement** — but **two different
+things vouch for them, and this report first said "the calibration record" for both, which is wrong.**
+`config.best_of` reads **192** in that record, committed **2026-12-12**. **0.35 appears in no record**:
+it is a literal at `scripts/diagnose_pusht.py:88`, inside the search that produced the record. So the
+record vouches for K and **the script** for the perturbation, and the second is the weaker of the two,
+because a literal can be edited without any record disagreeing. (VERIFY, report 107 on PR #96; the
+`--search-epsilon` help text at `:193` was already accurate, which is why only §1 was wrong.) Picking K from the new
 data's success rate is how a deviation turns into selection on favourability; the K already written
 down is the one that cannot be.
 
@@ -28,7 +33,19 @@ back out of the goal.**
 It is not a theoretical worry. Over **40 seeds at K=8** the continuous and quantised scores pick
 **different candidates on 21**; at seed 8 the continuous winner ends **0.1388** from the goal after
 quantisation against the quantised winner's **0.0504** — **2.8× further**, on an episode where the
-quantised winner is inside the radius and the continuous one is not.
+quantised winner is inside the radius and the continuous one is not. (VERIFY reproduces **23 of 40**
+and a worst episode at **2.9×**; both are stronger than what I wrote, and the difference is which
+seeds counted as a disagreement at the margin.)
+
+**Two populations appear in this report and §2 as first written named neither.** The 0.0579 is from a
+**400-episode** shard at data seed 0; §3's table is **120 episodes**, where the same statistic reads
+**0.0695**. **And the single 0.0579 is not the figure to carry.** Over six 400-episode shards, one per
+data seed, the gap is **0.0522, 0.0579, 0.0624, 0.0746, 0.0751, 0.0787** — **above the radius in 6 of
+6, median 0.0685**, so the design decision is better supported than its citation, and 0.0579 is the
+most conservative of the six. Its margin over the radius is **0.0079** against a spread of **0.0266**
+across seeds, **3.4× the margin** — which is why `PAPER_TODO` row 81, the row that sends this to print,
+now carries the range rather than a four-decimal point value. VERIFY's required fix on #96, measured
+here independently and reproducing all six figures.
 
 ## 3. Measured, K=1 against K=192 on the same 120 episodes
 

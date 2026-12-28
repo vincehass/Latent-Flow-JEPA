@@ -1191,9 +1191,14 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   does not guarantee the planner clears the radius. **If E9 re-runs at zero on data that succeeds
   50 %, the zero is then about the method rather than the data** — which is a result, and a
   publishable one. The present seventy records cannot answer P7 either way, and that is unchanged.
-- **K is fixed at 192 and the perturbation at 0.35, by the calibration record and not by this
-  measurement.** Those are `straight_push_sr_T16_f4_d20_k4.3_g0.13-0.17`'s own settings, committed
-  **2026-12-12**, where the 0.700 was measured. Choosing K from the new data's success rate is how a
+- **K is fixed at 192 and the perturbation at 0.35, neither of them chosen from this measurement
+  — but they are vouched for by two different things, and saying "the record" for both was wrong.**
+  **K is in the record**: `config.best_of` reads **192** in
+  `straight_push_sr_T16_f4_d20_k4.3_g0.13-0.17/seed_0.json`, committed **2026-12-12**, where the 0.700
+  was measured. **The perturbation is not** — 0.35 appears in no record, being a literal at
+  `scripts/diagnose_pusht.py:88` inside the search that produced that record. So **the record vouches
+  for K and the script for the perturbation**, and the second is the weaker provenance of the two: a
+  literal can be edited without any record disagreeing. Choosing K from the new data's success rate is how a
   deviation becomes selection on favourability; the K that was already written down is the one that
   cannot be.
 - **The search scores the QUANTISED plan, which is the one design decision not implied by "add a
