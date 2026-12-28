@@ -95,5 +95,14 @@ model is **bit-identical**, not merely equivalent.
 - **That test has its own positive control**, because a comparison of two identically-seeded
   trainings passes for any pair of settings that both do nothing: a setting that *does* reach the
   loss (`predictor_width`) is asserted to come out different through the same code path.
+- **The measurement for line length is `--select E501` or `awk 'length>110'`, never plain `ruff
+  check`.** The comment this report's reviewer asked for ran into the sentence below it and made a
+  139-character line; plain `ruff check` said *All checks passed!*, because `[tool.ruff]` sets only
+  `line-length` and no `select`, so E501 is not in the enabled rule set — and `.github/workflows/
+  tests.yml` does not run `ruff` at all, so CI would have gone green over it. **Third time in this
+  project that a comment-only change has introduced an over-length line while `ruff check` reported
+  clean, and the second time in an edit made to satisfy a review** (VERIFY report 112). Checked here
+  with `awk` over every `.py` file this branch touches, not with the tool that has now missed it
+  three times.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

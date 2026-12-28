@@ -59,7 +59,9 @@ TRAIN_KEY_FIELDS = ("steps", "batch_size", "lr", "grad_clip", "cosine_to_zero")
 # these fields: a hit loads a `state_dict` into a model the CALLER constructed, so the live config
 # governs and the flag is honoured. A cache that rebuilt the model from the stored spec would hand
 # the latent arm a checkpoint declaring `latent_reward: false`, and the arm would silently run as
-# its own control. Change that and this exclusion stops being safe. (VERIFY report 112.) `WorldModel.loss` contains no occurrence of any of
+# its own control. Change that and this exclusion stops being safe. (VERIFY report 112.)
+#
+# `WorldModel.loss` contains no occurrence of any of
 # them, and the exclusion is defended by a measurement rather than by this comment -- a test
 # trains two models differing only in these fields and asserts the weights are identical, so if
 # one ever becomes weight-affecting the test goes red before any run is mis-keyed.
