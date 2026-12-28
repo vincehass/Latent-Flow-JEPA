@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-23)
+### Review lessons (items 8-24)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -459,6 +459,30 @@ items 1-7 and are cited by that number.
     - **And the positive control is free, as it was for `sr_2_pusher`: a sibling resolving while its
       neighbour returns nothing is the cheapest evidence that the container, not the measurement, is
       what is missing.** The rule is the same instrument read one level up.
+
+24. **A sabotage can fail to be a sabotage in two ways, and a passing suite looks identical under
+    both.** Removing a guard and seeing the tests still pass is the strongest evidence available
+    that the tests do not cover it -- which is why the two ways this evidence can be counterfeit
+    both have to be ruled out before it is believed. Four instances in one hour on #112, two from
+    each side of the review.
+    - **Leg 1, the edit never applied (ORCHESTRATOR).** A sabotage anchored on `multistep_eta`,
+      which is on #108 and not on that branch, and another on a block-style mapping where the file
+      holds a one-line flow mapping. Both printed the clean count and read as the test being blind.
+      **Assert the match, do not merely perform the replacement** -- `assert s.count(old) == 1`
+      before writing the file.
+    - **Leg 2, the edit applied and meant nothing (VERIFY).** Neutering `assert not unexplained` and
+      `assert not stale` left the suite green **because both conditions are empty at that head**: the
+      neutered statement and the original are the same statement. **The anchor assertion cannot catch
+      this, because the edit did apply.** The control settles it: with `encoder_frozen` undeclared in
+      all thirteen method files, the intact assertion fails and the neutered one does not, so exactly
+      one test moves and it is the new one. **Over `tests/test_configs.py` alone that reads 1 failed
+      against 104 passed (ORCHESTRATOR's reproduction); over VERIFY's wider selection it reads 5
+      against 4.** The two figures are the same finding at two populations, and each is stated with
+      the selection that produced it, because a count without its query is the fault item 22 names.
+    - **So the practice has two legs: assert the match, AND make the condition non-vacuous before
+      neutering the assertion that reads it.** Guarding only the anchor leaves standing the case that
+      looks most like a hole -- a passing suite with the guard visibly removed -- and that is the
+      reading which gets written into a report.
 
 ## 6. How VERIFY signs off or rejects
 

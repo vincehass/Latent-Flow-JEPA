@@ -412,6 +412,9 @@ UNDECLARED_BY_DESIGN: dict[str, str] = {
     # 3. **Genuinely unreachable: six architecture widths no config file declares and no override
     #    can set.** Every run ever recorded used their dataclass defaults, so a `tab:hparams` or
     #    `app:impl` figure for any of them is quoting a Python default and not a configuration.
+    #    **Counted, not inferred (VERIFY report 125): they appear in 0 of the 221 records carrying a
+    #    `config.world_model` block.** So anyone sweeping an encoder width has no prior value in the
+    #    corpus to compare against, which is the part that would otherwise be found out late.
     #    Left as they are rather than declared: adding them to the thirteen files changes nothing a
     #    run does, and nothing in the project needs to vary them. Recorded so that the next person
     #    who wants to sweep an encoder width finds out here rather than from a silent refusal.
