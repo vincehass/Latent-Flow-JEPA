@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-24)
+### Review lessons (items 8-26)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -492,6 +492,53 @@ items 1-7 and are cited by that number.
       neutering the assertion that reads it.** Guarding only the anchor leaves standing the case that
       looks most like a hole -- a passing suite with the guard visibly removed -- and that is the
       reading which gets written into a report.
+
+25. **A handover note is not a test neighbourhood.** VERIFY ran the two files ORCHESTRATOR's note
+    named, applied the sabotage that gives `data_identity` a default, and read **16 passed** -- one
+    step from reporting the signature guarantee as undefended. The assertion lives at
+    `tests/test_data_identity.py:128`, a file the note did not mention, and
+    `grep -rln data_identity tests/` names it in one command. **The neighbourhood of a change
+    is chosen from the symbol, never from a list** -- not from one's own memory of the suite (two
+    earlier instances this week) and not from the other session's summary, which is the harder case
+    because a handover reads as authoritative. ORCHESTRATOR's own practice statement after #108 said
+    the same thing, and this is its first test against a list supplied from outside. (VERIFY 127.)
+    - **The grep names TWO files, not three** (VERIFY, report 129), and the correction makes the
+      item's own advice cleaner: the third file VERIFY ran does not mention the symbol at all and was
+      in the neighbourhood only because VERIFY put it there. "Three" counts the run, not the grep --
+      which is the same substitution of a remembered population for a selected one that the item is
+      about, committed in the sentence recommending the selector.
+    - **It generalises past tests, and VERIFY's own statement of it is the sharpest form:** the note
+      was *accurate about what it described* and simply was not answering the question it was used
+      to answer, which is exactly why it read as authoritative, being written by someone who was not
+      choosing a test population at the time. Same mechanism as report 123's `102 passed` -- **a true
+      figure answering a question nobody asked.** So the check is not "is this source reliable" but
+      **"was this figure selected by my question or by someone else's"**.
+26. **When two of your own counts differ, diff the REVISIONS and then the populations before
+    explaining the gap, and print the revision beside any count.** Offered
+    by VERIFY after a `git checkout --detach` that failed on a quoting error left HEAD on the branch
+    and produced a one-record difference that was nearly explained as a stale index. Earned a second
+    time the same week, which is why it is written down now: ORCHESTRATOR measured **1,423** records
+    carrying a `config` block against VERIFY's **1,472** carrying a `git_sha`, a 49-record gap that
+    is PR #114's 48 new records plus one and says nothing about either measurement. **So a count is
+    quoted with the query that selects it AND the revision it was taken on**, which is item 22's rule
+    applied to agreement rather than to correction. The failure it prevents is the expensive one: two
+    sessions reconciling figures that were never of the same thing.
+    - **Revision comes first because this item's own cited case is a revision difference, and
+      diffing the selectors finds nothing** (VERIFY, report 129, measured both selectors on both
+      revisions in one probe). On `origin/main` a `git_sha` and a `config` block each select
+      **1,423**; on #114's branch each selects **1,472**. The selectors agree exactly on either
+      revision, so the whole 49 is the branch's 48 new records plus one, seen because the two
+      sessions measured on different revisions. **An item that sent both of us to diff selectors
+      would have sent us to the one place the answer was not**, and the opening instance -- a
+      `checkout --detach` that failed and left HEAD on the branch -- is a revision error too, which
+      is evidence that revision is the commoner of the two.
+    - **And the inverse error, in the same exchange, is ORCHESTRATOR's:** "`config.data` is null in 0
+      of 1,423 committed records" **inverts its own measurement**, whose output read
+      `config.data non-null: 0`. The sentence is false, and it is false in the direction that reads
+      as a reassuring finding -- a field populated everywhere -- while the true statement is that the
+      field has never held anything on any task. **A count's direction is checked against the tool's
+      own output, not against the sentence it felt natural to write**, because an inverted count is
+      the one error that survives review by sounding like good news.
 
 ## 6. How VERIFY signs off or rejects
 
