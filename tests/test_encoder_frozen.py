@@ -178,3 +178,19 @@ def test_five_real_steps_move_the_predictor_and_leave_the_encoder_byte_identical
                   if n.startswith("predictor") and not torch.equal(p.detach(), before[n])]
     assert enc_moved == [], f"frozen encoder parameters moved: {enc_moved}"
     assert pred_moved, "the predictor did not train, so the test proves nothing about the encoder"
+
+
+# ------------------------------------------------------- one predicate, asserted as one object
+def test_the_dino_wm_baseline_inherits_the_very_same_predicate():
+    """VERIFY report 119. `encoder_is_frozen` existed in `baselines/dino_wm.py` first, and report
+    092 added it to `WorldModel`; for a while both defined it, byte-identically, with the parent's
+    docstring claiming the two arms share one predicate and nothing checking that they did.
+
+    Asserted on **object identity**, not on behaviour agreeing today: two copies that agree are
+    what drift looks like before it drifts, and `tab:robust` compares the arms these two predicates
+    describe.
+    """
+    from latentflow.baselines.dino_wm import DINOWMWorldModel
+    assert "encoder_is_frozen" not in vars(DINOWMWorldModel), \
+        "the subclass defines its own copy again"
+    assert DINOWMWorldModel.encoder_is_frozen is WorldModel.encoder_is_frozen

@@ -83,3 +83,23 @@ transformation** and there is nothing for a test to catch.
 bit-equal and both still carry gradient. **A term with noise in it cannot be compared across two
 calls without pinning the draw**, and the contaminated comparison pointed at the sabotage having
 landed, which is the direction that would have been written down.
+
+
+## 5. VERIFY report 119's required fix: one predicate, written once
+
+`DINOWMWorldModel` inherits from `WorldModel`, and report 092 added `encoder_is_frozen` to the
+parent while the subclass already defined it -- **two byte-identical copies, the subclass's
+shadowing the parent's, with no test comparing them**, under a parent docstring saying the two arms
+compared in `tab:robust` share one predicate. **That is #97's fault created by the sentence
+disclaiming it.** The subclass copy is deleted and the property inherited; behaviour is unchanged,
+and `tests/test_encoder_frozen.py` now asserts
+`DINOWMWorldModel.encoder_is_frozen is WorldModel.encoder_is_frozen` -- **object identity, not
+behaviour agreeing today**, because two copies that agree are what drift looks like before it
+drifts. Re-adding the subclass copy fails that test (1 failed).
+
+VERIFY also narrowed §4.1 correctly and the narrower form is the right one: detaching `z` inside
+`info_nce` is an equivalence **under freezing only** -- with a trainable encoder, backward reaches
+the encoder without the detach and does not with it. So "15 passed" licenses the edit *under the
+flag*, not the edit. And it recorded the thing the guard rests on that no test can hold:
+**`vc_gamma`'s default being 1.0 is what makes the flag alone refused**, so moving that default to
+0.0 would silently weaken the guard.
