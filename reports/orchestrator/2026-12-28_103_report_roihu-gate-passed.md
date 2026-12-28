@@ -43,16 +43,23 @@ What the gate shows is **environment identity** — the regenerated corpus will 
 graphs, the same pool and the same `x_star` — and every claim that rests on it must be written that
 way, never as "the same data".
 
-**Two facts about the run are not determined by the output and are wanted before anything cites this
-as cross-platform reproduction.** The prompt the output returned to is the ARM login node, while
-every committed reference was computed on x86-64 CPython 3.13.18 with numpy 2.5.3, scipy 1.18.1,
-pyyaml 6.0.3 and networkx 3.7. If the ten invocations ran on the login node itself, this is
-**reproduction across instruction sets**, which is the strongest form this test can take and worth
-saying in the paper's reproducibility appendix. If they were dispatched to the x86 compute
-partition, it is reproduction across machines of the same architecture, which is what §0 asked for
-and no more. The library versions in the Roihu virtual environment are likewise unrecorded here.
-**The weaker reading is the one assumed until those two facts are pinned**; a follow-up commit
-records them.
+**It is reproduction across machines, not across instruction sets, and the stronger reading is
+withdrawn rather than left open.** Both facts came back from the command that was issued. The ten
+checks ran under `srun -p test -n 1 -c 5`, five at a time, dispatched from the ARM login node to the
+**compute** partition; an earlier `srun` to that same partition reported `x86_64`, so this run's
+architecture is inferred from the partition and not read from its own output, because the gate
+script's `hostname` and `uname -m` lines were not among those pasted. The library versions are
+**identical to the references, not merely compatible**: the script installed
+`numpy==2.5.3 scipy==1.18.1 pyyaml==6.0.3 networkx==3.7` under `set -euo pipefail`, so a failed pin
+would have aborted before any check ran. The interpreter was requested as `--python 3.13` only, so
+**the patch version on that machine is unknown and must not be recorded as 3.13.18** — that is this
+container's patch level, on the reference side of the comparison.
+
+So the claim this run supports is exactly the one §0 asked for: **the same graphs on a different
+machine of the same architecture, at pinned-identical library versions.** It is not evidence of
+floating-point agreement across instruction sets, and nothing downstream may cite it as such. The
+architecture of the generation run itself will be readable directly, without asking anyone for a
+paste: `slurm/roihu_gen_array.sbatch` prints `uname -m` per task into `logs/lf-grn-gen-*.out`.
 
 ## Also measured
 
