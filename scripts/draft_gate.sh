@@ -69,6 +69,14 @@ if [ -n "$hits" ]; then
   for f in $hits; do grep -nEI "$markers" "$f" | sed "s|^|  $f:|"; done
   exit 1
 fi
+# "read its diff yourself" is an instruction nobody follows, so print it. The one allowed path
+# whose content the markers cannot vouch for is the prose one, and a draft pasted there as
+# markdown passes this gate by design -- the only thing that catches it is a human reading the
+# added lines, which is cheap only if they are already on screen.
+if printf '%s\n' $touched | grep -qx 'paper/README\.md'; then
+  echo "  --- paper/README.md, added lines, because no grep here can vouch for prose: ---"
+  git diff "$mb" HEAD -- paper/README.md | grep -E '^\+' | grep -v '^+++' | head -40 | sed 's/^/    /'
+fi
 echo "  Scanned $scanned of those files for paper-source markers (documentclass, begin{document},"
 echo "  maketitle, author, title{, bibliography, cite{); none found. That is the whole claim: it is"
 echo "  not a statement about prose, and paper/README.md is prose on purpose."
