@@ -1219,3 +1219,31 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   bit-identical to the shards that predate it**, so nothing already generated changes meaning.
 - Paper text to update: `app:tasks`'s PushT-2 data paragraph, wherever D-76's mixture is stated, and
   `tab:twoagent`'s caption; `docs/PAPER_TODO.md` row 81 carries the independent quantisation ceiling.
+
+## DEV-026 — DINO-WM is reported as two arms, and "frozen from what" is not tuned
+
+- Item / experiment: M3.5, the DINO-WM row of `tab:robust` (Main-4, pixel Push-T). Also the frozen
+  encoder as a change to our own method, adopted by Vincent on 2026-12-28, which this ruling
+  unblocks without being the same thing — see "What this is not" below.
+- Appendix says: `sec:experiments` places DINO-WM "on pixel tasks only" and `app:impl` says the
+  baselines are "re-implemented with our encoder size". The method's central claim is a world model
+  on **pre-trained** features, and `app:common` asks for "20 uniformly sampled configurations per
+  (method, task)".
+- We do instead, and why: **DINOv2 has no analogue at a 64x64x3 -> 128-D `ConvEncoder`**, so
+  "pre-trained" has to be read some way, and the two readings are not interchangeable.
+  `random_frozen` is the **baseline** and `pretrain_then_freeze` a **separately named second arm**;
+  `encoder_init` leaves `search_space`. D-83 carries the reasoning. In short: the warm-up
+  reintroduces the collapse this paper is about, so it cannot be the default in a collapse paper;
+  and while it sat in the grid the sweep chose the baseline's identity.
+- Effect on any number or prediction: **`tab:robust` gains a row rather than changing one.** No
+  floor, metric, seed set or prediction moves, and the configuration count is unchanged (1 + 3 = 4
+  distinct models either way), so no budget row moves. P1-P7 are untouched: none of them mentions
+  DINO-WM.
+- **What this is not.** Vincent's frozen-encoder change applies to **our** objective, keeping InfoNCE,
+  the variance-covariance term, the EMA target and reconstruction, and varying only whether the
+  encoder receives gradient. DINO-WM removes all four. They are different single-variable changes
+  and must not be conflated: using `DINOWMWorldModel` on GRN-500 would be a **new baseline row the
+  paper never promised**, which is DEV-023's fault exactly. Our change gets its own flag, its own
+  register row and its own arm.
+- Approved by: ORCHESTRATOR (2026-12-28), report 088. Vincent approved the frozen encoder as a
+  method change at 01:08 UTC the same day; this entry rules only how the **baseline** reads.

@@ -34,28 +34,45 @@ encoder size: DINOv2's features come from self-distillation over ImageNet, which
 reproducible here nor comparable to anything the other methods get. A frozen encoder has to be
 frozen *from* something, and the choice changes what the row measures:
 
-* `encoder_init: "pretrain_then_freeze"` (the default) trains the encoder with the prediction loss
-  for `pretrain_steps` and then freezes it for the remainder. This keeps the method's structure --
-  the dynamics are learned against a representation that is fixed while they are learned -- and
-  spends the same total step budget as every other method.
-* `encoder_init: "random_frozen"` freezes the randomly-initialised encoder from step 0. This is the
-  literal reading of "the world model never trains the encoder", and a random convolutional feature
-  map is a real (if weak) image representation.
+* `encoder_init: "random_frozen"` (**the default, D-83**) freezes the randomly-initialised encoder
+  from step 0. This is the literal reading of "the world model never trains the encoder", and a
+  random convolutional feature map is a real (if weak) image representation.
+* `encoder_init: "pretrain_then_freeze"` trains the encoder with the prediction loss for
+  `pretrain_steps` and then freezes it for the remainder. This keeps the method's structure -- the
+  dynamics are learned against a representation that is fixed while they are learned -- and spends
+  the same total step budget as every other method.
 
-One technical point weighs against the default, and is stated here rather than discovered later:
-during a `pretrain_then_freeze` warm-up the encoder *is* trainable while the target `f(o_T)` is
+One technical point decided it, and it is stated here rather than discovered later: during a
+`pretrain_then_freeze` warm-up the encoder *is* trainable while the target `f(o_T)` is
 stop-gradiented, and the objective has no anti-collapse term (property 3) -- so for those steps the
 model can reduce the loss by making every feature identical. DINO-WM itself is immune because its
 encoder is frozen throughout; our warm-up reintroduces exactly the failure mode that LF's InfoNCE
-and SIGReg's isotropy penalty exist to prevent. `random_frozen` has no such window. Whether the
-warm-up collapses is measurable (`effective_rank` on the frozen features) and is not yet measured.
+and SIGReg's isotropy penalty exist to prevent. `random_frozen` has no such window.
 
-Neither is DINOv2 and neither is a neutral choice. **BUILD has not ruled which is the baseline**;
-the default above is a proposal, recorded in `docs/DEVIATIONS.md` as an extension of DEV-003 and
-flagged for ORCHESTRATOR. ESC-015 is resolved (D-52: pixel Push-T's block friction is recalibrated
-to 2.0, so the task is solvable and Main-4 can run), so this choice is now the only thing between
-this baseline and a number -- it is no longer shielded by a blocker and needs a ruling before
-`tab:robust`'s DINO-WM row is produced.
+**That is why `random_frozen` is the default (D-83): in a paper about representation collapse, a
+baseline whose default configuration contains a collapse window is not a control -- it is a second
+instance of the phenomenon under study, and a reader cannot tell which they are being shown.**
+`pretrain_then_freeze` is kept and reported as a **separately named second arm**, because
+`random_frozen` alone invites the fair objection that a random convolutional feature map is a straw
+man against DINOv2. The pair is the honest answer: one row for the literal method, one for the
+strongest version buildable at our encoder size, each labelled.
+
+**And the warm-up's collapse is measured rather than assumed.** Every `pretrain_then_freeze` run
+records `effective_rank` of the frozen features at the freeze point. If it collapses, that is itself
+a finding, and it is the same finding as ours.
+
+Neither is DINOv2 and neither is a neutral choice. **Ruled by ORCHESTRATOR on 2026-12-28 as D-83
+and DEV-026** (report 088), after the question had sat open since ESC-015 closed.
+ESC-015 is resolved (D-52: pixel Push-T's block friction is recalibrated
+to 2.0, so the task is solvable and Main-4 can run), so this choice was the only thing between this
+baseline and a number.
+
+**D-83's second limb: `encoder_init` is NOT a tuned hyper-parameter.** It was in
+`configs/methods/dino_wm.yaml`'s `search_space`, which meant the baseline's identity was decided by
+whichever reading scored better -- in a paper about collapse, the sweep was free to select the
+configuration that can collapse, and no table would have said which it chose. The two readings are
+two arms, each reported, each tuned over `pretrain_steps` alone. The cost is unchanged: that grid was
+1 + 3 = 4 distinct models and still is.
 """
 from __future__ import annotations
 
@@ -73,7 +90,7 @@ class DINOWMConfig:
 
     __slots__ = ("decoder_weight", "encoder_init", "pretrain_steps")
 
-    def __init__(self, encoder_init: str = "pretrain_then_freeze", pretrain_steps: int = 2000,
+    def __init__(self, encoder_init: str = "random_frozen", pretrain_steps: int = 2000,
                  decoder_weight: float = 0.0):
         if encoder_init not in ENCODER_INITS:
             raise ValueError(
@@ -96,7 +113,7 @@ class DINOWMConfig:
 
     @classmethod
     def from_dict(cls, cfg: dict) -> DINOWMConfig:
-        return cls(encoder_init=str(cfg.get("encoder_init", "pretrain_then_freeze")),
+        return cls(encoder_init=str(cfg.get("encoder_init", "random_frozen")),
                    pretrain_steps=int(cfg.get("pretrain_steps", 2000)),
                    decoder_weight=float(cfg.get("decoder_weight", 0.0)))
 

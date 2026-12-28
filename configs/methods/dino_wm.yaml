@@ -46,8 +46,12 @@ world_model_inherits: []    # ESC-013 option (c), instruction 018 2 / 027 3.
   #   info_sigma  -- likewise ours; not declared in the block above at all
 baseline:
   # Which representation the dynamics are learned against. The paper's answer is "frozen DINOv2",
-  # which has no analogue at our encoder size, so the two readings below are both available and
-  # NEITHER IS RULED. See the module docstring of latentflow/baselines/dino_wm.py and DEV-012.
+  # which has no analogue at our encoder size, so both readings below are available. RULED by D-83
+  # and DEV-026: `random_frozen` is the baseline and `pretrain_then_freeze` is a separately named
+  # second arm, because in a paper about representation collapse a baseline whose default contains
+  # a collapse window is a second instance of the phenomenon rather than a control. BOTH are
+  # reported, so that `random_frozen` alone cannot be called a straw man against DINOv2.
+  # See the module docstring of latentflow/baselines/dino_wm.py, D-83 and DEV-026.
   #
   #   pretrain_then_freeze -- train the encoder for `pretrain_steps`, then freeze it. Keeps the
   #                           method's structure (dynamics learned against a fixed representation)
@@ -56,7 +60,7 @@ baseline:
   #   random_frozen        -- freeze the randomly-initialised encoder from step 0. The literal
   #                           reading of "the world model never trains the encoder", with no
   #                           collapse window and a weaker representation.
-  encoder_init: pretrain_then_freeze
+  encoder_init: random_frozen
   pretrain_steps: 2000      # 10% of train.steps (20,000)
   # Must stay 0.0. The paper's decoder is for visualisation and carries no gradient; the shared
   # read-out D is still trained, on a detached latent, because D-39 scores every method through it.
@@ -69,9 +73,14 @@ baseline:
   iterations: 30
   elite_fraction: 0.1
 search_space:
-  # Both readings of "pre-trained", plus the warm-up length between them. `random_frozen` ignores
-  # `pretrain_steps`, so the grid is 1 + 3 = 4 distinct models, not 2 x 3 = 6.
-  baseline.encoder_init: [pretrain_then_freeze, random_frozen]
+  # `encoder_init` is NOT swept, and that is D-83's second limb. It was in this grid, which meant
+  # the baseline's identity was decided by whichever reading scored better -- so in a paper about
+  # collapse the sweep would have been free to select the configuration that can collapse, and no
+  # table would say which it had chosen. It is a method identity, not a hyper-parameter: the two
+  # readings are two arms, each reported, each tuned over the warm-up length alone.
+  #
+  # The cost is unchanged. `random_frozen` ignores `pretrain_steps`, so this was 1 + 3 = 4 distinct
+  # models and still is; what changes is that they are two rows instead of one selected cell.
   baseline.pretrain_steps: [500, 2000, 5000]
   baseline.iterations: [10, 30]
 planner:
