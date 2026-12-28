@@ -6,7 +6,7 @@ item: "instruction 098 — two papers confirmed against source, and PushT-2 rege
 status: done
 branch: build/098-papers-and-pusht2-steps
 pr: ""
-commit: TBD
+commit: f56db4c
 instruction: reports/orchestrator/2026-12-28_098_instruction.md
 tests: "2442 passed, 7 skipped, 4 deselected"
 fir_job_ids: []
