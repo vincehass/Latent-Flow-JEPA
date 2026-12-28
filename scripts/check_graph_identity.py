@@ -10,12 +10,16 @@ project's own image, so the generator is deterministic from the seed -- `steady_
 says nothing about a DIFFERENT machine, which is the only thing this script exists to test: a
 different BLAS, a different libm or a different SERGIO build can move a float and change a hash.
 
-**Read a mismatch by WHICH fields differ, not how many: only four of the nine discriminate.**
+**Read a mismatch by WHICH fields differ, not how many: four of the nine are free, and only the
+other five discriminate.**
 Across the ten committed references `n_genes`, `n_edges` (1,920) and `mean_in_degree` (3.84) are
 identical on every seed, and `graph_seed` is the input rather than a result, so a machine that built
 a different graph while keeping the edge count still prints four OK lines. The five hashes each take
 ten distinct values across the seeds -- seed 0's edges are `52cdb82f02f2f423` and seed 7's
-`9844caeb3ed19c08` -- which is also why one seed tests nothing about another. (Measured by VERIFY,
+`9844caeb3ed19c08` -- which is also why one seed tests nothing about another. Counted over the ten references
+directly rather than taken from a probe: `graph_seed` and the five digests each take ten distinct
+values, and since `graph_seed` is an input and not a result, **five fields discriminate and four are
+free**. (Measured by VERIFY,
 report 133 addendum.)
 
 `--all-seeds` runs the ten IN SERIES, about nine minutes, which does not fit a 15-minute test
