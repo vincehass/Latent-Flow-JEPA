@@ -1309,7 +1309,13 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   docstring already said and both VERIFY and I wrote down wrongly. So the sweep still runs one
   `lf_shoot` cell; what it does not do is vary anything in it. **The true sentence is sharper than
   the one it replaces: the arm carrying Main-1's ten GRN-500 seeds and the whole random-plan
-  comparison was tuned over no configurations at all.**
+  comparison was tuned over exactly one configuration, the empty one -- the sweep ran a cell and
+  varied nothing in it.** (That closing sentence first read "tuned over no configurations at all",
+  which is the claim limb (b) three lines above exists to overturn: it slid from *no search space*
+  to *no configurations*, and only the first is true. Corrected on VERIFY report 122's addendum,
+  2026-12-28. **The register's own worst case -- an entry contradicting itself, so that either
+  reading is citable in good faith** -- and it came from compressing a two-part correction into one
+  memorable line.)
 - Effect on any number or prediction: **none** -- every run already behaved this way, so no result
   moves and nothing is re-run. What moves is what the paper may **say**: "20 uniformly sampled
   configurations" is false for eight rows, and a referee reading it against a record showing 8 finds
