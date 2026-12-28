@@ -545,6 +545,56 @@ def verify_ledger(verify_dir: Path) -> dict[str, list[dict]]:
     return out
 
 
+def declared_items(verify_dir: Path) -> dict[str, list[str]]:
+    r"""item -> every VERIFY report declaring it, whatever the verdict.
+
+    `verify_ledger` keeps only the passing reports, which is right for deciding whether a number
+    may print. It is the wrong population for deciding **why** nothing prints: an item no report
+    has ever declared and an item declared only by failing reports are two different situations
+    and a reader of `\TBD` cannot tell them apart. This is that population.
+    """
+    out: dict[str, list[str]] = {}
+    for path in sorted(verify_dir.glob("*.md")):
+        if path.name == "TEMPLATE.md":
+            continue
+        fm = parse_frontmatter(path)
+        if fm.get("role") != "VERIFY" or not fm.get("item"):
+            continue
+        out.setdefault(fm["item"], []).append(path.name)
+    return out
+
+
+def gate_diagnosis(item: str, ledger: dict[str, list[dict]],
+                   declared: dict[str, list[str]] | None) -> str:
+    r"""Why `passing_commits` came back empty, in the terms a reader can act on.
+
+    Three different situations print the same `\TBD`, and only one of them is "the work is not
+    verified yet":
+
+    * the item is declared by passing reports that name no usable sha -- the gate is doing its job;
+    * the item is declared only by FAIL or BLOCKED reports -- the work was checked and did not pass;
+    * **the item string is declared by no report at all** -- the gate cannot be satisfied by any
+      future report either, because nothing will ever carry that exact string. A table in that
+      state is not waiting on VERIFY; it is waiting on someone noticing.
+
+    The third is the state all seven tables are in, and it is invisible from the output.
+    """
+    if item in ledger:
+        return (f"item {item!r}: {len(ledger[item])} passing report(s) declare it but none names a "
+                f"usable commit sha")
+    if declared is None:
+        return f"item {item!r}: no passing VERIFY report"
+    if item in declared:
+        return (f"item {item!r}: declared by {len(declared[item])} report(s), none of them passing "
+                f"-- {', '.join(declared[item])}")
+    near = sorted(k for k in declared if item in k)
+    hint = ("; reports mentioning it inside a longer item string, which does NOT satisfy the gate "
+            f"and must not be made to: {near}" if near else "")
+    return (f"item {item!r}: NO VERIFY report declares this item, so this table's gate cannot be "
+            f"satisfied by any report, present or future. The ledger holds {len(declared)} "
+            f"distinct items{hint}")
+
+
 def passing_commits(ledger: dict[str, list[dict]], item: str) -> list[str]:
     """The commits a passing VERIFY report names for this item, placeholders excluded."""
     out = []
@@ -757,10 +807,15 @@ def render(table: Table, cells: list[list[str]], unverified: bool) -> str:
     return "\n".join(lines)
 
 
-def build(table: Table, root: Path, ledger: dict, allow_unverified: bool) -> tuple[str, dict]:
+def build(table: Table, root: Path, ledger: dict, allow_unverified: bool,
+          declared: dict[str, list[str]] | None = None) -> tuple[str, dict]:
     summary = load_summary(root, table.experiment)
     commits = passing_commits(ledger, table.item)
     diagnostics: list[str] = []
+    # Said once per table, not once per cell: the reason every cell is \TBD is a property of the
+    # table's item, and repeating it forty times would bury the cells' own reasons.
+    if not commits:
+        diagnostics.append(gate_diagnosis(table.item, ledger, declared))
     built = [[format_cell(summary, row, col, table, commits, allow_unverified, diagnostics)
               for col in table.columns] for row in table.rows]
     plain = [[c for c, _ in rowc] for rowc in built]
@@ -796,6 +851,7 @@ def main() -> int:
     args = ap.parse_args()
 
     ledger = verify_ledger(Path(args.verify_dir))
+    declared = declared_items(Path(args.verify_dir))
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -803,7 +859,8 @@ def main() -> int:
     total = {"n_cells": 0, "n_values": 0, "n_tbd": 0, "n_absent": 0}
     for label in wanted:
         table = TABLES[label]
-        text, stats = build(table, Path(args.root), ledger, args.allow_unverified)
+        text, stats = build(table, Path(args.root), ledger, args.allow_unverified,
+                            declared=declared)
         path = out_dir / f"{label.replace(':', '_')}.tex"
         path.write_text(text)
         for k in total:
