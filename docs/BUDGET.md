@@ -609,11 +609,13 @@ returns **21** `pldm` records rather than 20 -- the extra is
 inside the sweep's 100-119 range and differing only in experiment and directory. 48 is the sweep.
 Worse for anyone keying on the field instead: **that smoke record is the only one of the 49 carrying
 `val_episode_success_rate`**, so a query on that field finds the smoke record alone and nothing from
-the sweeps at all. The 28 above are counted on `success_rate` outside `_smoke` (D-88). And the three sweeps bought **no usable
-selection**: success rate is identically 0.0 at **the 28 configurations that record one** -- the 20
-phase-1 records carry no success rate of any kind, which is what the `--phase1-only` label means --
-so the hours bought the ruling that the tie-break is `mean_log_reward` (D-86) rather than a chosen
-cell. Selection runs on those 28, so the conclusion is the same; the count is stated with its
-presence count because **a distinct-value count over a field absent in part of the population reads
-as a claim about the whole population** — the cost is
-honestly attributed to the escalation it raised.
+the sweeps at all.
+
+**What the hours bought is not a selected configuration.** Success rate is identically 0.0 at **the 28
+configurations that record one**, counted on `success_rate` outside `_smoke` (D-88): the other 20 are
+phase-1 records and carry no success rate of any kind, which is what the `--phase1-only` label means.
+Selection runs on those 28, so the conclusion is unchanged -- the 4.015 h bought the ruling that the
+tie-break is `mean_log_reward` (D-86), and the cost is honestly attributed to the escalation it
+raised rather than to a tuned baseline. The presence count is stated beside the distinct-value count
+because **a distinct-value count over a field absent in part of the population reads as a claim about
+the whole population**.
