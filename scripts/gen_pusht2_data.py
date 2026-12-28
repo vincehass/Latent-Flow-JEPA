@@ -56,8 +56,52 @@ def quantise(plan: np.ndarray) -> np.ndarray:
     return np.stack([[grid_index(a) for a in row] for row in plan]).astype(np.int16)
 
 
+def search_plan(env: PushT2, state, goal, rng: np.random.Generator, epsilon: float,
+                best_of: int, search_epsilon: float) -> np.ndarray:
+    """The best of `best_of` perturbed reference plans, scored **after quantisation**.
+
+    **DEV-025, approved 2026-12-27.** `app:tasks` describes both task families' goal-directed half
+    as coming "from the expert", and GRN-500's expert is a greedy oracle *search* over the simulator
+    (DEV-001) while this one was a single scripted push with no search at all -- its own docstring
+    calls it "a data-coverage device and a calibration probe, not an oracle". Report 080 measured
+    what that asymmetry costs: the data succeeds on **0.090** of its episodes against the **0.700**
+    the same constants admit under a best-of-192 search, and E9's seventy runs reproduce the data's
+    modal episode, which is the block finishing where it started.
+
+    **The score is the QUANTISED plan's end state, not the continuous plan's**, and that is the one
+    design decision here that is not merely "add a search". The shard stores `quantise(cont)` and
+    the end state `rollout_discrete` reaches from it; `median_quantisation_block_gap` is **0.0579**
+    against a success radius of **0.050** (`PAPER_TODO` row 81), so a search that optimises the
+    continuous plan hands its winner to a quantiser able to push it back out of the goal. Scoring
+    what is stored is the only version that cannot be undone downstream.
+
+    **Candidate 0 is this episode's own plan, unperturbed beyond `epsilon`, and ties go to the
+    earliest candidate.** So at `best_of = 1` this function is `reference_plan` -- the same call,
+    the same arguments, one draw from the same generator, therefore the same plan bit for bit and
+    the same stream afterwards -- and at any K it can never return a plan that reaches the goal
+    *less* well than the scripted expert's. Neither property is an accident and both are tested.
+    """
+    cont = reference_plan(env, state, goal, rng, epsilon=epsilon)
+    if best_of <= 1:
+        return cont
+    best, best_d = cont, _quantised_distance(env, state, cont, goal)
+    for _ in range(best_of - 1):
+        cand = reference_plan(env, state, goal, rng, epsilon=search_epsilon)
+        d = _quantised_distance(env, state, cand, goal)
+        if d < best_d:
+            best, best_d = cand, d
+    return best
+
+
+def _quantised_distance(env: PushT2, state, cont: np.ndarray, goal) -> float:
+    """How far the block ends from `goal` when this plan is run **as the shard will store it**."""
+    end, _ = env.rollout_discrete(state, quantise(cont))
+    return float(np.linalg.norm(end.block_pose[:2] - np.asarray(goal, dtype=float)[:2]))
+
+
 def generate(env: PushT2, n_episodes: int, first_index: int, data_seed: int,
-             goal_directed_fraction: float, epsilon: float) -> dict:
+             goal_directed_fraction: float, epsilon: float, best_of: int = 1,
+             search_epsilon: float = 0.35) -> dict:
     cfg = env.cfg
     o0, plans, oT, goals, index, is_train = [], [], [], [], [], []
     n_success = n_success_cont = n_success_directed = 0
@@ -68,7 +112,7 @@ def generate(env: PushT2, n_episodes: int, first_index: int, data_seed: int,
         state, goal = env.sample_episode(rng)
         directed = rng.random() < goal_directed_fraction
         if directed:
-            cont = reference_plan(env, state, goal, rng, epsilon=epsilon)
+            cont = search_plan(env, state, goal, rng, epsilon, best_of, search_epsilon)
             plan = quantise(cont)
             # What the grid cost on THIS episode: the same plan, continuous against quantised, in
             # the true simulator. Measured on the goal-directed half only, because a uniform plan
@@ -109,13 +153,22 @@ def generate(env: PushT2, n_episodes: int, first_index: int, data_seed: int,
             # The grid's cost, on the goal-directed half alone.
             "n_goal_directed": float(n_directed),
             # The pair the grid's cost is read from: the SAME plans, quantised and not, on the
-            # same episodes under the same simulator.
+            # same episodes under the same simulator. **At `best_of > 1` the pair stops measuring
+            # the grid's cost** -- the winner was chosen for its quantised end state, so its
+            # continuous counterpart is no longer a demonstrator the grid was applied to, and the
+            # columns invert (0.6552 quantised against 0.2759 continuous at K=192). `PAPER_TODO`
+            # row 81's claim is therefore sourced to a K=1 shard, not to this pair.
             "success_rate_goal_directed_quantised":
                 n_success_directed / max(n_directed, 1) if n_directed else 0.0,
             "success_rate_goal_directed_continuous":
                 n_success_cont / max(n_directed, 1) if n_directed else 0.0,
             "median_quantisation_block_gap":
                 float(np.median(quant_gap)) if quant_gap else 0.0,
+            # DEV-025: what the expert was, beside what it produced. `best_of` 1 is the scripted
+            # demonstrator this task shipped with, and a shard that does not say which it drew
+            # cannot be compared with one that does.
+            "expert_best_of": float(best_of),
+            "expert_search_epsilon": float(search_epsilon),
         },
     }
 
@@ -132,6 +185,13 @@ def main() -> None:
                     help="default $SCRATCH_DIR/data/pusht2, else data/pusht2")
     ap.add_argument("--results-root", default="results/_smoke")
     ap.add_argument("--goal-directed-fraction", type=float, default=GOAL_DIRECTED_FRACTION)
+    ap.add_argument("--best-of", type=int, default=1,
+                    help="DEV-025: draw the goal-directed half as a best-of-K search over perturbed "
+                         "reference plans, scored after quantisation. 1 is the scripted "
+                         "demonstrator and is bit-identical to the shards generated before DEV-025")
+    ap.add_argument("--search-epsilon", type=float, default=0.35,
+                    help="perturbation of candidates 1..K-1; 0.35 is `diagnose_pusht.py --mode sr`'s, "
+                         "the value the 2026-12-12 calibration record measured 0.700 at")
     ap.add_argument("--epsilon", type=float, default=0.0,
                     help="per-sub-action chance of replacing the reference plan's action with a "
                          "uniform one. D-26 uses 0.1 on Maze2D-N; here the reference plan is "
@@ -156,7 +216,8 @@ def main() -> None:
     t0 = time.time()
     cpu0 = resource.getrusage(resource.RUSAGE_SELF).ru_utime
     data = generate(env, per_shard, args.shard * per_shard, args.data_seed,
-                    args.goal_directed_fraction, args.epsilon)
+                    args.goal_directed_fraction, args.epsilon,
+                    best_of=args.best_of, search_epsilon=args.search_epsilon)
     stats = data.pop("_stats")
     wall = time.time() - t0
     cpu = resource.getrusage(resource.RUSAGE_SELF).ru_utime - cpu0
