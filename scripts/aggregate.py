@@ -42,11 +42,16 @@ def main() -> None:
         # `method: lf_cem`, so the key `(task, method)` pools **sixty records from six
         # configurations into one cell**. The arm is in the path and `load_results` keeps only the
         # JSON, so nothing downstream can tell them apart. Under `--allow-partial` that cell was
-        # written out with `n_seeds: 60`, an IQM and a bootstrap CI over six objectives, and the
-        # only trace was `_config_hash` quietly listing six entries beside one set of numbers.
-        # A duplicated seed is the same fault seen from the other side, and it is reported
-        # separately because "sixty records, six configurations" and "seed 3 appears six times"
-        # send a reader to different places.
+        # written out with `n_seeds: 60`, an IQM and a bootstrap CI over six objectives,
+        # `_config_hash` listing six entries beside one set of numbers, and `_seeds` holding each
+        # of 0-9 SIX TIMES.
+        # So the two guards below do not catch one fault from two sides. The hash guard catches
+        # pooling the summary would never have shown; the duplicate-seed guard catches pooling it
+        # DID show and nobody read. One of the two is a reading failure and the other is not, which
+        # is also why they are reported separately: "sixty records, six configurations" and
+        # "seed 3 appears six times" send a reader to different places. (VERIFY report 110.)
+        # The pooled cell's `_git_sha` held ONE entry, so the provenance gate passed cleanly on six
+        # objectives -- nothing already in the pipeline was going to catch this.
         if len(hashes) != 1:
             raise SystemExit(
                 f"{task}/{method}: {len(recs)} records spanning {len(hashes)} config hashes "
