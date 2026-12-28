@@ -17,7 +17,9 @@ HWM & \TBD & \TBD & \TBD & \TBD & \TBD & \TBD \\
 SIGReg-WM & \TBD & \TBD & \TBD & \TBD & \TBD & \TBD \\
 PLDM & \TBD & \TBD & \TBD & \TBD & \TBD & \TBD \\
 LatDiff & \TBD & \TBD & \TBD & \TBD & \TBD & \TBD \\
-DINO-WM & \TBD & \TBD & \TBD & \TBD & \TBD & \TBD \\ \bottomrule
+DINO-WM (random frozen) & \TBD & \TBD & \TBD & \TBD & \TBD & \TBD \\
+DINO-WM (pre-train, then freeze) & \TBD & \TBD & \TBD & \TBD & \TBD & \TBD \\ \bottomrule
 \end{tabular}
 % note: Blocked on ESC-015: pixel Push-T is unsolvable at PushT-2's calibration.
+% note: The two DINO-WM rows are the two readings of "frozen" (D-83). The warm-up arm has a trainable encoder, a stop-gradient target and no anti-collapse term, so it can collapse the features it then freezes; each run records the rank of those features at the freeze point, and the caption carries it.
 \end{table}
