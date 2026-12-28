@@ -384,6 +384,24 @@ items 1-7 and are cited by that number.
     **Cost, under item 19's standing rule:** one sentence per pre-committed rule, in the handful of
     places a month where one gets written. Cheaper than item 12 and narrower than 14.
 
+21. **A caveat about where a figure came from is not a check that the figure is there.** Naming a
+    number's provenance honestly -- "this is from smoke records", "this was measured on one seed" --
+    is the diligent move and reads as one, which is exactly why it substitutes so easily for opening
+    a record and finding the number. **A figure in no record has no witness to open**, so nothing in
+    a review goes red: the caveat is true, the reader is warned, and the value is still invented.
+    - **The instance (VERIFY report 114, instruction 089).** Section 1 dropped a baseline on "1.90 s
+      a call against 0.013, 146x" and Section 3 said accurately that the figures came from smoke
+      records. Over every record of both methods, at every numeric field and every depth, **no value
+      lay in [1.85, 1.95] and none in [0.0125, 0.0135]**. The true pair is 0.2508 against 0.0027,
+      same directory and same seed, **93x**. The ordering survived; the figure did not, and the drop
+      reason was on its way into the paper.
+    - **So a figure's provenance sentence carries the record's path or the command that produced it,
+      never only the kind of record it came from.** A kind is not an address.
+    - **The inverse of item 13's rule, and they are the pair to hold together:** a zero count is the
+      only count with no witness you can open, so widening its population is the audit guaranteed to
+      agree; a figure in no record has no witness either, and the audit that agrees there is quoting
+      the caveat. **Both failures look like care from outside.**
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
