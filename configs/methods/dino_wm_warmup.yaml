@@ -36,6 +36,7 @@ world_model:
   info_sigma: 0.1
   decode_rollout_eta: 0.0
   encoder_frozen: false     # D-84: hold the encoder still. false = eq. (wmloss) exactly.
+  multistep_eta: 0.0    # D-85: supervise t = 1..T-1 as well. 0.0 = eq. (wmloss) exactly.
   predictor_residual: false
   latent_reward: false
   predictor_norm: false
