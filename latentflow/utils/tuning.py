@@ -53,6 +53,7 @@ __all__ = [
     "latent_floor_violations",
     "load_tuning_records",
     "partition_by_latent_floor",
+    "record_selection_keys",
     "refuse_overrides_the_sampler_owns",
     "rule_from_records",
     "sample_configs",
@@ -285,6 +286,48 @@ def full_budget_violations(record: dict) -> list[str]:
                  f"in a half-budget record too, so it is not the field to check. Re-run with "
                  f"`protocol.tuning_budget_fraction=1.0`")]
     return []
+
+
+def record_selection_keys(metrics: dict, extra: dict, tune_record: dict | None,
+                          episode_seed: int, n_episodes: int) -> None:
+    """Write D-43's selection keys into a tuning record, in place. No-op for a final run.
+
+    The keys the selector reads, under names that can only mean the validation episode set. The
+    unprefixed `success_rate`/`distance_mean` were computed on those same episodes, so these are
+    not new measurements -- they are the same numbers under a name a selector cannot confuse with
+    a test-set record. That is the point: `select_best` keys on `val_episode_*`, so a record
+    scored on `eval_seed` can never be selected on by accident, whatever else goes wrong.
+
+    **Each key is written only if the quantity it renames exists, and the two are independent.**
+    Which is not symmetry for its own sake -- it is how two different absences stay legible:
+
+      * GRN-500 without tau has `distance_mean` and no `success_rate`, because `grn_metrics`
+        leaves the rate out rather than filling in a stand-in. The primary key is absent, and
+        `select_config.py` refuses the sweep by name. That refusal is correct and is NOT to be
+        worked around by selecting on the tie-break (D-44, ESC-003 closed on the method and not on
+        the number).
+      * PushT-2 is the mirror image: it succeeds on a geometric `success_radius` and never needed
+        tau, so `success_rate` is present, while it computes no distance to goal at all -- per
+        episode or aggregate -- so the tie-break key cannot be written. Nothing is renamed into it
+        from `median_block_displacement`, which is smallest for the planner that moves the block
+        least and would crown a no-op on a pushing task.
+
+    Lived in the GRN-500 branch of `scripts/run.py` and nowhere else, so the four other save paths
+    wrote records that measured the right thing on the right episodes and could not be selected,
+    while the refusal named tau -- a cause belonging to the one task that did write the keys. See
+    `tests/test_selection_keys_every_task.py`.
+    """
+    if tune_record is None:
+        return
+    tune = extra.setdefault("tune", tune_record)
+    tune["episode_set"] = "validation"
+    tune["episode_seed"] = int(episode_seed)
+    tune["n_episodes"] = int(n_episodes)
+    for source, key in ((PLANNER_SELECTION_TIEBREAK.removeprefix("val_episode_"),
+                         PLANNER_SELECTION_TIEBREAK),
+                        ("success_rate", PLANNER_SELECTION_METRIC)):
+        if source in metrics:
+            metrics[key] = metrics[source]
 
 
 def partition_by_latent_floor(records: Iterable[dict]) -> tuple[list[dict], list[tuple[dict, list[str]]]]:
