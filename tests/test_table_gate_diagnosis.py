@@ -80,11 +80,15 @@ def test_five_tables_name_an_item_no_report_has_ever_declared(tmp_path):
 def test_loosening_the_match_would_overturn_two_failing_verdicts(tmp_path):
     """Why the match must stay exact, measured rather than argued.
 
-    `M2.2` is not an item nobody used: two reports declare it and **both FAIL**. Three *passing*
-    reports carry it inside a longer string -- `M2.2 VERIFY 020 notes`, `M2.2 shared world model
-    (DEV-008)`, `M2.2 (+ D-41 per-agent SR, instruction 012 addendum)`. So a substring match would
-    not merely admit a report that checked notes instead of a table: for the only two tables in the
-    repository that have a verdict at all, **it would print cells over a FAIL**.
+    The name undersells what this checks, and is kept because the behaviour is what matters.
+
+    `M2.2` is declared by two reports and both FAIL -- but a substring match would never see them,
+    because `passing_commits` reads the PASSING ledger and `verify_ledger` drops a FAIL before any
+    match happens (VERIFY report 111 correcting my §2). What a loosening really does is worse:
+    three *passing* reports carry `M2.2` inside a longer string and each names a usable sha, and the
+    same holds for `M4.1` and `M4.2`. **Four tables would fill with numbers stamped VERIFY-passed on
+    the strength of genuine passing reports with genuine commits** -- which is the version that
+    survives review, where printing over a visible FAIL would be caught on the first read.
     """
     declared = declared_items(VERIFY_DIR)
     ledger = verify_ledger(VERIFY_DIR)
@@ -119,8 +123,43 @@ def test_an_item_that_merely_contains_the_code_does_not_satisfy_the_gate(tmp_pat
     ledger, declared = verify_ledger(vdir), declared_items(vdir)
     text, stats = build(one_cell_table(), root, ledger, False, declared=declared)
     assert stats["n_values"] == 0 and TBD in text
-    assert any("does NOT satisfy the gate" in d for d in stats["diagnostics"])
+    assert any("must not be made to do" in d for d in stats["diagnostics"])
     assert any("M9.9 notes on the shared world model" in d for d in stats["diagnostics"])
+
+
+def test_the_substring_hint_reaches_the_case_that_returns_early(tmp_path):
+    """VERIFY report 111 fix 2, and it is the case where the hint matters most.
+
+    `near` used to be computed only in the final branch. An item that IS declared -- by a FAIL --
+    returns before it, so the hint was absent from exactly the two real tables whose substring
+    parents are PASSING reports carrying usable shas. Here: the code itself fails, a longer string
+    containing it passes, and the diagnosis must still name the loosening it is refusing.
+    """
+    vdir = tmp_path / "verify"
+    write_verify(vdir, "M9.9", verdict="FAIL", name="a.md")
+    write_verify(vdir, "M9.9 shared world model (DEV-008)", verdict="PASS", name="b.md")
+    msg = gate_diagnosis("M9.9", verify_ledger(vdir), declared_items(vdir))
+    assert "none of them passing" in msg          # still the right case
+    assert "M9.9 shared world model (DEV-008)" in msg
+    assert "must not be made to do" in msg
+
+
+def test_the_hint_names_the_passing_parent_not_every_parent(tmp_path):
+    """A substring match consults the PASSING ledger, so a failing parent cannot satisfy it."""
+    vdir = tmp_path / "verify"
+    write_verify(vdir, "M9.9 that passed", verdict="PASS", name="a.md")
+    write_verify(vdir, "M9.9 that failed", verdict="FAIL", name="b.md")
+    msg = gate_diagnosis("M9.9", verify_ledger(vdir), declared_items(vdir))
+    assert "M9.9 that passed" in msg and "M9.9 that failed" not in msg
+
+
+def test_the_two_populations_are_reported_under_their_own_names(tmp_path):
+    """Fix 3. The count of items declared by SOME report is not the passing ledger's count."""
+    vdir = tmp_path / "verify"
+    write_verify(vdir, "A1", verdict="PASS", name="a.md")
+    write_verify(vdir, "A2", verdict="FAIL", name="b.md")
+    msg = gate_diagnosis("ZZ", verify_ledger(vdir), declared_items(vdir))
+    assert "2 distinct items are declared by some report and 1 by a passing one" in msg
 
 
 # --------------------------------------------------------------------------------------------

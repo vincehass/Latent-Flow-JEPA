@@ -44,13 +44,30 @@ drifted into prose. **Five passing reports carry a table's code inside a longer 
 'Instruction 020 items 9 and 12 (M4.2 Main-5 prediction, M4.4b P1-P7 verdicts)'
 ```
 
-Loosening `passing_commits` to a substring match makes every table print. **It is also the worst
-change available**, and not for the reason I first gave. The reason I gave was that one of those
-reports checked *notes* rather than a table, which is true. **The reason that settles it: `M2.2` is
-the item of `tab:grn` and `tab:collapse`, the only two tables in the repository with a verdict at
-all, and that verdict is FAIL -- twice. A substring match would print those two tables' cells over a
-FAIL, on the strength of three passing reports that checked other things.** Pinned as behaviour in
-`test_loosening_the_match_would_overturn_two_failing_verdicts`.
+Loosening `passing_commits` to a substring match makes every table print. **It is the worst change
+available, and my first two statements of why were both wrong -- the second more interestingly than
+the first.**
+
+I first said the trouble is that one of those reports checked *notes* rather than a table. True, and
+too weak. I then said it would print cells **over a FAIL**, because `M2.2` is the item of the only two
+tables with a verdict. **That is impossible** (VERIFY report 111): `passing_commits` reads the
+**passing** ledger, and `verify_ledger` has already dropped every FAIL before a substring match could
+see one. A loosening never consults those verdicts at all.
+
+**What it would actually do is worse, and it is measured:**
+
+| table | item | passing reports whose item *contains* it | shas they carry |
+|---|---|---|---|
+| `tab:grn`, `tab:collapse` | `M2.2` | 3 | `54f00a4`, `5d34dd0`, `8ff714c` |
+| `tab:robust` | `M4.1` | 1 | `870e873…` |
+| `tab:perturbseq` | `M4.2` | 1 | `4f22740…` |
+
+**Four tables, not two, would fill with numbers stamped as VERIFY-passed, on passing reports carrying
+real, resolvable shas.** Printing over a visible FAIL is absurd and somebody catches it on the first
+read. **Four tables printing as verified, each citing a genuine passing report with a genuine commit,
+is the version that survives review** -- and it is the one the loosening produces. Pinned as
+behaviour in `test_loosening_the_match_would_overturn_two_failing_verdicts`, whose name now describes
+less than it checks and is kept with a docstring saying so.
 
 ## 3. The fix: say which of the three it is
 
@@ -88,9 +105,21 @@ world model and an instruction's items, so they are **not** evidence for a table
 their frontmatter would make them look like evidence they are not. The tables become printable when
 a VERIFY report verifies a table under the bare code.
 
+**The corpus already proves the point without any argument from principle** (VERIFY's find). Two
+declared items are:
+
+```
+M4.4a (tables and E5/E6/E8 figures)
+M4.4a (tables and E5\/E6\/E8 figures)
+```
+
+One item, written twice, split into two by an escape in the frontmatter. **A prose item string is not
+a stable identifier even against its own author**, and nothing in the pipeline notices; the two sit in
+`declared_items` as if they were different work.
+
 ## 5. Checks
 
-- **14 tests**, four sabotages each asserted to land first across this file and `test_make_tables.py`:
+- **17 tests**, four sabotages each asserted to land first across this file and `test_make_tables.py`:
   drop the diagnostic **8 failed**, collapse `gate_diagnosis` to one generic message **10**, give
   `declared_items` the passing filter (the wrong population) **6**, make `passing_commits` match on a
   substring **5**. Clean: **139 passed, 6 skipped**.

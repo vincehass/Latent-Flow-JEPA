@@ -579,20 +579,27 @@ def gate_diagnosis(item: str, ledger: dict[str, list[dict]],
 
     The third is the state all seven tables are in, and it is invisible from the output.
     """
+    # `near` is computed BEFORE the branching, not inside the last case. It belongs to every case:
+    # `M2.2` is in `declared` through two FAIL reports, so the two tables that declare it would
+    # return early and never see the hint -- and they are the tables whose substring parents are
+    # three PASSING reports with usable shas, i.e. precisely where a loosening would do most harm.
+    # (VERIFY report 111.)
+    near = sorted(k for k in (declared or {}) if item in k and k != item)
+    passing_near = sorted(k for k in near if k in ledger)
+    hint = ("; the gate would be satisfied by a SUBSTRING match against "
+            f"{passing_near if passing_near else near}, which it must not be made to do"
+            if near else "")
     if item in ledger:
         return (f"item {item!r}: {len(ledger[item])} passing report(s) declare it but none names a "
-                f"usable commit sha")
+                f"usable commit sha{hint}")
     if declared is None:
         return f"item {item!r}: no passing VERIFY report"
     if item in declared:
         return (f"item {item!r}: declared by {len(declared[item])} report(s), none of them passing "
-                f"-- {', '.join(declared[item])}")
-    near = sorted(k for k in declared if item in k)
-    hint = ("; reports mentioning it inside a longer item string, which does NOT satisfy the gate "
-            f"and must not be made to: {near}" if near else "")
+                f"-- {', '.join(declared[item])}{hint}")
     return (f"item {item!r}: NO VERIFY report declares this item, so this table's gate cannot be "
-            f"satisfied by any report, present or future. The ledger holds {len(declared)} "
-            f"distinct items{hint}")
+            f"satisfied by any report, present or future. {len(declared)} distinct items are "
+            f"declared by some report and {len(ledger)} by a passing one{hint}")
 
 
 def passing_commits(ledger: dict[str, list[dict]], item: str) -> list[str]:
