@@ -1321,6 +1321,16 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   configurations" is false for eight rows, and a referee reading it against a record showing 8 finds
   an unexplained gap. `PAPER_TODO` row 85 sends "up to 20, capped at the product grid" to
   `app:common` with the per-method counts.
+- **CORRECTED the same day, report 099 / D-86: the clause below is true of the SUCCESS-RATE floor and
+  false of the task.** PushT-2's environment reward is `exp(-||x_T - x*||^2)`, so **`mean_log_reward`
+  is a recorded distance to the goal in squared form**, and `mean_log_reward_noop` reads **-0.023048
+  at all twenty** of instruction 089's PLDM configurations -- one constant, the same episode set.
+  Against it, **8 of the 20 beat their own no-op and 12 do not** (5 of SIGReg-WM's 8 beat it). So the
+  floor instruction 089 item 1 was reaching for **exists, in continuous form, and it fails
+  configurations** -- which is exactly what the success-rate version cannot do. The clause stands as
+  written about `success_rate`; read with this correction, it stops short of the claim it makes about
+  the task. What does not change: the **uniform random plan** control still does not exist on PushT-2,
+  and a no-op floor is a weaker thing than a random-plan floor whichever quantity it is taken on.
 - **PushT-2 has no floor a method can fail, and the register is where that belongs** (VERIFY report
   122; report 095 2 for the full account). Instruction 089 item 1 asked for a trivial floor and
   named a method that does not exist; the withdrawal then answered the gap with `success_rate_noop`,
