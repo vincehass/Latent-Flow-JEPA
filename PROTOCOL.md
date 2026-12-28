@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-20)
+### Review lessons (items 8-22)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -424,6 +424,14 @@ items 1-7 and are cited by that number.
       exposed it. **Where two estimands are available, the table states which one its columns are,
       and the arithmetic between its own columns is checked** (here column 2 minus column 3 equals
       column 5 to 2.9e-16).
+    - **A heading that carries a range is maintained by every item added under it, and nothing goes
+      red when it is not.** `### Review lessons (items 8-N)` has now fallen behind twice -- on #100
+      and again on the PR adding items 21 and 22, where it advertised a list ending at 20 and so
+      **hid exactly the two most recently learned lessons** (VERIFY report 116). Guarded now by
+      `tests/test_protocol_heading.py`, which asserts the upper bound equals the highest lesson
+      present, scoped from the heading's own lower bound because the same pattern matches numbered
+      lists elsewhere in this file -- unscoped it would be a check that cannot PASS, which is as
+      useless as one that cannot fail.
     - **How this item got here is its own instance of the register fault it sits beside.** It was
       first committed to the branch of the report it describes, where item 21 does not exist, so the
       edit silently did nothing and the commit's subject announced an item its diff did not contain.
