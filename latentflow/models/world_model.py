@@ -135,6 +135,27 @@ class WorldModelConfig:
     # still shape the latent, and E1/E2 still test whether the intervention block carries graph
     # structure. It changes a pre-registered equation, so it carries DEV-021.
     decode_rollout_eta: float = 0.0
+    # Vincent, 28 Dec 2026, the third of his published-JEPA changes: **supervise several rollout
+    # steps**, not the end point alone. Weight on
+    #
+    #     multistep_eta * (1/(T-1)) sum_{t=1}^{T-1} || z_t - sg[f_target(o_t)] ||^2
+    #
+    # Default 0.0, and the loss is then bit-identical to the published objective.
+    #
+    # **The sum stops at T-1 on purpose.** `end_point` already charges t = T, so including it here
+    # would give the end point weight `1 + multistep_eta` and `tab:hparams`'s coefficient would
+    # stop meaning what it says -- the same class of error as a divisor taken from the wrong width
+    # (D-39). The term is therefore strictly *additional* supervision, never a reweighting of the
+    # supervision that exists.
+    #
+    # **It needs data no shard carries yet.** Both corpora are end-point-only by construction --
+    # GRN-500 keeps `(o_0, a_0..4, o_5)` and PushT-2 keeps `o_0/plans/o_T/goals` -- while both
+    # simulators pass *through* the intermediate states, so nothing is lost in principle and only
+    # regeneration recovers them. The batch key is `o_steps`, shape (B, T-1, obs_dim), holding the
+    # observations at t = 1 .. T-1. `loss` **raises by name** when the term is on and the key is
+    # absent, rather than falling back to the end-point term: a silent fallback would produce a
+    # run whose config claims multi-step supervision and whose objective is the published one.
+    multistep_eta: float = 0.0
     # ORCHESTRATOR report 078, on Vincent's answer of 2026-12-27 ("yes I agree go ahead"). The
     # reward is computed in LATENT space instead of measurement space:
     #
@@ -444,6 +465,25 @@ class WorldModel(nn.Module):
             out = self.predictor_norm(out)
         return out
 
+    def rollout_states(self, z0: torch.Tensor, plan: torch.Tensor) -> torch.Tensor:
+        """Every latent the plan passes through: (B, T, d), holding z_1 .. z_T.
+
+        `z_0` is NOT included -- it is the caller's input and including it would make the
+        multi-step term charge the encoder for its own output at t = 0.
+
+        This exists because `rollout` threw the intermediates away, and Vincent's third
+        published-JEPA change (2026-12-28) is to supervise several rollout steps rather than the
+        end point alone. `rollout` is now this function's last column, which
+        `tests/test_multistep.py` asserts is bit-identical to the loop it replaces rather than
+        assuming it -- the same contract `step` carries inside `info_nce`.
+        """
+        z = z0
+        out = []
+        for t in range(plan.shape[1]):
+            z = self.step(z, plan[:, t])
+            out.append(z)
+        return torch.stack(out, dim=1)
+
     def rollout(self, z0: torch.Tensor, plan: torch.Tensor) -> torch.Tensor:
         """z_T after the whole plan. plan: (B, T, n_agents) long."""
         z = z0
@@ -636,7 +676,16 @@ class WorldModel(nn.Module):
         """
         c = self.cfg
         z0 = self.encode(batch["o0"])
-        z_T_hat = self.rollout(z0, batch["plan"])
+        if c.multistep_eta != 0.0:
+            # One rollout, not two: the intermediates and the end point come from the same pass,
+            # so the multi-step term cannot be measuring a trajectory the end-point term did not
+            # take. `rollout_states(...)[:, -1]` is bit-identical to `rollout(...)`, asserted in
+            # `tests/test_multistep.py` rather than assumed.
+            rollout_states = self.rollout_states(z0, batch["plan"])
+            z_T_hat = rollout_states[:, -1]
+        else:
+            rollout_states = None
+            z_T_hat = self.rollout(z0, batch["plan"])
         y = self.target_encode(batch["oT"])                 # sg[f_target(o_T)]
 
         end_point = ((z_T_hat - y) ** 2).sum(dim=-1).mean()
@@ -722,6 +771,28 @@ class WorldModel(nn.Module):
             decode_rollout = ((self.decode(z_T_hat) - batch["xT"]) ** 2).sum(dim=-1).mean()
             total = total + c.decode_rollout_eta * decode_rollout
             logs["decode_rollout"] = float(decode_rollout.detach())
+
+        if c.multistep_eta != 0.0:
+            if "o_steps" not in batch:
+                raise KeyError(
+                    "multistep_eta != 0 needs `o_steps` in the batch -- the observations at "
+                    "t = 1 .. T-1 -- and this batch has none. Both shipped corpora are "
+                    "end-point-only by construction, so this term requires regenerated data; it "
+                    "raises rather than falling back to the end-point term, because a run whose "
+                    "config claims multi-step supervision and whose objective is the published "
+                    "one is indistinguishable in `results/` from one that worked.")
+            o_steps = batch["o_steps"]
+            want = batch["plan"].shape[1] - 1
+            if o_steps.shape[1] != want:
+                raise ValueError(
+                    f"`o_steps` holds {o_steps.shape[1]} step(s) and the plan has "
+                    f"{batch['plan'].shape[1]}, so {want} are expected (t = 1 .. T-1; t = T is "
+                    "`end_point`'s). A silent broadcast here would supervise the wrong steps.")
+            n, steps = o_steps.shape[0], o_steps.shape[1]
+            y_mid = self.target_encode(o_steps.reshape(n * steps, -1)).reshape(n, steps, -1)
+            multistep = ((rollout_states[:, :-1] - y_mid) ** 2).sum(dim=-1).mean()
+            total = total + c.multistep_eta * multistep
+            logs["multistep"] = float(multistep.detach())
 
         if c.info_lambda != 0.0 and "rho_action" in batch:
             info = self.info_nce(z0, batch["rho_action"], batch["rho_negatives"])

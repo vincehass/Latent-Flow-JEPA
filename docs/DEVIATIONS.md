@@ -1247,3 +1247,28 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   register row and its own arm.
 - Approved by: ORCHESTRATOR (2026-12-28), report 088. Vincent approved the frozen encoder as a
   method change at 01:08 UTC the same day; this entry rules only how the **baseline** reads.
+
+## DEV-028 — several rollout steps may be supervised, and the data for it does not exist yet
+
+- Item / experiment: our own objective, eq. (wmloss). The multi-step arm of `tab:ablation`.
+- Appendix says: eq. (wmloss) supervises the **end point** alone,
+  `|| z_T_hat - sg[f_target(o_T)] ||^2`.
+- We do instead, and why: `world_model.multistep_eta`, **default 0.0 and bit-identical there**, adds
+  `(1/(T-1)) sum_{t=1}^{T-1} || z_t - sg[f_target(o_t)] ||^2`. Vincent adopted the published-JEPA
+  recipe on 2026-12-28 at 01:08 UTC; supervising intermediate predictions is what keeps a published
+  latent world model's rollout on the data manifold, and F-14 measured that it is the **rollout**,
+  not the encoder, that loses the representation here -- rolled-out rank median 5.23 against the
+  encoder's 20.04, lower within the same run in 47 of 49.
+- Effect on any number or prediction: **none at the default.** D-85 carries the two choices that keep
+  it from moving anything else: the sum stops at T-1 so the end point is not reweighted, and one
+  rollout feeds both terms.
+- **What is NOT done, and must not be read as done.** No shard carries `o_steps`. GRN-500 keeps
+  `(o_0, a_0..4, o_5)` and PushT-2 keeps `o_0/plans/o_T/goals`; both simulators pass *through* the
+  intermediate states (`rollout_plan`'s per-action loop, `record_every`), so nothing is lost in
+  principle and only **regeneration** recovers them. The objective therefore **raises** rather than
+  running on end-point data, and `tests/test_multistep.py` asserts that neither corpus's
+  `EXPECTED_KEYS` promises the key. Required shape: `(N, T-1, obs_dim)`, the observations at
+  t = 1 .. T-1, t = T already being `o_T`. Cost: PushT-2 ~46 CPU-minutes for 6,000 episodes
+  (measured, report 082); GRN-500's 413.3 CPU-h were already spent on Fir in December, so its arm
+  waits on the 7 January login window rather than on new generation compute.
+- Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 093.
