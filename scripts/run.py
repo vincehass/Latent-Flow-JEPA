@@ -667,8 +667,13 @@ def _write_record(root, experiment, task, method, seed, metrics, cfg, *, device,
     `tests/test_selection_keys_every_task.py::test_main_reaches_save_result_through_no_direct_call`.
 
     `data_identity` is the same story in a second field, found by VERIFY report 127 on this PR's
-    own 48 records and measured over the whole corpus in report 101: **`config.data` is null in 0 of
-    1,423 committed records** and `extra.data_provenance` sits on 71, every one of them a GRN task.
+    own 48 records and measured over the whole corpus in report 101: **`config.data` is non-null in 0
+    of the 1,423 committed records carrying a `config` block** -- the field has never held anything,
+    on any task, in the project's history -- and `extra.data_provenance` sits on 71, every one of
+    them a GRN task (GRN-500 47, GRN-40 13, GRN-60 11). Over VERIFY report 127's population, the
+    1,472 records carrying a `git_sha`, that is **1,401 unable to name their bytes**; the two
+    denominators differ by this branch's 48 records plus one, which is said here because a count
+    without its revision is how this loop spent an hour on a one-unit gap.
     All four loaders build a provenance dict and attach it to the dataset; only the GRN-500
     fall-through read it back out, so no PushT-2, Maze2D or pixel Push-T record has ever named the
     bytes it was trained on -- and `carries_o_steps` (report 094) rides inside that dict, so it was

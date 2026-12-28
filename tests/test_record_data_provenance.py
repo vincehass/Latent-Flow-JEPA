@@ -162,7 +162,7 @@ def test_every_grn_record_is_given_the_provenance_that_was_built():
     **Rewritten by report 101, with the guarantee intact and the shape changed.** The runner no
     longer builds a bare `data_provenance` name inside the GRN branch: it builds one
     `data_identity` dict after the task dispatch, for every task, because the per-branch copy was
-    the reason 0 of 1,423 records outside GRN ever named their corpus. So the name this test looked
+    the reason no record outside GRN has ever named its corpus. So the name this test looked
     for is gone while the thing it protects is in more records than before. Two notes for whoever
     reads this next:
       * the merge happens inside `_write_record`, the single route to `save_result`, so a GRN
