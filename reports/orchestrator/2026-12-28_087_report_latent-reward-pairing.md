@@ -45,7 +45,22 @@ Only the named field is dropped — an unknown or mistyped field is still in the
 config cannot silently share a checkpoint with the setting it was meant to differ from.
 
 No stale hit is possible: the key changes, so entries written before this are not found. They are
-orphans, not wrong answers.
+orphans, not wrong answers. (And the invalidation worry is empty in any case -- `git` is already in
+the key, so every commit invalidates the cache.)
+
+**What makes the exclusion safe is a property of `load_world_model`, not of the field** (VERIFY
+report 112, and the question I had not asked). A hit loads a `state_dict` into a model the **caller**
+constructed, so the live config governs and the flag is honoured. A cache that rebuilt the model from
+the stored spec would hand the latent arm a checkpoint declaring `latent_reward: false`, and **the arm
+would silently run as its own control**. That is now the comment's second sentence rather than
+something a reviewer has to reconstruct.
+
+VERIFY also tested the premise three ways rather than lexically -- the transitive self-call closure
+of `loss` is twelve methods and six submodules, none reading the flag, and the flag is absent from
+`__init__` so no submodule is built differently; and **the records, which I had not checked and which
+D-53 is read off**: `train.py` has zero occurrences of `log_reward` and `reward_target`, and
+`episodes.py:171` uses the **environment's** module-level `log_reward` on the true state. So the
+model is **bit-identical**, not merely equivalent.
 
 ## 3. The pass rule, fixed before any run
 
@@ -71,7 +86,8 @@ orphans, not wrong answers.
 
 - **6 tests**, three sabotages each asserted to land first: drop the whole `world_model` block
   **2 failed**, revert the exclusion **2**, keep only a fixed allow-list of fields **1**. Clean:
-  **6 passed**; the cache and latent-reward neighbourhood **102 passed**.
+  **6 passed**; **92 passed over the five files** matching `cache`, `wm_cache` or `latent_reward`
+  (VERIFY's count; my first figure of 102 stated no population and came from a wider selection).
 - **The premise is measured, not read off the source.** `test_training_does_not_depend_on_the_planner
   _only_field` trains two models through five real optimiser steps on identical batches, differing
   only in the flag, and asserts every parameter is equal. If the flag ever reaches the loss this goes
