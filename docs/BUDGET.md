@@ -578,3 +578,30 @@ answer. Flagged for ORCHESTRATOR with this row.
 
 **Also blocked on Fir** either way (ESC-FIR-SSH): GRN-500 rollouts are CPU work and the 1,000-state
 Jacobian set is not something to run on the GPU allocation.
+
+## Instruction 089's PushT-2 baseline sweeps (report 090, PR #114)
+
+Measured on the requester's M1, all three at `4bdc7f4` with `git_dirty=false`, all against
+`data/pusht2` and never `data/pusht2_k192`.
+
+| sweep | configurations | wall clock |
+|---|---|---|
+| `world_model` (`--phase1-only`, the prerequisite) | 20 | 1.323 h |
+| `pldm` | 20 | 1.525 h |
+| `sigreg_wm` | 8 | 1.167 h |
+| **total** | 48 | **4.015 h** |
+
+That is **36.5 % of instruction 089's ~11 Mac-hour estimate**, which is where the estimate's error
+sits rather than the run's: the 11 hours counted a `mean` baseline that does not exist as a planner,
+twenty SIGReg-WM configurations against a grid that holds eight, and two baselines that were dropped.
+
+**Why this row exists.** Until now these figures lived only in BUILD's report 090 and in ESC-021's
+closed entry, and **nobody looking for what an experiment cost greps `ESCALATIONS.md`**. The close
+did not lose them, but it did bury them.
+
+Two notes for anyone recomputing from the table. The rounded parts sum to **4.015** against the
+**4.014** recorded when the sweeps ran, so a total recovered from three-decimal rows is good to
+±0.001 and neither figure should be corrected to the other. And the three sweeps bought **no usable
+selection**: success rate is identically 0.0 at all 48 configurations, so the hours bought the
+ruling that the tie-break is `mean_log_reward` (D-86) rather than a chosen cell — the cost is
+honestly attributed to the escalation it raised.
