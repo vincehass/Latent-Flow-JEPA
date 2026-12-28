@@ -655,7 +655,7 @@ def release_checkpoints(chaining) -> None:
 
 
 def _write_record(root, experiment, task, method, seed, metrics, cfg, *, device,
-                  wall_time_s, extra, tune_record, episode_seed, n_episodes):
+                  wall_time_s, extra, tune_record, episode_seed, n_episodes, data_identity):
     """The only place `scripts/run.py` writes a record, so no task branch can skip a step.
 
     `save_result` is reached through here and nowhere else. Four of the five save paths -- both
@@ -666,6 +666,18 @@ def _write_record(root, experiment, task, method, seed, metrics, cfg, *, device,
     is GRN-500's blocker and not theirs. Pinned by
     `tests/test_selection_keys_every_task.py::test_main_reaches_save_result_through_no_direct_call`.
 
+    `data_identity` is the same story in a second field, found by VERIFY report 127 on this PR's
+    own 48 records and measured over the whole corpus in report 101: **`config.data` is null in 0 of
+    1,423 committed records** and `extra.data_provenance` sits on 71, every one of them a GRN task.
+    All four loaders build a provenance dict and attach it to the dataset; only the GRN-500
+    fall-through read it back out, so no PushT-2, Maze2D or pixel Push-T record has ever named the
+    bytes it was trained on -- and `carries_o_steps` (report 094) rides inside that dict, so it was
+    silently absent on three paths too. It is a **required keyword** rather than a defaulted one:
+    the sixth caller must supply it or raise, which is the only version of this that a new task
+    branch cannot quietly skip. It stops being cosmetic this week, because instruction 098 2
+    regenerates PushT-2 into `data/pusht2_steps` beside the corpus every committed PushT-2 record
+    was trained on, and the comparison D-85's arm rests on is old corpus against new.
+
     `episode_seed=None` marks a record with no episode set at all -- the `--phase1-only` sweep,
     which is selected on `val_end_point_relative`, a quantity already in `metrics`. It is the one
     caller for which there is nothing to rename, and it says so by passing None rather than by
@@ -673,6 +685,7 @@ def _write_record(root, experiment, task, method, seed, metrics, cfg, *, device,
     """
     if episode_seed is not None:
         record_selection_keys(metrics, extra, tune_record, episode_seed, n_episodes)
+    extra.update(data_identity)
     return save_result(root, experiment, task, method, seed, metrics, cfg, device=device,
                        wall_time_s=wall_time_s, extra=extra)
 
@@ -1115,8 +1128,6 @@ def main() -> None:
         # path of the split file, so a run could not be tied to the bytes it consumed and a
         # cross-machine decoder gap could not be attributed between machine and dataset. Both
         # splits' provenance travels into every record written below.
-        data_provenance = {"train": dict(train_data.provenance),
-                           "validation": dict(val_data.provenance)}
         # Per-process workdir: the graph itself is a function of the seed alone, but several runs of
         # the same seed (one per method) would otherwise write SERGIO's input files to one path at the
         # same time -- the race that `scripts/gen_grn_data.py` hit across array tasks.
@@ -1145,6 +1156,17 @@ def main() -> None:
         stage(f"graph has {graph.n_edges} edges and a pool of {len(pool)} cells"
               + (f" (prepared, key {graph_cache_key(gspec)[:12]})" if graph_hit
                  else " (built here: no prepared graph)"))
+
+    # Which bytes this run consumed -- for EVERY task, not only GRN-500. See `_write_record`.
+    # Assembled here, after the task dispatch, rather than inside one branch: the per-branch copy is
+    # how the gap arose, and three of the four branches would have to remember. `anonymise_path` on
+    # the root because every record is committed to a public repository, where an absolute path on a
+    # shared cluster carries the account name.
+    data_identity = {
+        "data_provenance": {"train": dict(train_data.provenance),
+                            "validation": dict(val_data.provenance)},
+        "data_root": anonymise_path(data_root),
+    }
 
     # --------------------------------------------------------- phase 1: the world model
     # D-58: pixel Push-T's `x_T` is PushT-2's STATE, not the 64x64x3 image. Named once, here, and
@@ -1317,8 +1339,7 @@ def main() -> None:
                  # Which dataset this model was trained on, by its bytes and not by the name of a
                  # split (build report 076 §6, instruction 047 §2). Both splits, because the
                  # decoder R^2 a phase-1 record reports is a validation number.
-                 **({"data_provenance": data_provenance,
-                     "data_root": anonymise_path(data_root)} if is_grn else {}),
+                 # (`data_identity` is written by `_write_record`, for every task.)
                  **({"rank_fidelity": rank_fidelity} if rank_fidelity else {}),
                  # The full per-dimension std vector, so a collapse can be read dimension by
                  # dimension rather than only through its summary.
@@ -1359,7 +1380,8 @@ def main() -> None:
         written = _write_record(root, args.experiment, task_label(cfg), method_row, args.seed,
                                 metrics, cfg, device=describe_device(device),
                                 wall_time_s=time.time() - t0, extra=extra,
-                                tune_record=tune_record, episode_seed=None, n_episodes=None)
+                                tune_record=tune_record, episode_seed=None, n_episodes=None,
+                                data_identity=data_identity)
         stage(f"phase 1 only: wrote {anonymise_path(written)}")
         release_checkpoints(chaining)
         print(json.dumps({"result": str(written),
@@ -1572,7 +1594,7 @@ def main() -> None:
                              metrics, cfg, device=describe_device(device),
                              wall_time_s=time.time() - t0, extra=extra,
                              tune_record=tune_record, episode_seed=episode_seed,
-                             n_episodes=len(episodes))
+                             n_episodes=len(episodes), data_identity=data_identity)
         release_checkpoints(chaining)
         print(json.dumps({"result": str(path),
                           **{k: metrics[k] for k in ("success_rate", "log_reward_mean",
@@ -1783,7 +1805,7 @@ def main() -> None:
                              metrics, cfg, device=describe_device(device),
                              wall_time_s=time.time() - t0, extra=extra,
                              tune_record=tune_record, episode_seed=episode_seed,
-                             n_episodes=len(episodes))
+                             n_episodes=len(episodes), data_identity=data_identity)
         release_checkpoints(chaining)
         print(json.dumps({"result": str(path),
                           **{k: metrics[k] for k in ("success_rate", "mean_log_reward",
@@ -1947,7 +1969,7 @@ def main() -> None:
                              metrics, cfg, device=describe_device(device),
                              wall_time_s=time.time() - t0, extra=extra,
                              tune_record=tune_record, episode_seed=episode_seed,
-                             n_episodes=len(episodes))
+                             n_episodes=len(episodes), data_identity=data_identity)
         release_checkpoints(chaining)
         print(json.dumps({"result": str(path),
                           **{k: metrics[k] for k in ("success_rate", "success_rate_agent",
@@ -2305,14 +2327,13 @@ def main() -> None:
             "spec": spec,
         },
         # anonymised: a record is committed to a public repo and $SCRATCH carries the account
-        "data_root": anonymise_path(data_root), "graph_n_edges": graph.n_edges,
+        "graph_n_edges": graph.n_edges,
         # Which compositional split the shards were filtered against, and how many of them said
         # nothing (instruction 008 §4.1): a seed loaded from pre-D-22 shards is filtered at load
         # time and is just as valid, but the record has to say so rather than leave it to be
         # inferred from the generation date.
         # Both splits since instruction 047 §2: the training bytes alone cannot explain a
         # validation metric, which is what every floor in D-53 is measured on.
-        "data_provenance": data_provenance,
         # Per-step phase-2 series, required for the Fir pilot by VERIFY report 011 note 2 and
         # ORCHESTRATOR instruction 008 §2: beta, TB loss, log Z, the baseline, and the mean
         # residual, so the review can see whether the residual settles.
@@ -2343,7 +2364,7 @@ def main() -> None:
                          args.seed, metrics, cfg, device=describe_device(device),
                          wall_time_s=time.time() - t0, extra=extra,
                          tune_record=tune_record, episode_seed=episode_seed,
-                         n_episodes=len(episodes))
+                         n_episodes=len(episodes), data_identity=data_identity)
     release_checkpoints(chaining)
     print(json.dumps({"result": str(path),
                       **{k: metrics[k] for k in
