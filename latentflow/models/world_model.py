@@ -135,6 +135,46 @@ class WorldModelConfig:
     # still shape the latent, and E1/E2 still test whether the intervention block carries graph
     # structure. It changes a pre-registered equation, so it carries DEV-021.
     decode_rollout_eta: float = 0.0
+    # Vincent, 28 Dec 2026, on aligning with what published JEPAs do: "we strictly need them to
+    # make our paper strong for all means". The second of his three changes -- **freeze the
+    # encoder**. Default false, and at the default `loss` is bit-identical to the published
+    # objective, which `tests/test_encoder_frozen.py` asserts.
+    #
+    # **What freezing does to each term is not uniform, and the differences are the whole reason
+    # this is a flag rather than a line in a training script.** Measured, not reasoned about, in
+    # that test file:
+    #
+    #   * `vc_loss(z0)` goes **completely inert**. `z0` is then the output of parameters with
+    #     `requires_grad = False`, so the term is parameterless, carries no `grad_fn` and is not an
+    #     ancestor of anything trainable. **So a frozen encoder with `vc_gamma != 0` declares an
+    #     anti-collapse term it cannot apply**, and `__init__` refuses that pairing rather than
+    #     running it. Put at its sharpest (VERIFY, measured on #102): a frozen arm at
+    #     `vc_gamma = 1.0` and a frozen arm at `vc_gamma = 0.0` are **the same model**. Without the
+    #     refusal, `tab:hparams` would carry a coefficient for a term absent from the objective,
+    #     and the records would be indistinguishable from VICReg working.
+    #   * **Therefore the control for this arm is a TRAINABLE encoder at `vc_gamma = 0`, never the
+    #     full model.** Freezing and removing VICReg are not two changes here; freezing *is*
+    #     removing it, plus the rest. Comparing frozen against the shipped model would charge the
+    #     difference to freezing when half of it is the regulariser leaving the graph.
+    #   * `info_nce(z0, ...)` does **NOT** go inert, which is the asymmetry easiest to get wrong.
+    #     It builds `z_tilde` through `self.step`, so gradient still reaches `action_embed`,
+    #     `predictor` and `critic` identically under both partitions -- only the path back into
+    #     `encoder` is cut. It stays on, and it is then a predictor-side term.
+    #   * `decode_rollout_eta`'s term keeps its gradient path too, through the rollout into the
+    #     predictor, so it also stays on.
+    #   * `decode_online_eta` is refused. D-64 added it for one stated reason -- that it is the
+    #     decoder term **with** a gradient path into the representation, the online encoder rather
+    #     than the `@torch.no_grad` target. Freezing severs exactly that path, so the term would
+    #     survive with its reason void, training `D` alone like the term it was added to complement.
+    #   * The EMA still runs and is harmless, but `target_encoder` now tracks a constant, so
+    #     D-56's limb on the target's rank becomes a statement about the **initialisation** under
+    #     `random_frozen`, or about the warm-up's end state once a warm-up exists here. Any
+    #     `tab:collapse` cell from a frozen run carries that sentence.
+    #
+    # **And the claim this arm cannot support, said to Vincent before any run: a frozen encoder
+    # cannot collapse, so a working frozen arm is the published recipe working, not us solving
+    # collapse.** It is a baseline-grade control on our own objective, not a contribution.
+    encoder_frozen: bool = False
     # Vincent, 28 Dec 2026, the third of his published-JEPA changes: **supervise several rollout
     # steps**, not the end point alone. Weight on
     #
@@ -384,6 +424,24 @@ class WorldModel(nn.Module):
         c = self.cfg
         d = c.latent_dim
 
+        if c.encoder_frozen:
+            # Refused rather than run, because each of these would produce a record whose config
+            # names a term the run could not apply, and nothing downstream would disagree.
+            if c.vc_gamma != 0.0:
+                raise ValueError(
+                    f"encoder_frozen=True with vc_gamma={c.vc_gamma!r}: VICReg is taken on the "
+                    "encoder's own output, so freezing leaves it parameterless and out of the "
+                    "graph -- the term would be declared and never applied. Set vc_gamma=0.0. The "
+                    "control for a frozen arm is a TRAINABLE encoder at vc_gamma=0.0, not the "
+                    "shipped model.")
+            if c.decode_online_eta != 0.0:
+                raise ValueError(
+                    f"encoder_frozen=True with decode_online_eta={c.decode_online_eta!r}: D-64 "
+                    "added that term for one reason, that it reaches the representation through "
+                    "the ONLINE encoder. Freezing severs that path and leaves it training the "
+                    "decoder alone, which is what the existing decoder term already does. Set "
+                    "decode_online_eta=0.0.")
+
         if c.encoder == "conv":
             # `obs_dim` is the flat frame width, so the resolution follows from it and the channel
             # count rather than being a second place the 64 is written down.
@@ -396,6 +454,12 @@ class WorldModel(nn.Module):
         self.target_encoder = copy.deepcopy(self.encoder)
         for p in self.target_encoder.parameters():
             p.requires_grad_(False)
+
+        if c.encoder_frozen:
+            # After the deepcopy, so the EMA target starts from the same weights the online
+            # encoder is frozen at and `ema_update` is a no-op in value from the first step.
+            for p in self.encoder.parameters():
+                p.requires_grad_(False)
 
         self.action_embed = ActionEmbedding(c.action_sizes, c.action_embed_dim)
         pred_sizes = ([d + self.action_embed.out_dim]
@@ -422,6 +486,15 @@ class WorldModel(nn.Module):
         )
 
     # ---------------------------------------------------------------------------- basic pieces
+    @property
+    def encoder_is_frozen(self) -> bool:
+        """Whether NO encoder parameter can take gradient. Read off the parameters, not the flag.
+
+        Named like `baselines/dino_wm.py`'s property of the same name on purpose: the two arms are
+        compared, so the predicate behind the word "frozen" is one predicate.
+        """
+        return not any(p.requires_grad for p in self.encoder.parameters())
+
     def encode(self, obs: torch.Tensor) -> torch.Tensor:
         return self.encoder(obs)
 

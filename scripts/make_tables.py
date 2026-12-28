@@ -325,9 +325,18 @@ TAB_ROBUST = Table(
         Row("SIGReg-WM", "sigreg_wm"),
         Row("PLDM", "pldm"),
         Row("LatDiff", "latdiff"),
-        Row("DINO-WM", "dino_wm"),
+        Row("DINO-WM (random frozen)", "dino_wm"),
+        # D-83 reports BOTH readings of "frozen" as rows of their own, and PR #102 gave the second
+        # one a method so that `aggregate.py` keeps them in two cells. Until this row existed the
+        # register promised two and the table built one, so `dino_wm_warmup` wrote records no table
+        # read -- the config gap closed and the row gap left open is still half a promise.
+        Row("DINO-WM (pre-train, then freeze)", "dino_wm_warmup"),
     ),
-    notes=("Blocked on ESC-015: pixel Push-T is unsolvable at PushT-2's calibration.",),
+    notes=("Blocked on ESC-015: pixel Push-T is unsolvable at PushT-2's calibration.",
+           ("The two DINO-WM rows are the two readings of \"frozen\" (D-83). The warm-up arm has a "
+           "trainable encoder, a stop-gradient target and no anti-collapse term, so it can collapse "
+           "the features it then freezes; each run records the rank of those features at the freeze "
+            "point, and the caption carries it."),)
 )
 
 # The ablation table -- Abl, GRN-500. The paper has no `\label` for it yet, so the generated file

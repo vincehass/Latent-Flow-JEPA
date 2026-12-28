@@ -1248,6 +1248,30 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
 - Approved by: ORCHESTRATOR (2026-12-28), report 088. Vincent approved the frozen encoder as a
   method change at 01:08 UTC the same day; this entry rules only how the **baseline** reads.
 
+## DEV-027 — the encoder may be held still, and only against a trainable encoder at vc_gamma = 0
+
+- Item / experiment: our own objective, eq. (wmloss). The frozen arm of `tab:ablation`, and any
+  `tab:collapse` cell produced under it.
+- Appendix says: `tab:hparams` fixes a trained encoder with the variance-covariance term at
+  `vc_gamma`, and `app:model` writes the objective with every term reaching `f`.
+- We do instead, and why: `world_model.encoder_frozen`, **default false and bit-identical there**,
+  freezes `self.encoder` so only the predictor, the critic and the decoder train. Vincent adopted
+  the published-JEPA recipe on 2026-12-28 at 01:08 UTC, on the reasoning that published JEPAs are
+  never asked to invert a latent and are scored by a probe on frozen features of real inputs — the
+  half of this project that works (F-14).
+- Effect on any number or prediction: **none at the default**, and the flag appears nowhere in
+  `WorldModel.loss`, which a test asserts — freezing is `requires_grad_(False)` in `__init__` and
+  nothing else, so the arm is the same objective with the encoder held still rather than a second
+  objective. Under the flag: VICReg leaves the graph entirely and the arm is therefore **refused**
+  at any non-zero `vc_gamma` (D-84), `decode_online_eta` is refused, the EMA target tracks a
+  constant so D-56's limb reads the initialisation, and `tab:collapse` cells from a frozen run
+  carry that sentence. No floor, bar, seed set or prediction moves; no budget row moves until an
+  arm is actually queued.
+- **What this is not.** It is not DINO-WM (DEV-026), which also removes InfoNCE, the
+  variance-covariance term, the EMA target and reconstruction. Here exactly one variable changes:
+  whether the encoder receives gradient. And it is not a remedy for collapse — a frozen encoder
+  cannot collapse, so a frozen arm that works is the known recipe working.
+- Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 092.
 ## DEV-028 — several rollout steps may be supervised, and the data for it does not exist yet
 
 - Item / experiment: our own objective, eq. (wmloss). The multi-step arm of `tab:ablation`.
