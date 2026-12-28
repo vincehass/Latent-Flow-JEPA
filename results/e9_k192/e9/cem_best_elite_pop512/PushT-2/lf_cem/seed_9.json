@@ -1,0 +1,269 @@
+{
+  "config": {
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "elite_fraction": 0.1,
+      "execute": "best_elite",
+      "iterations": 5,
+      "name": "lf_cem",
+      "population": 512,
+      "smoothing": 0.1,
+      "variance_floor": 0.001
+    },
+    "planner": {
+      "log_reward_per_gene": false
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20,
+      "validation_episodes": 50,
+      "validation_seed": 54321
+    },
+    "results_root": "results",
+    "search_space": {
+      "method.elite_fraction": [
+        0.05,
+        0.1
+      ],
+      "method.iterations": [
+        5,
+        10
+      ]
+    },
+    "seed": 9,
+    "task": {
+      "goal_directed_fraction": 0.5,
+      "horizon": 16,
+      "n_pushers": 2,
+      "n_train_episodes": 5000,
+      "n_val_episodes": 1000,
+      "name": "pusht2",
+      "symmetric": true
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": null,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decode_online_eta": 0.0,
+      "decode_rollout_eta": 0.0,
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "info_k": 64,
+      "info_lambda": 0.1,
+      "info_sigma": 0.1,
+      "latent_reward": false,
+      "partition": true,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "predictor_norm": false,
+      "predictor_residual": false,
+      "variance_head": false,
+      "vc_gamma": 1.0,
+      "vc_std_target": 1.0
+    }
+  },
+  "config_hash": "9b677652fdf8",
+  "created": "2026-12-28T05:26:30+0200",
+  "device": "mps",
+  "experiment": "e9/cem_best_elite_pop512",
+  "extra": {
+    "cell": {
+      "cem_execution": "best_elite",
+      "counts_decided_by": "D-76 (BUILD), not app:tasks",
+      "episode_set": "mirror-symmetric (E9)",
+      "goal_band": [
+        0.13,
+        0.17
+      ],
+      "horizon": 16,
+      "n_pushers": 2,
+      "success_radius": 0.05
+    },
+    "device_report": {
+      "components": {
+        "world_model": "mps:0"
+      },
+      "cuda_available": false,
+      "mps_available": true,
+      "mujoco": "4.1.0",
+      "platform": "macOS-26.7.3-arm64-arm-64bit",
+      "torch": "2.15.0"
+    },
+    "episodes": {
+      "n": 100,
+      "noise": "observation only, sd 0.01 (D-40)",
+      "seed": 12345,
+      "set": "test"
+    },
+    "goal_conditioning": {
+      "decision": "D-72 (policy conditioned on the goal), D-73 (reward masked)",
+      "goal_dim": 2,
+      "goals_from": "the training split, row for row with the start observations",
+      "pool_rows": 4096,
+      "scored_slots": [
+        0,
+        1
+      ]
+    },
+    "phase2_curves": {},
+    "timing": {
+      "device": {
+        "components": {
+          "world_model": "mps:0"
+        },
+        "cuda_available": false,
+        "mps_available": true,
+        "mujoco": "4.1.0",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "torch": "2.15.0"
+      },
+      "iqr_s": 0.0004127712600165978,
+      "max_s": 0.15805045800516382,
+      "mean_s": 0.0416198790569324,
+      "median_s": 0.04123812500620261,
+      "min_s": 0.040419750002911314,
+      "n_calls": 1000,
+      "n_warmup": 10,
+      "q25_s": 0.041034021000086796,
+      "q75_s": 0.04144679226010339
+    },
+    "wm_history_tail": [
+      {
+        "decoder": 0.012368199415504932,
+        "end_point": 1.8499600887298584,
+        "grad_norm": 31.621665954589844,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 3.1632604598999023,
+        "lr": 4.626376824967725e-11,
+        "step": 19995,
+        "total": 2.3502490520477295,
+        "vc": 0.8042468428611755
+      },
+      {
+        "decoder": 0.012676568701863289,
+        "end_point": 1.9489779472351074,
+        "grad_norm": 38.46937942504883,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 3.056941032409668,
+        "lr": 2.960881223534904e-11,
+        "step": 19996,
+        "total": 2.459150552749634,
+        "vc": 0.8031901121139526
+      },
+      {
+        "decoder": 0.012994079850614071,
+        "end_point": 1.8886945247650146,
+        "grad_norm": 29.4113712310791,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 3.3047802448272705,
+        "lr": 1.6654957113449e-11,
+        "step": 19997,
+        "total": 2.3753738403320312,
+        "vc": 0.8041632175445557
+      },
+      {
+        "decoder": 0.0110032819211483,
+        "end_point": 1.9431161880493164,
+        "grad_norm": 27.94243621826172,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 3.1262097358703613,
+        "lr": 7.402203233697387e-12,
+        "step": 19998,
+        "total": 2.445399045944214,
+        "vc": 0.8039005994796753
+      },
+      {
+        "decoder": 0.010375365614891052,
+        "end_point": 1.8267343044281006,
+        "grad_norm": 51.354087829589844,
+        "info_ceiling": 4.1588830833596715,
+        "info_nce": 3.2178635597229004,
+        "lr": 1.8505508292410282e-12,
+        "step": 19999,
+        "total": 2.3181655406951904,
+        "vc": 0.8028421998023987
+      }
+    ]
+  },
+  "git_dirty": false,
+  "git_sha": "139c9e0b94e4187bbb776c189199227b44e3048a",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "lf_cem",
+  "metrics": {
+    "cem_best_elite_symmetry_distance": 0.7335487255941273,
+    "cem_execution_n_episodes": 1110,
+    "cem_mean_is_self_mirror_fraction": 0.0,
+    "cem_mean_symmetry_distance": 0.7935538523540373,
+    "eval_seconds": 4.847102165222168,
+    "fraction_block_moved": 0.85,
+    "goal_dim": 2.0,
+    "log_reward_per_gene": 0.0,
+    "mean_log_reward": -0.022413862214637634,
+    "mean_log_reward_noop": -0.022381178577997454,
+    "mean_reward": 0.9778424512601042,
+    "median_block_displacement": 0.004564560362036074,
+    "model_log_reward_sd": 0.0168602261852669,
+    "model_symmetry_gap_max": 0.10119087342172861,
+    "model_symmetry_gap_mean": 0.02190612214169505,
+    "model_symmetry_gap_rel": 1.299278070233568,
+    "n_episodes": 100,
+    "n_start_latents": 4096.0,
+    "n_train_examples": 5000,
+    "n_val_examples": 1000,
+    "phase2_seconds": 0.0005419254302978516,
+    "plan_seconds_iqr": 0.0004127712600165978,
+    "plan_seconds_median": 0.04123812500620261,
+    "success_rate": 0.0,
+    "success_rate_noop": 0.0,
+    "val_decoder_r2": 0.9908174998068446,
+    "val_decoder_r2_rollout": 0.8540626162897681,
+    "val_effective_rank": 8.314792067014551,
+    "val_latent_dim": 128,
+    "val_per_dim_std_max": 0.3616407811641693,
+    "val_per_dim_std_median": 0.2604130506515503,
+    "val_per_dim_std_min": 0.17191869020462036,
+    "val_target_effective_rank": 6.743398710940039,
+    "wm_steps": 20000,
+    "wm_train_seconds": 0.25673699378967285
+  },
+  "seed": 9,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "PushT-2",
+  "wall_time_s": 49.01220893859863
+}

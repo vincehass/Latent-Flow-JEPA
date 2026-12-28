@@ -267,6 +267,11 @@ data/grn500/
 data/maze2d/
 # generated PushT-2 episodes (M3.1, D-76): 6,000 episodes cost about 39 CPU-seconds to regenerate
 data/pusht2/
+# the same episodes regenerated with the best-of-192 searching expert (DEV-025, report 082 7).
+# A second data root rather than an overwrite, so `data/pusht2/` stays the corpus every
+# committed PushT-2 record was trained on; 40 minutes to regenerate, and no record is
+# evidence of a corpus it cannot name (report 085 4.2).
+data/pusht2_k192/
 # shared world-model checkpoints (M2.2, latentflow/utils/wm_cache.py). A checkpoint is not
 # evidence of anything -- the record is -- and one is tens of MB.
 data/wm_cache/

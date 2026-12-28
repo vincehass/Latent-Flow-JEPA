@@ -1,0 +1,53 @@
+{
+  "config": {
+    "counts_decided_by": "D-76 (BUILD), mirroring app:tasks's Maze2D-N counts",
+    "data_seed": 0,
+    "epsilon": 0.0,
+    "goal_directed_fraction": 0.5,
+    "horizon": 16,
+    "n_actions": 25,
+    "n_episodes": 6000,
+    "n_pushers": 2,
+    "n_shards": 1,
+    "n_train_episodes": 5000,
+    "n_val_episodes": 1000,
+    "observation_sigma": 0.01,
+    "shard": 0,
+    "task": "pusht2-2"
+  },
+  "config_hash": "91ce1ce980f3",
+  "created": "2026-12-28T03:34:05+0200",
+  "device": "cpu",
+  "experiment": "pusht2-data",
+  "extra": {
+    "shard_path": "data/pusht2_k192/n_2/shard_0.npz"
+  },
+  "git_dirty": false,
+  "git_sha": "139c9e0b94e4187bbb776c189199227b44e3048a",
+  "host": "MacBookPro",
+  "index_kind": "seed",
+  "method": "uniform+reference",
+  "metrics": {
+    "cpu_seconds_per_episode": 0.3861714235,
+    "cpu_seconds_total": 2317.028541,
+    "episodes": 6000.0,
+    "expert_best_of": 192.0,
+    "expert_search_epsilon": 0.35,
+    "fraction_block_moved": 0.769,
+    "mean_reward_of_the_data": 0.9868281099650148,
+    "median_block_displacement": 0.013400111371643824,
+    "median_quantisation_block_gap": 0.04434144383510085,
+    "n_goal_directed": 3011.0,
+    "peak_rss_mb": 217.53125,
+    "shard_bytes_on_disk": 684400.0,
+    "success_rate_goal_directed_continuous": 0.27997343075390235,
+    "success_rate_goal_directed_quantised": 0.6127532381268681,
+    "success_rate_of_the_data": 0.3075,
+    "wall_seconds_total": 2412.268056154251
+  },
+  "seed": 0,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "PushT-2-2",
+  "wall_time_s": 2412.268056154251
+}
