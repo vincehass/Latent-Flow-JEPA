@@ -304,6 +304,15 @@ class PushT2:
 
         The returned list is `[s_1, ..., s_T]` and **excludes the start state**, matching
         `rollout_states` on `WorldModel`: `o_0` is already stored and t = 0 is not a prediction.
+
+        **This is a second loop over `step` and that is deliberate -- do NOT fold it into
+        `rollout`.** The shape looks like #107's two copies of `encoder_is_frozen`, which were one
+        predicate written twice and were collapsed for exactly that reason, but here **the
+        contracts differ**: `rollout` returns **T+1 block poses including the start**, this returns
+        **T states excluding it**. A reader who unifies them has to change one caller's contract to
+        do it, and the quiet way to "fix" the mismatch is to drop or add a step at one end. What
+        makes that safe is the test rather than this comment -- `tests/test_o_steps_plumbing.py`
+        reds at 3 when a step is dropped -- but the comment is here so the refactor is not started.
         """
         plan = np.asarray(plan, dtype=float).reshape(-1, self.n_pushers, 2)
         cur = state

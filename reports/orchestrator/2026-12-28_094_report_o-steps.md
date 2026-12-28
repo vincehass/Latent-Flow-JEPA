@@ -49,6 +49,15 @@ shown by the **count** — T states for a T-step plan — and by `states[0]` equ
 `env.step(state, cont[0])`. The test carries that reasoning, because the next reader will reach for
 the pose comparison too.
 
+**VERIFY report 121 then answered the question without the fixture at all, which is the better
+instrument and is recorded here because mine was weaker.** Taking the block's xy as one sequence
+`[o_0, o_steps..., o_T]`: consecutive moves average **0.0196**; the gap between `o_T` and the last
+intermediate is **0.0169**, against **0.2458** under a shuffled control that pairs each `o_T` with
+another episode's last intermediate -- **14.5x** -- and the gap between `o_0` and the first
+intermediate is **0.0222**. Both end gaps sit at one step's motion, so the slice is right at **both**
+ends and the start is excluded. Measured on distances, so neither noise stream enters, and **the
+control is what gives 0.0169 a scale**: without it the number is small against nothing.
+
 ## 3. Checks
 
 14 tests. Six attempts to break it, each asserted to land: the step noise drawn from the episode
