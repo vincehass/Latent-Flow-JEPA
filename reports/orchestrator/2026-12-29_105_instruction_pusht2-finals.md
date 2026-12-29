@@ -115,6 +115,15 @@ their ratios happen to coincide.**
   10,000;
 - **planning** doubles because it is 20 calls an episode and the episode count goes 50 → 100.
 
+**THE SECOND LIMB IS FALSE (F-24, BUILD report 093 correction 1, reproduced at source).** `timing` in
+`configs/base.yaml:46-48` is `warmup_calls: 10, timed_calls: 1000`, and `n_calls` is **1000 at 50
+episodes and 1000 at 100** — planning is a **fixed benchmark of the planning call** and does not
+scale with episodes. "20 calls an episode" was `1000 ÷ 50`, **a denominator that was not that
+numerator's.** The per-seed model is `2 × phase 1 + 1 × benchmark`, so **§1's prediction of 549 ± 10
+was wrong and the measurement, 516.3 s, fell outside its own band**; `2 × 240.8 + 33.6 = 515.2`
+reaches it. **The factor was the error and the components were the fix** — the reverse of what the
+paragraph below claims, and the reason this stays printed rather than being deleted.
+
 Component-wise that is `2 × 241 + 2 × 34 = 548.8 s`, exactly 2× the 274.4 — **only because the budget
 ratio equals the episode ratio.** A task tuned at 15,000 steps would make the same sentence wrong by
 a quarter. **Never write this as "×2 for the finals"; write the two components.**

@@ -579,6 +579,32 @@ answer. Flagged for ORCHESTRATOR with this row.
 **Also blocked on Fir** either way (ESC-FIR-SSH): GRN-500 rollouts are CPU work and the 1,000-state
 Jacobian set is not something to run on the GPU allocation.
 
+## Instruction 105's PushT-2 ten-seed finals (BUILD report 093, PR #127)
+
+Measured on the requester's M1 at `device=cpu`, after instruction 104's bandwidth repair landed
+(`999ceea`). **The arms are priced separately and never from each other's components** — the row
+below is the reason that rule exists (F-23's neighbour; instruction 105 §4 carried PLDM's phase-1
+figure into SIGReg's row for an hour).
+
+| part | configurations / seeds | wall clock | the projection it replaces |
+|---|---|---|---|
+| attestation backfill and setup | — | 0.144 h | — |
+| `pldm`, ten finals | 10 seeds | **1.433 h** (median 516.31 s a seed) | ≈1.5 h |
+| `sigreg_wm`, the re-tune | **20** of a 24-point grid | **2.857 h** (median 424.0 s, range 419.6–629.4) | ≈2.9 h |
+| `sigreg_wm`, ten finals | 10 seeds | **1.846 h** (median 653.0 s a seed) | ≈2.4 h |
+| **total** | | **6.280 h** | **≈7.3 Mac-hours** (F-23's corrected figure) |
+
+**86 % of the projection, and every one of the three corrections went the cheaper way** — planning
+counted once rather than twice per seed, 20 configurations rather than the grid's 24, and a basis
+measured at the inert bandwidth that the repair was expected to raise and did not raise as much as
+the row assumed. The projection's own history is the useful part: it read **7.9 h** until F-23
+corrected the configuration count, and **8.6 h** before the double-counted phase-1 row came out, so
+the estimate converged on the measurement from above in three steps, each of them a qualifier being
+attached to a number rather than a better guess.
+
+**The re-tune's median is against a 337.5 s phase-1 basis, this arm's own figure, not PLDM's 241.**
+Quoting it against 241 would credit the arm's 96-second phase-1 gap to the bandwidth repair.
+
 ## Instruction 089's PushT-2 baseline sweeps (report 090, PR #114)
 
 Measured on the requester's M1, all three at `4bdc7f4` with `git_dirty=false`, all against
