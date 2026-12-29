@@ -47,7 +47,15 @@ ceiling any model could reach on this population. **Every correlation in §1 is 
 in the same table, never alone.** A model correlation of 0.3 against a ceiling of 0.35 and the same
 0.3 against a ceiling of 0.95 are opposite findings, and the number alone cannot tell them apart.
 
-This doubles the simulator cost of the measurement and it is not optional.
+This doubles the simulator cost of the measurement and it is not optional **on this task**.
+
+**And the scope is exactly this task, which is why §1 runs on GRN-500.** `rollout_plan` requires a
+random generator, so a plan's outcome there is a random variable. `PushTEnv.step` and its rollouts
+take **no** generator, and that task's noise is on the observation while the reward is read from
+the true state, so a plan's outcome on the pushing task is **deterministic and its ceiling is
+exactly 1**. If this measurement is ever extended there, the second pass is pointless and must be
+dropped rather than run; and no sentence of ours may imply that a correlation published on a
+deterministic task needed a ceiling.
 
 ## 3. Size, and what it costs
 
