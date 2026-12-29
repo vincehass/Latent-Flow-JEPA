@@ -29,9 +29,11 @@ from latentflow.utils.config import load_config
 from latentflow.utils.results import task_label
 from latentflow.utils.tuning import (
     DECODER_R2_FLOOR,
+    EPISODE_ATTESTATION,
     LATENT_RANK_FRACTION,
     PLANNER_SELECTION_METRIC,
     WORLD_MODEL_SELECTION_METRIC,
+    backfill_selection_keys,
     config_overrides,
     load_tuning_records,
     non_finite_records,
@@ -157,6 +159,36 @@ def main() -> None:
             f"array is not the protocol's selection: it rewards whichever configurations "
             f"finished. Wait for the array, or pass --allow-incomplete and say so in the report.")
 
+    # D-43's selection keys, read off each record's OWN attestation of its episode set where
+    # `record_selection_keys` did not write them (instruction 105). Nothing is written to disk and
+    # no number is computed here: `extra.episodes` already says `{"set": "validation", "seed":
+    # 54321, "n": 50}`, and the key is the same metric under the name a selector can trust.
+    #
+    # Why a rename at read time at all, rather than re-running the sweep to write it: PROTOCOL item
+    # 28, require the content and not the medium. The 28 PushT-2 planner records were scored on the
+    # validation episode set and say so; what they lack is a prefix that was added to their save
+    # path weeks after they ran. Re-running 1.5 Mac-hours to relabel a number the record already
+    # holds would also produce a SECOND sweep at a second commit, and D-86's tie-break spans
+    # 6.7e-04 across the grid -- so the replicate could order the configurations differently and
+    # there would be no principled way to say which sweep had tuned the method.
+    #
+    # It cannot open GRN-500's door, which is the refusal immediately below: that sweep carries no
+    # `success_rate` at any name, so there is nothing to rename and the message about tau still
+    # fires. `tests/test_selection_attestation.py` asserts exactly that.
+    pre_attested = sum(1 for r in records
+                       if PLANNER_SELECTION_METRIC in (r.get("metrics") or {}))
+    attested = backfill_selection_keys(records, int(cfg["protocol"]["validation_seed"]),
+                                       int(cfg["protocol"]["validation_episodes"]))
+    backfilled = sum(1 for r, why in attested
+                     if why is None and PLANNER_SELECTION_METRIC in r["metrics"]) - pre_attested
+    not_attested = [why for _, why in attested if why is not None]
+    if backfilled:
+        print(f"  {backfilled} of {len(records)} records carry no {PLANNER_SELECTION_METRIC!r} and "
+              f"attest extra.{EPISODE_ATTESTATION} = validation / seed "
+              f"{cfg['protocol']['validation_seed']} / {cfg['protocol']['validation_episodes']} "
+              f"episodes, so the metric is read from `success_rate` under that attestation "
+              f"(PROTOCOL item 28). The value is the record's own; nothing is written back.")
+
     # The rule travels with the records (ESC-008): a world-model sweep is selected on D-18's
     # phase-1 loss, lowest wins, and a planner sweep on the validation episode set's success rate,
     # HIGHEST wins, with mean final distance breaking the tie. Reading it back rather than
@@ -176,7 +208,12 @@ def main() -> None:
             f"closed on the method, not on the number). Do NOT select on the tie-break instead: "
             f"mean final distance is not the pre-registered primary metric, and a cell selected "
             f"on it would not be comparable with one selected on SR. Run the calibration, or get "
-            f"a ruling.")
+            f"a ruling."
+            + ("\n\nThe attestation route was tried and did not admit these records "
+               "(instruction 105): " + "; ".join(sorted(set(not_attested))[:3]) + "."
+               if not_attested else
+               "\n\nEvery record attests the validation episode set, so the absence is the "
+               "quantity itself and not its name: there is no `success_rate` here to rename."))
 
     # D-86, made operative (instruction 104 section 1). Resolved HERE, before the table below is
     # printed, because the printed order must be the order the selection actually uses, tie-break
