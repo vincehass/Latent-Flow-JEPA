@@ -1,0 +1,32 @@
+{
+  "chosen": {
+    "baseline.alpha": 26.2,
+    "baseline.beta": 15.5,
+    "baseline.delta": 0.75,
+    "baseline.explore_mix": 0.3,
+    "baseline.omega": 5.4,
+    "baseline.temperature": 0.05
+  },
+  "config_hash_of_winner": "d9cffccb95ad",
+  "expected_records": 20,
+  "experiment": "main3_tune",
+  "git_shas_in_sweep": [
+    "4bdc7f418e5895fe97366993a5c211e798d3b42b"
+  ],
+  "method": "pldm",
+  "metric": "val_episode_success_rate",
+  "n_records": 20,
+  "overrides": [
+    "baseline.alpha=26.2",
+    "baseline.beta=15.5",
+    "baseline.delta=0.75",
+    "baseline.explore_mix=0.3",
+    "baseline.omega=5.4",
+    "baseline.temperature=0.05"
+  ],
+  "selected_config_index": 4,
+  "selected_seed": 104,
+  "selected_value": 0.0,
+  "task": "pusht2",
+  "world_model_git_sha": "4bdc7f418e5895fe97366993a5c211e798d3b42b"
+}
