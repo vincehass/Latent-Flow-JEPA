@@ -66,10 +66,15 @@ configuration**, and compare **within seed and within budget**.
 ### 1.4 What this rule cannot be
 
 **It is not a clean pre-registration and must not be described as one.** Twelve records were in
-view when it was written. What stands in for cleanliness is that no threshold is taken from
-those records: the comparison is against a control run in the same sweep, and the one magnitude
-that appears (2×) is well under the 4.82 those records show, so it is a floor the existing data
-would clear rather than a line fitted to it. State that limitation wherever the rule is quoted.
+view when it was written. What stands in for cleanliness is stronger than the
+defence I first wrote, and it is VERIFY's correction: no threshold is taken from those records
+**and none of them could calibrate one either.** The 4.82 is a **budget** ratio at fixed η; a pass
+rule of this shape needs a **control** ratio at fixed budget, and no η = 0.0 record exists at a
+matched budget and configuration to supply one. The only within-budget contrast that does exist,
+η = 10 against η = 1, reads 3.20×, 0.10× and 0.12× at 10,000 steps and 1.14×, 0.33× and 0.12× at
+20,000 — an order of magnitude in both directions with no consistent sign. So a 2× bar might have
+been demanding rather than lenient, and my original defence had the direction of its own ignorance
+wrong. The rule commits to a direction and an interval and to nothing about size. State that limitation wherever the rule is quoted.
 
 ## 2. Stage A — 40,000 steps
 
@@ -102,7 +107,8 @@ unmeasured on matched hardware, which is a weaker paper for the sake of half an 
 **Cost, as components rather than a factor.** The 20,000-step runs measured 466.9, 496.8, 519.2,
 520.9, 522.3 and 528.6 s wall, median 520.1. Phase 1 dominates and the evaluation count is
 pinned (`eval_every = wm_steps // 10`, so ten evaluations at any budget), so 40,000 steps is
-expected near **1,000 s a run** and twelve runs near **3.3 Mac-hours**. Report the measured wall
+expected at **940-1,040 s a run** and twelve runs at **3.1-3.5 Mac-hours** (VERIFY's components,
+checked against `run.py:1186`). Report the measured wall
 per run; if it lands far from 1,000 s, say which component moved rather than reporting a ratio.
 
 **No cache hit is expected and none should be forced:** `TRAIN_KEY_FIELDS` carries `steps`, so a
@@ -117,6 +123,15 @@ not the term, is doing the work and the next doubling tells us whether that cont
 
 **If stage A fails and the control arm is flat, stage B is cancelled and that is the finding.**
 Spending 6.6 hours to watch a flat line twice is not a measurement.
+
+**Stage B's own criterion is fixed here, because the second limb would otherwise authorise a run
+whose pass rule does not yet exist** — which is what §1.2 objects to in its own first draft. After
+a stage A failure in which the control rose too, stage B passes on §1.3 unchanged: the same paired
+difference against the η = 0.0 control at 80,000 steps, positive at all three seeds, interval
+excluding zero. And **a stage B pass that follows a stage A failure is reported as a second test
+with the first test's failure stated in the same sentence**, never as the arm's result. Two tests
+at two budgets, one of which passed, is a different claim from one test that passed, and the
+difference is the reader's to see rather than ours to smooth over.
 
 ## 4. What to report
 
