@@ -131,8 +131,9 @@ a quarter. **Never write this as "×2 for the finals"; write the two components.
 **CORRECTED after merge (VERIFY report 139's addendum, reproduced by ORCHESTRATOR at three seeds):
 the re-tuning runs 20 configurations, not 24, so its row is ≈2.9 h and the total is ≈7.3 Mac-hours.**
 `configs/base.yaml:8` sets `protocol.tuning_configs: 20`, and `sample_configs` returns the whole grid
-only when `total <= n` (`latentflow/utils/tuning.py:411`), so a 24-point grid yields 20 draws —
-measured as n=20 at seeds 0, 42 and 1234.
+only when `total <= n` (`latentflow/utils/tuning.py:410`; `:411` is that branch's body), so a
+24-point grid yields 20 draws — measured as n=20 at the sweep's own seed,
+`sampler_seed('sigreg_wm', 'pusht2')` = 11322544955023364398, and at 0, 42 and 1234.
 
 **Why it was invisible, which is worth more than the half hour:** `8 × k` at *k*=3 comes to 24, which
 is exactly the grid size, **so the figure looked confirmed by its own arithmetic**; and the model
@@ -141,7 +142,8 @@ the old grid was 8 and 8 is under the cap.** It stops being true precisely when 
 and this is the first instruction to cross it. **A formula that is right while a cap is not binding.**
 
 **And the row described the wrong object.** The sweep is a **20-point sample of a 24-point grid, not
-the full factorial**: at its own seed the bandwidth spread is 7/7/6, so one value gets two fewer
+the full factorial**: at its own seed — derived from method and task, so determined rather than arbitrary — the bandwidth
+spread is 7/7/6, so one value gets two fewer
 weight-by-projection cells than the others. That is fine for the question §3 asks — all three values
 appear, and the point is whether the penalty can leave the plateau — and **not fine for anyone later
 comparing bandwidths at matched cells**, which "24 configurations" invites. F-23.
