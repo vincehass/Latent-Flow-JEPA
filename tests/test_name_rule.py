@@ -108,3 +108,32 @@ def test_the_register_that_carries_the_name_on_purpose_still_does(carriers: set[
         "docs/DEVIATIONS.md no longer carries the name in an approval line. He chose to leave what "
         "is there; removing it is a different decision and is his to make, not a cleanup."
     )
+
+
+def test_every_named_approval_carries_the_route_it_was_given_by():
+    """A name and a date are a form; the route is the evidence the approval happened.
+
+    `docs/DEVIATIONS.md`'s template offered `<Name> (date)` as a filled-in alternative, and
+    `_the_name()` above asserts that exactly this shape exists -- so a fabricated approval line is
+    not something the guard would have caught, it is **the shape the guard asks for**. On
+    2026-12-29 an entry was drafted ending `Approved by: <the requester's name> (2026-12-29)` for a
+    deviation the
+    requester had never seen; it was stopped before it reached the file, and no reading of the prose
+    would have found it.
+
+    The repair is not a check on the name. It is that **a real approval with no route is
+    indistinguishable from an invented one**, so every named approval must say HOW it was given: the
+    requester's own words quoted, the decision card and the option taken, or the instruction that
+    carried it. Nine of the register's eleven name-carrying lines already did; the two that did not
+    (DEV-027 and DEV-028) were genuine approvals, which is exactly the point.
+    """
+    text = (REPO / "docs" / "DEVIATIONS.md").read_text()
+    lines = [ln for ln in text.splitlines()
+             if re.match(r"^- Approved by: [A-Z][a-z]+ \(\d{4}-", ln)]
+    assert lines, "the register's named-approval shape has changed; rewrite this guard, do not delete it"
+    routeless = [ln for ln in lines
+                 if '"' not in ln and "card" not in ln.lower() and "instruction" not in ln.lower()]
+    assert not routeless, (
+        "a named approval line carries no route, so it cannot be told apart from a filled-in "
+        "template. Add the quoted words, the decision card and the option taken, or the "
+        "instruction that carried it:\n  " + "\n  ".join(routeless))

@@ -8,7 +8,10 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Appendix says:
 - We do instead, and why:
 - Effect on any number or prediction:
-- Approved by: ORCHESTRATOR (date) | Vincent (date)
+- Approved by: ORCHESTRATOR (date), <instruction/report that rules it> | <Name> (date, "their
+  own words" or the decision card and the option taken) -- a name alone is not an approval:
+  the line must carry the ROUTE by which it was given, so that a real approval is
+  distinguishable from a filled-in form. See D-87 and instruction 104 section 4.
 - Paper text to update:
 -->
 
@@ -1271,7 +1274,10 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   variance-covariance term, the EMA target and reconstruction. Here exactly one variable changes:
   whether the encoder receives gradient. And it is not a remedy for collapse — a frozen encoder
   cannot collapse, so a frozen arm that works is the known recipe working.
-- Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 092.
+- Approved by: Vincent (2026-12-28, 01:08 UTC, project chat: "we strictly need them to
+  make our paper strong"), on all three published-JEPA changes; implemented by
+  ORCHESTRATOR in report 092. **The route is recorded because a genuine approval with no
+  route is indistinguishable from an invented one** (instruction 104 section 4).
 ## DEV-028 — several rollout steps may be supervised, and the data for it does not exist yet
 
 - Item / experiment: our own objective, eq. (wmloss). The multi-step arm of `tab:ablation`.
@@ -1308,7 +1314,9 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
     observations **moves the random stream** and every later episode with it; the flag must either
     draw that noise from a generator of its own or be understood as producing a different corpus,
     which it does anyway since the arm requires regeneration.
-- Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 093.
+- Approved by: Vincent (2026-12-28, 01:08 UTC, project chat: "we strictly need them to
+  make our paper strong"), on all three published-JEPA changes; implemented by
+  ORCHESTRATOR in report 093. Route recorded for the same reason as DEV-027.
 
 ## DEV-029 — "20 uniformly sampled configurations" is above the grid for eight of thirteen methods
 
