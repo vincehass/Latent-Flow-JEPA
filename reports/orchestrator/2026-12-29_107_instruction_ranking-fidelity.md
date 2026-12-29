@@ -49,9 +49,23 @@ achievable rank correlation is below 1 and we do not know by how much.**
 So measure it — and the first version of this section got the arithmetic of it wrong in the
 direction that flattered us, so the corrected form is below with the error kept visible.
 
-Roll the same 32 candidates out under **three** independent execution seeds. Each pair of passes
-gives a Spearman between two independent true orderings; three passes give three pairs. Report
-**ρ_xx as the mean over those pairs, with its spread.**
+Roll the same 32 candidates out under **two** independent execution seeds, giving one pair of
+independent true orderings per episode. Report **ρ_xx aggregated over episodes exactly as §1
+aggregates ρ_obs**, with its bootstrap interval, **and print the number of passes beside it**,
+because a ρ_xx from two passes and one from three are not comparable figures.
+
+**Two, not the three this section first demanded, and the correction is VERIFY's against its own
+earlier advice.** Three passes were recommended when the sample was 32 candidates in one episode,
+where a single pair spans [−0.055, +0.588]. §1's pooling moved the sample to the episodes, and at
+150 episodes the regime is different: simulated at this instruction's shape over 300 worlds, two
+passes give an aggregated ρ_xx of 0.2862 with a 95 % width of **0.054** and three give 0.2861 with
+**0.039**. §4's categories separate at the scale of tenths, so **the third pass buys 0.015 of width
+for 4,800 rollouts** — half again the cost for precision already sufficient. **Compute ρ_obs
+against each of the two executions and average**, rather than against one arbitrarily chosen pass;
+that is most of what a third pass was for.
+
+A third pass is permitted if the laptop is otherwise idle and buys a little independence. It is not
+required, and **nothing §4 decides rests on it**.
 
 **The ceiling is √ρ_xx, not ρ_xx.** The model ranks *expected* outcomes and is compared against
 *one* execution, so noise enters one side only; the two-execution agreement has it on both. That is
@@ -69,12 +83,13 @@ Report, for every correlation: **ρ_obs, ρ_xx, √ρ_xx, and the ratio ρ_obs/�
 Print the raw two rather than the ratio alone, because the attenuation relation is exact for
 additive noise and only approximate for a rank correlation, and a reader must be able to redo it.
 
-**And three passes are a minimum, not a nicety.** At a true ρ_xx of 0.287 a single two-execution
-Spearman lands anywhere in [−0.055, +0.588] across worlds, and any Spearman at n = 32 carries a
-null sampling error of 0.18 — so a one-pair ceiling could be execution-seed luck rather than a
-property of the task, and the whole contrast this section exists for would rest on it.
+**What is not optional is that the ceiling is estimated over episodes rather than from one.** At a
+true ρ_xx of 0.287 a single episode's two-execution Spearman lands anywhere in [−0.055, +0.588],
+and any Spearman at n = 32 carries a null sampling error of 0.18, so a ceiling taken from one
+episode would be execution-seed luck rather than a property of the task — and the whole contrast
+this section exists for would rest on it.
 
-This triples the simulator cost of the measurement and it is not optional **on this task**.
+This doubles the simulator cost of the measurement and it is not optional **on this task**.
 
 **And the scope is exactly this task, which is why §1 runs on GRN-500.** `rollout_plan` requires a
 random generator, so a plan's outcome there is a random variable. `PushTEnv.step` and its rollouts
@@ -86,7 +101,7 @@ deterministic task needed a ceiling.
 
 ## 3. Size, and what it costs
 
-Three seeds, 50 evaluation episodes each, 32 candidates, executed three times: **14,400 true rollouts**.
+Three seeds, 50 evaluation episodes each, 32 candidates, executed twice: **9,600 true rollouts**.
 For scale, the oracle arm already performs tens of thousands of rollouts per episode, so this is
 small; report the measured wall rather than this sentence. Run it on **GRN-500 at the seeds that
 already carry LF-Shoot evaluation records**, so the episodes are the ones the existing control was
@@ -130,7 +145,7 @@ earlier today.
 
 Per seed: the three quantities of §1 as aggregates over episodes with their bootstrap intervals,
 the §2 ceiling aggregated the same way, the number of episodes, the measured wall,
-and the execution seeds used for the three independent passes, with the three pairwise ρ_xx values. Then the pooled figures with bootstrap
+and the execution seeds used, **the number of passes**, and ρ_obs against each execution as well as their average. Then the pooled figures with bootstrap
 intervals, and a plain statement of which of §4's three cases the result falls into.
 
 Flag rather than write: the register rows for this are ORCHESTRATOR's.
