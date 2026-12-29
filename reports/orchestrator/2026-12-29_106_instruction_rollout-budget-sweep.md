@@ -47,9 +47,25 @@ records, which is the thing D-89 forbids.**
 At each budget, run η ∈ {0.0, 1.0, 10.0} **at the same run seed and the same chosen
 configuration**, and compare **within seed and within budget**.
 
-- **Primary quantity: `val_decoder_r2_rollout`.** The arm passes stage A if, at 40,000 steps,
-  the η = 1.0 **or** the η = 10.0 record exceeds its own seed's η = 0.0 record at **all three**
-  seeds, and the median ratio across those three pairs is **at least 2×**.
+- **Primary quantity: `val_decoder_r2_rollout`, compared as a DIFFERENCE and never as a ratio.**
+  The arm passes stage A if, at 40,000 steps, the η = 1.0 **or** the η = 10.0 record exceeds its
+  own seed's η = 0.0 record at **all three** seeds.
+- **There is no magnitude threshold, and the ×2 this rule first asked for is withdrawn.** The
+  quantity takes values on both sides of zero: the only comparable η = 0.0 records at 20,000 steps
+  read **+0.0630 at seed 107 and −0.0496 at seed 119**, so a ratio against that control passes by
+  two hundredths at one seed and means nothing at the other — a control at zero auto-passes, a
+  slightly negative one auto-fails however large the gain, and a slightly positive one lets a
+  trivial gain clear the bar. **No magnitude could be set without calibrating it and nothing
+  available calibrates one** (§1.4), so the rule commits to a direction and claims no effect size.
+- **At three seeds the paired interval is NOT a second condition and must not be reported as one.**
+  Through this project's own bootstrap with the trimmed mean, three values are trimmed by
+  ⌊3 × 0.25⌋ = 0, so the interval's endpoints are the smallest and the largest of the three
+  differences: *positive at all three seeds* and *interval excludes zero* are **the same statement**,
+  at any effect size. Report it as the range of the three differences, carrying no information
+  beyond their signs. **The inferential weight sits on the ten-seed confirmation below**, where the
+  trim is two from each end and the interval is a real one.
+- **Three seeds support a direction, not an effect size.** If stage A passes, the confirmation is
+  ten seeds at the passing η, and no figure from three seeds appears in a table as an estimate.
 - **`val_effective_rank` and `val_decoder_r2` are reported and are not inferential here.** A
   rank rise is credited to the term **only** to the extent it exceeds the η = 0.0 control's rise
   at the same budget. This is VERIFY's objection written into the rule rather than answered in a
