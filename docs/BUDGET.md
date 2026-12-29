@@ -578,3 +578,44 @@ answer. Flagged for ORCHESTRATOR with this row.
 
 **Also blocked on Fir** either way (ESC-FIR-SSH): GRN-500 rollouts are CPU work and the 1,000-state
 Jacobian set is not something to run on the GPU allocation.
+
+## Instruction 089's PushT-2 baseline sweeps (report 090, PR #114)
+
+Measured on the requester's M1, all three at `4bdc7f4` with `git_dirty=false`, all against
+`data/pusht2` and never `data/pusht2_k192`.
+
+| sweep | configurations | wall clock |
+|---|---|---|
+| `world_model` (`--phase1-only`, the prerequisite) | 20 | 1.323 h |
+| `pldm` | 20 | 1.525 h |
+| `sigreg_wm` | 8 | 1.167 h |
+| **total** | 48 | **4.015 h** |
+
+That is **36.5 % of instruction 089's ~11 Mac-hour estimate**, which is where the estimate's error
+sits rather than the run's: the 11 hours counted a `mean` baseline that does not exist as a planner,
+twenty SIGReg-WM configurations against a grid that holds eight, and two baselines that were dropped.
+
+**Why this row exists.** Until now these figures lived only in BUILD's report 090 and in ESC-021's
+closed entry, and **nobody looking for what an experiment cost greps `ESCALATIONS.md`**. The close
+did not lose them, but it did bury them.
+
+Two notes for anyone recomputing from the table. The rounded parts sum to **4.015** against the
+**4.014** recorded when the sweeps ran, so a total recovered from three-decimal rows is good to
+±0.001 and neither figure should be corrected to the other.
+
+**Recomputing this row: anchor the query on the path, not on the method.** The natural selector
+returns **21** `pldm` records rather than 20 -- the extra is
+`results/_smoke/selkeys-smoke/PushT-2/pldm/seed_100.json`, same method, task and commit, with a seed
+inside the sweep's 100-119 range and differing only in experiment and directory. 48 is the sweep.
+Worse for anyone keying on the field instead: **that smoke record is the only one of the 49 carrying
+`val_episode_success_rate`**, so a query on that field finds the smoke record alone and nothing from
+the sweeps at all.
+
+**What the hours bought is not a selected configuration.** Success rate is identically 0.0 at **the 28
+configurations that record one**, counted on `success_rate` outside `_smoke` (D-88): the other 20 are
+phase-1 records and carry no success rate of any kind, which is what the `--phase1-only` label means.
+Selection runs on those 28, so the conclusion is unchanged -- the 4.015 h bought the ruling that the
+tie-break is `mean_log_reward` (D-86), and the cost is honestly attributed to the escalation it
+raised rather than to a tuned baseline. The presence count is stated beside the distinct-value count
+because **a distinct-value count over a field absent in part of the population reads as a claim about
+the whole population**.
