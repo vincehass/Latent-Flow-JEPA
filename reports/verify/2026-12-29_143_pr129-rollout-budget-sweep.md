@@ -102,3 +102,58 @@ D-91 is row 91 of `docs/DECISIONS.md` and `docs/PAPER_TODO.md` row 89 cites it; 
 row on this branch, so it does not collide with the two PRs now awaiting merge. Secrets scan with the
 stored pattern: clean. Draft gate against `origin/main`: clean. Figures recomputed in this container
 from the committed records.
+
+---
+
+## ADDENDUM, 29 Dec (VERIFY), the revision at `2611e72` — one required item landed everywhere except in the operative clause, and the two pass conditions are one condition
+
+### A. REQUIRED — §1.3 still carries the withdrawn 2×
+
+D-91's row, §1.4 and §3 all carry the new rule: a **difference and never a ratio**, with **no
+magnitude threshold at all**. **§1.3 does not.** Line 52 still reads *"…exceeds its own seed's η = 0.0
+record at **all three** seeds, and the median ratio across those three pairs is **at least 2×**"*, and
+§1.4 three paragraphs later says the rule "commits to a direction and an interval and to nothing about
+size".
+
+So the instruction contradicts its own register row, and **the stale sentence is the operative one** —
+§1.3 is the clause BUILD executes and the clause a pass or fail is declared against. This is the third
+instance today of a correction landing beside the claim rather than in it, after F-23's certifying
+clause and instruction 105 §5.1, and the first where the uncorrected copy is the one that will be
+acted on.
+
+### B. REQUIRED — at three seeds the paired interval is EXACTLY the direction clause, not a second condition
+
+Measured through the project's own `stratified_bootstrap_ci` with `statistic=iqm`, which over three
+values trims ⌊3 × 0.25⌋ = **0** from each end and is therefore the plain mean of three:
+
+| three paired differences | interval | excludes zero |
+|---|---|:--|
+| 0.060, 0.045, 0.080 | [+0.04500, +0.08000] | yes |
+| 0.060, 0.045, 0.002 | [+0.00200, +0.06000] | yes |
+| 0.060, 0.045, 0.0001 | [+0.00010, +0.06000] | yes |
+| 0.120, 0.100, 0.0005 | [+0.00050, +0.12000] | yes |
+| 0.100, 0.010, 0.002 | [+0.00200, +0.10000] | yes |
+| 0.060, 0.045, **−0.001** | [−0.00100, +0.06000] | **no** |
+
+**The endpoints are the smallest and the largest of the three values.** A percentile interval over
+three resampled points puts its 2.5th and 97.5th percentiles at the extremes, so *positive at all three
+seeds* implies *interval excludes zero*, and *one negative* implies *interval contains zero*, with no
+case in between at any effect size.
+
+So the rule's two conditions are **one condition stated twice**, and a pass reported as "positive at
+all three seeds **and** the interval excludes zero" claims a corroboration that cannot exist — the same
+fault as instruction 105 §9's no-op bootstrap, which this project corrected four hours ago. The fix is
+not to drop the interval but to say what it is: at three seeds it is the range of the three differences
+and carries no information beyond their signs, and **the inferential weight sits on the ten-seed
+confirmation §1.3 already requires before any number of this arm's reaches a table.** At ten seeds the
+IQM trims two from each end and the interval becomes a real one.
+
+### C. What landed correctly
+
+§1.4 is replaced with the budget-against-control distinction and the six within-budget contrasts, and
+it now says the defence had the direction of its own ignorance wrong — which is the sentence that stops
+the 2× being reinstated by someone reading 4.82 as a bound. §3 fixes stage B's criterion as §1.3
+unchanged at 80,000 steps and commits that a stage B pass after a stage A failure is reported as a
+second test with the first failure in the same sentence. D-91 carries the difference ruling, the
+straddling-zero reason and both control values (+0.0630, −0.0496) in the register row rather than only
+in the instruction. The cost is restated as components, 940–1,040 s a run and 3.1–3.5 Mac-hours.
