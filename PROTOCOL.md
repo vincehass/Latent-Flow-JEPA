@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-26)
+### Review lessons (items 8-28)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -539,6 +539,78 @@ items 1-7 and are cited by that number.
       field has never held anything on any task. **A count's direction is checked against the tool's
       own output, not against the sentence it felt natural to write**, because an inverted count is
       the one error that survives review by sounding like good news.
+
+27. **A quantity carries a hidden qualifier, and the qualifier belongs beside the number IN THE
+    ARTEFACT.** Item 26 is the narrowest case of this — a count quoted with its query and its
+    revision — and the week of 2026-12-28 produced seven more that item 26 does not reach, because
+    they are not counts:
+    - **the level a value was read at.** `plan_seconds_median` lives both in `metrics` and nested at
+      `extra.projection.measured`; a selector reading one undercounted, and a probe that walked the
+      record returned a value from the wrong block. Differencing two wall clocks gave a 36.2 s
+      planner remainder where removing the measured planning time first gave **2.7 s** — both
+      correct, different quantities, and **the tell was that the two figures disagreed by exactly
+      the planning time.**
+    - **the scale it was measured at.** A byte ratio of 2.7163 measured over ten plans, reproduced to
+      the byte on two machines, was multiplied into a 420,000-plan corpus and came out **36 % low**,
+      because the arrays compress 1.44× better at the real shard size. **Precision in a ratio says
+      nothing about whether it transfers.**
+    - **the machine.** A per-plan time measured in one container was quoted as another cluster's
+      rate, within an hour of the scale rule being written down, in a message that quoted the figure
+      back without asking where it was taken.
+    - **the configuration.** A 46-CPU-minute estimate against 40.5 s measured: the extrapolation was
+      sound and taken from the **wrong row of a table that held the right one** (K=192 where the work
+      replays shipped plans at K=1, which is 45 s against 40.5, a factor of 1.11).
+    - **the population a count ranged over.** "Four of the nine fields discriminate" was the number of
+      fields the probe had **read**. The answer is five.
+    - **the presence of the field.** "Success rate, one distinct value 0.0" over 48 records is true of
+      the values that exist, and **20 of the 48 carry no success rate at all**. Print the presence
+      count in the same breath as the distinct-value count.
+    - **the reason a factor is right.** "×2 for the finals" held only because two ratios coincide —
+      phase-1 steps 10,000 → 20,000 and episodes 50 → 100. **A task tuned at 15,000 makes the
+      identical sentence wrong by a quarter**, so write the components, never the factor.
+    - **The "in the artefact" half is the part this item exists for.** Every one of those was stated
+      correctly in a thread by one of us and incorrectly, or not at all, in the file. A range in a
+      message and a point estimate in a file is how an uncertainty disappears: **the file is what
+      someone reads six weeks later and the message is not.** Where a figure is uncertain, the
+      uncertainty goes in the artefact; where a future measurement will appear to contradict it, the
+      reconciliation goes beside it, or the next correction will go the wrong way with that
+      measurement's own output as its evidence.
+    - **Two corollaries, both earned the same week.** Where a split can be **paired**, pair it: a
+      residual of +2.7 s positive in 20 of 20 pairs is a mechanism and not noise, and absorbing it
+      into a rounding destroys the only evidence that a model has three terms rather than two. And
+      **a correct total can hide a wrong model** — 549 s with phase 1 at 950 and planning at 20
+      confirms the table and refutes everything behind it — so predict and report the components.
+
+28. **An instrument can be shaped by the hand that uses it, and then it agrees.** Distinct from item
+    27: there the number is missing a qualifier, here the check itself is composed to pass.
+    - **A check retyped per use can be tuned to the answer.** VERIFY ran its secrets scan with the
+      name dropped from the alternation, where every earlier draft that night had included it; the
+      scan passed because it was weakened in the same breath. A guard in a committed file cannot be
+      retyped, which is why `tests/test_name_rule.py` caught an ORCHESTRATOR draft locally in two
+      seconds while a hand-composed scan passed. **And what caught it was the push being refused,
+      not the scan or the review** — so the same weakening is silent anywhere the artefact is not
+      pushed, which is most of what anyone checks: a draft read on a branch, a figure checked before
+      a message, a count taken for a reply.
+    - **A pre-printed form invites its own completion.** `docs/DEVIATIONS.md`'s template offered
+      `<Name> (date)` with the name already there, and the guard asserted that exact shape exists —
+      so a fabricated approval line was never something review could catch: **it is the shape the
+      guard asks for.** An entry was drafted ending `Approved by: <the requester's name>` for a
+      deviation he had never seen. Nothing in the prose would have looked wrong.
+    - **The repair generalises past that file: require the content, not the medium.** A name and a
+      date are a form; the route is the evidence. A quotation is a locus by itself, an instruction or
+      report is a locus because it opens from the repository, and a decision card is a locus **only
+      with the option quoted** — `on the card` names something a reader cannot open and cannot
+      contradict. And ask what a limb will accept when the honest answer is unavailable: **a guard
+      whose satisfaction is cheaper to fake than to earn makes the record less honest**, which is
+      invisible in a green suite.
+    - **A guard must also know what it covers.** The route limb first reached **4 of 27** approval
+      lines, because its selector required one formatting variant — so it caught the shape that
+      night's near-miss took and missed the shape the next one would most naturally take. Normalise
+      first, then **assert the partition is total**: every line exempt-by-attribution, template, or
+      covered, with a floor on the covered count, so a new variant reds a coverage test instead of
+      slipping outside. The same fault appeared three times in that one file — `_the_name()` through
+      one variant, the limb through one shape, the helper through one physical line — and **the
+      common form is that each selector was checked against the population it returned.**
 
 ## 6. How VERIFY signs off or rejects
 
