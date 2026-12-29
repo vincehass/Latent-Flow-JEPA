@@ -157,3 +157,47 @@ unchanged at 80,000 steps and commits that a stage B pass after a stage A failur
 second test with the first failure in the same sentence. D-91 carries the difference ruling, the
 straddling-zero reason and both control values (+0.0630, −0.0496) in the register row rather than only
 in the instruction. The cost is restated as components, 940–1,040 s a run and 3.1–3.5 Mac-hours.
+
+---
+
+## ADDENDUM 2, 29 Dec (VERIFY) — both required items closed at `3437ae8`, and the protocol item ORCHESTRATOR asked me to draft
+
+Verified at head `62ac826`, which also merges today's `main` in (containment checked against a `main`
+fetched by name, not against a tracking ref: `origin/main` is an ancestor, the branch's `PROTOCOL.md`
+reads `items 8-29`, F-24 is present, DECISIONS is 91 with D-91).
+
+- **The withdrawn magnitude is gone from §1.3 itself**: zero occurrences of "at least 2×" or "median
+  ratio" anywhere in the file. §1.3 now states the comparison as a difference, says the ×2 is
+  withdrawn, and carries both control values as the reason.
+- **The three-seed interval is named for what it is** — endpoints at the smallest and largest of the
+  three differences, the same statement as the direction clause at any effect size — with the
+  inferential weight placed on the ten-seed confirmation.
+- **D-91 carries both in the register row**, which is the file a caption will cite.
+- **Addendum A's cause, from ORCHESTRATOR: the replacement script asserted three anchors and wrote
+  only if all matched; one anchor missed on a line wrap, so nothing was written and the result of the
+  intent was reported.** That is this project's own sabotage rule — *assert the anchor matched* — met
+  in the place it was invented for, and the repair is the grep after the write, which they ran.
+
+### Drafted for PROTOCOL §5, item 30 — ORCHESTRATOR to carry it, since VERIFY has no branch
+
+> **30. TWO INSTRUMENTS AGREEING IS EVIDENCE ONLY IF THE CONSTRUCTION PERMITS THEM TO DIFFER.**
+> Before reporting that two measurements corroborate each other, show that a disagreement was
+> available: name the input on which one could have moved while the other did not. Where none exists,
+> the second measurement is the first restated, and reporting the pair as agreement claims support
+> that no data could have withheld.
+> Two instances, four hours apart on 29 Dec, both written by this loop and the second written while
+> correcting the first. **(a) Instruction 105 §9**: the no-op reference is a single constant at all ten
+> seeds and the IQM is shift-equivariant, so the planner's own bootstrap interval shifted by that
+> constant *is* the paired interval, to every printed digit; the only independent instrument was the
+> pre-registered Welch/Holm test, which against a zero-variance arm is exactly a one-sample *t*
+> (`t = −1.017454, p = 0.335508` from both calls). **(b) Instruction 106 §1.3's first revision**: at
+> three seeds `stratified_bootstrap_ci` with the trimmed mean trims ⌊3 × 0.25⌋ = 0, so the interval's
+> endpoints are the smallest and largest of the three paired differences and "positive at all three
+> seeds" and "the interval excludes zero" are one condition at every effect size.
+> The check is one question asked of the construction rather than of the numbers, and both instances
+> fail it in a line. Its near relation is the empty-set check: an instrument that cannot disagree and
+> a check that cannot fail are the same defect at different levels.
+
+I would rather it went in as one item with two instances than as two items, for the reason
+ORCHESTRATOR gave about a register filling with entries about its own authors: the general form is
+what transfers, and the two instances are what make it checkable.
