@@ -242,6 +242,27 @@ _MACHINE_NAME_FIELDS = frozenset({"host"})
 _MDNS_SUFFIX = ".local"
 
 
+def machine_name() -> str:
+    """This machine's bare node label: `platform.node()` up to its first dot.
+
+    The guard above catches a fully-qualified `host` in a record. This is the other half, and the
+    half that matters on the machine the Mac-hour runs happen on: `platform.node()` there is
+    currently `dyn<NN>-<NN>.<domain>`, an address the institutional VPN assigns, so EVERY record
+    written behind that VPN carried a domain naming a site and could not be committed to a public
+    repository. A guard nothing can satisfy stops the work it was written to protect.
+
+    Truncating is not a weakening of the guard -- the guard still refuses any dotted `host`, from
+    this writer or any other -- and it keeps what the field is for: the node label still separates
+    `nid005003` from `fc30569` from this laptop, and the DOMAIN is the part that names a site.
+
+    Applied to every host, `.local` included, so `MacBook-Pro.local` becomes `MacBook-Pro`. The
+    exemption in the guard stays for the ten records already committed under the mDNS name, which
+    are not rewritten: a corpus that changed when a writer changed would make the records depend on
+    when they were read.
+    """
+    return platform.node().split(".", 1)[0]
+
+
 def _walk_strings(node: Any, trail: str = "") -> Iterator[tuple[str, str]]:
     """Every string anywhere in a record, **keys included**, with the path that reaches it.
 
@@ -343,7 +364,7 @@ def save_result(root: str | Path, experiment: str, task: str, method: str, seed:
         "git_sha": sha, "git_dirty": dirty, "device": device,
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
         "slurm_array_task_id": os.environ.get("SLURM_ARRAY_TASK_ID"),
-        "host": platform.node(), "wall_time_s": float(wall_time_s),
+        "host": machine_name(), "wall_time_s": float(wall_time_s),
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
     if extra:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from latentflow.utils.results import check_record, residual_secrets
+from latentflow.utils.results import check_record, machine_name, residual_secrets
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -212,3 +212,29 @@ def test_the_fqdn_limb_passes_the_whole_committed_corpus() -> None:
         if found:
             dirty[str(p.relative_to(ROOT))] = found
     assert dirty == {}, dirty
+
+
+def test_the_writer_emits_a_bare_node_label_on_this_machine(monkeypatch) -> None:
+    """The other half of the limb (instruction 105): nothing dotted is WRITTEN in the first place.
+
+    The limb catches a fully-qualified `host` in a record. On the machine every Mac-hour of this
+    project runs on, `platform.node()` is `dyn<NN>-<NN>.<domain>` whenever the institutional VPN is
+    up -- so the limb fired on every record the finals would write, and a guard nothing can satisfy
+    blocks the work it protects rather than protecting it.
+
+    `machine_name()` is asserted here against the real `platform.node()` AND against three
+    substitutes, because the real one depends on whether the VPN happens to be connected while the
+    suite runs: a test that only read the live value would pass vacuously off the VPN, which is
+    precisely when the writer could regress unnoticed.
+    """
+    import platform
+
+    assert "." not in machine_name(), machine_name()
+    assert machine_name() == platform.node().split(".", 1)[0]
+    for node, expected in (("dyn36-74.vpn.example.org", "dyn36-74"),
+                           ("MacBook-Pro.local", "MacBook-Pro"),
+                           ("nid005012", "nid005012")):
+        monkeypatch.setattr(platform, "node", lambda node=node: node)
+        assert machine_name() == expected, (node, machine_name())
+        # And what the writer would put in the record passes the limb it has to pass.
+        assert residual_secrets({"host": machine_name()}) == [], node

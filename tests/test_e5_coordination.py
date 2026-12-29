@@ -108,11 +108,10 @@ def test_a_short_sweep_writes_valid_records_and_aggregates_to_what_the_figure_re
     assert len(written) == 4
     for p in written:
         rec = json.loads(p.read_text())
-        # `git_dirty` for the same reason as everywhere else; the FQDN finding because `host` is
-        # `platform.node()` and this suite may run on a machine behind an institutional VPN
-        # (instruction 104 section 4). Neither is a property of the record this test writes.
-        problems = [c for c in check_record(rec)
-                    if "git_dirty" not in c and "fully-qualified domain name" not in c]
+        # `git_dirty` for the same reason as everywhere else. The FQDN filter is gone with
+        # instruction 105's writer fix: `host` is a bare node label now, so there is nothing here
+        # to excuse (`tests/test_record_secret_guard.py` asserts the writer directly).
+        problems = [c for c in check_record(rec) if "git_dirty" not in c]
         assert not problems, problems
         assert rec["task"] == "coordination" and rec["method"] == "lf_gfn_product"
 
