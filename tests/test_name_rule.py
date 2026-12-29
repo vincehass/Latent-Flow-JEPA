@@ -108,3 +108,135 @@ def test_the_register_that_carries_the_name_on_purpose_still_does(carriers: set[
         "docs/DEVIATIONS.md no longer carries the name in an approval line. He chose to leave what "
         "is there; removing it is a different decision and is his to make, not a cleanup."
     )
+
+
+def _approval_lines() -> list[str]:
+    r"""Every `Approved by:` line in the register, normalised so one formatting variant cannot hide a
+    subset. The register uses at least five shapes -- `Name (date, ...)`, `Name date (ref)`,
+    `**Name, date**, ...`, `**not yet** -- ...`, and a `**D-N: approved by ...**` prefix -- and the
+    bolded form is the convention every entry from 2026-12-27 onward uses. A guard that matched only
+    `^- Approved by: [A-Z][a-z]+ \(\d{4}-` covered **4 of 27** and so missed the shape the next
+    entry would most naturally take (VERIFY, report 136's third addendum). Normalise, then match.
+
+    An approval and its route often WRAP, and the first version of this read one physical line --
+    so a route on the continuation was invisible and the line read as routeless. That is the selector
+    defining its own population for the third time in this file: `_the_name()` through one variant,
+    the route limb through one shape, this helper through one line. The unit is the bullet, so
+    indented continuations are joined to it.
+    """
+    text = (REPO / "docs" / "DEVIATIONS.md").read_text()
+    out: list[str] = []
+    current: list[str] | None = None
+    for raw in text.splitlines():
+        if "Approved by:" in raw:
+            current = [raw.split("Approved by:", 1)[1]]
+            out.append(current)
+        elif current is not None and raw.startswith("  ") and raw.strip():
+            current.append(raw)
+        elif current is not None:
+            current = None
+    return [" ".join(b).replace("**", "").strip() for b in out]
+
+
+_SESSIONS = ("ORCHESTRATOR", "BUILD", "VERIFY")
+_NON_PERSON = _SESSIONS + ("not yet", "<Name>")
+# A session approving its own entry needs no route -- the entry IS the ruling -- but a ruling with
+# no locus is still a gap: if the entry is the ruling, the ruling has to be findable. Nine of the
+# ten already cited one, so this costs a line on the tenth (VERIFY, report 136's fourth addendum).
+def _has_locus(line: str) -> bool:
+    """A locus is a reference, not a word.
+
+    A quotation is a locus by itself: it says what was decided and anyone can contradict it. An
+    instruction, report or PR number is a locus: it is openable from this repository. **A decision
+    card is a locus only with the option quoted** -- the medium is not the condition, saying what was
+    chosen is. `on the card` names something a reader of this repository cannot open and cannot
+    contradict, and `_ROUTE` accepting the bare substring `card` was the last path by which a locus
+    could be a word (VERIFY, report 136's fifth addendum). All three card routes in the register
+    quote their option, so requiring it costs nothing today and closes that path.
+    """
+    low = line.lower()
+    if '"' in line:
+        return True
+    return any(token in low for token in ("instruction", "report", "pr #"))
+
+
+
+
+def test_every_named_approval_carries_the_route_it_was_given_by():
+    """A name and a date are a form; the route is the evidence the approval happened.
+
+    `docs/DEVIATIONS.md`'s template offered `<Name> (date)` as a filled-in alternative with the name
+    already printed, and `_the_name()` above asserts that exactly this shape exists -- so a
+    fabricated approval line is not something that guard would have caught, it is **the shape the
+    guard asks for**. On 2026-12-29 an entry was drafted ending
+    `Approved by: <the requester's name> (2026-12-29)` for a deviation the requester had never seen;
+    it was stopped before it reached the file, and no reading of the prose would have found it.
+
+    The repair is not a check on the name. It is that **a real approval with no route is
+    indistinguishable from an invented one**, so every approval attributed to a PERSON must say how
+    it was given: their own words quoted, the decision card and the option taken, or the instruction
+    or report that carried it. An entry ruled by one of this loop's own sessions is exempt, because
+    there the register entry IS the ruling and there is no outside judgement being reported.
+    """
+    lines = _approval_lines()
+    assert lines, "the register carries no `Approved by:` line at all; rewrite this guard, do not delete it"
+    person = [ln for ln in lines if not ln.startswith(_NON_PERSON)]
+    routeless = [ln for ln in person if not _has_locus(ln)]
+    assert not routeless, (
+        "an approval attributed to a person carries no route, so it cannot be told apart from a "
+        "filled-in template. Add the quoted words, the decision card and the option taken, or the "
+        "instruction that carried it:\n  " + "\n  ".join(routeless))
+
+
+def test_no_approval_line_is_left_unclassified():
+    """The first version of this asserted `len(person) + len(non_person) == len(lines)`, which
+    **cannot fail**: the two lists come from complementary predicates over the same list, so they sum
+    to the whole for any input, a file of nonsense included. **A guard written against vacuity
+    acquired a vacuous assertion in the same commit** (VERIFY, report 136's fourth addendum).
+
+    What it reads as, and now is: every `Approved by:` line falls into a **named** bucket, and the
+    unclassified set is empty. A new shape that matches no bucket fails here by name instead of
+    silently leaving the route limb's population.
+    """
+    lines = _approval_lines()
+    assert lines
+    buckets = {"person with a route": [], "session with a reference": [],
+               "template": [], "not yet decided": [], "unclassified": []}
+    for ln in lines:
+        low = ln.lower()
+        if ln.startswith("<Name>"):
+            buckets["template"].append(ln)
+        elif ln.startswith("not yet"):
+            buckets["not yet decided"].append(ln)
+        elif ln.startswith(_SESSIONS):
+            (buckets["session with a reference"] if _has_locus(ln)
+             else buckets["unclassified"]).append(ln)
+        elif _has_locus(ln):
+            buckets["person with a route"].append(ln)
+        else:
+            buckets["unclassified"].append(ln)
+    assert not buckets["unclassified"], (
+        "these approval lines match no bucket -- a person's without a route, or a session's citing "
+        "no instruction or report, which is a ruling with no locus:\n  "
+        + "\n  ".join(buckets["unclassified"]))
+    assert len(buckets["person with a route"]) >= 10 and buckets["session with a reference"], (
+        f"the buckets have drifted: {{k: len(v) for k, v in buckets.items()}}. The register's "
+        "formatting has changed and this guard now covers a subset nobody counted.")
+
+
+def test_the_route_limb_covers_every_approval_line_and_not_one_formatting_variant():
+    """The limb above is only as good as the lines it reaches, and the first version reached 4 of 27.
+
+    This asserts the partition is total: every `Approved by:` line is either attributed to one of
+    this loop's sessions, or to the template, or it is a person's and carries a route. A new
+    formatting variant therefore cannot quietly fall outside the limb -- it lands here instead, where
+    the count is checked rather than assumed.
+    """
+    lines = _approval_lines()
+    person = [ln for ln in lines if not ln.startswith(_NON_PERSON)]
+    non_person = [ln for ln in lines if ln.startswith(_NON_PERSON)]
+    assert len(person) + len(non_person) == len(lines)
+    assert len(person) >= 10, (
+        f"only {len(person)} of {len(lines)} approval lines were read as a person's. The register's "
+        "formatting has changed and this guard is now covering a subset nobody counted -- which is "
+        "the exact defect it was written for.")

@@ -8,7 +8,10 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
 - Appendix says:
 - We do instead, and why:
 - Effect on any number or prediction:
-- Approved by: ORCHESTRATOR (date) | Vincent (date)
+- Approved by: ORCHESTRATOR (date), <instruction/report that rules it> | <Name> (date, "their
+  own words" or the decision card and the option taken) -- a name alone is not an approval:
+  the line must carry the ROUTE by which it was given, so that a real approval is
+  distinguishable from a filled-in form. See D-87 and instruction 104 section 4.
 - Paper text to update:
 -->
 
@@ -852,7 +855,8 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   question (instruction 017 §3) is neither answered nor inherited by them. Any later cluster re-run
   of E9 should be expected to differ in low-order digits, and the paired Welch tests E9 feeds are
   computed within this set of runs, not across machines.
-- Approved by: **ORCHESTRATOR, 2026-12-27**, so E9's records may be read into `tab:twoagent` and into
+- Approved by: **ORCHESTRATOR, 2026-12-27**, report 067, so E9's records may be read into
+  `tab:twoagent` and into
   **P7's verdict**. Raised by BUILD, which stopped on it rather than running against a pending entry.
   Filed by BUILD before any result was used, per `prompts/BUILD.md` rule 6.
 
@@ -1271,7 +1275,10 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   variance-covariance term, the EMA target and reconstruction. Here exactly one variable changes:
   whether the encoder receives gradient. And it is not a remedy for collapse — a frozen encoder
   cannot collapse, so a frozen arm that works is the known recipe working.
-- Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 092.
+- Approved by: Vincent (2026-12-28, 01:08 UTC, project chat: "we strictly need them to
+  make our paper strong"), on all three published-JEPA changes; implemented by
+  ORCHESTRATOR in report 092. **The route is recorded because a genuine approval with no
+  route is indistinguishable from an invented one** (instruction 104 section 4).
 ## DEV-028 — several rollout steps may be supervised, and the data for it does not exist yet
 
 - Item / experiment: our own objective, eq. (wmloss). The multi-step arm of `tab:ablation`.
@@ -1308,7 +1315,9 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
     observations **moves the random stream** and every later episode with it; the flag must either
     draw that noise from a generator of its own or be understood as producing a different corpus,
     which it does anyway since the arm requires regeneration.
-- Approved by: Vincent (2026-12-28), implemented by ORCHESTRATOR in report 093.
+- Approved by: Vincent (2026-12-28, 01:08 UTC, project chat: "we strictly need them to
+  make our paper strong"), on all three published-JEPA changes; implemented by
+  ORCHESTRATOR in report 093. Route recorded for the same reason as DEV-027.
 
 ## DEV-029 — "20 uniformly sampled configurations" is above the grid for eight of thirteen methods
 
@@ -1448,3 +1457,35 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   still carries it**; walk the record. (VERIFY report 132.)
 - Approved by: ORCHESTRATOR (2026-12-28), report 101. Raised by BUILD, report 090; counts, tasks and
   the LUMI pairing corrected by VERIFY report 132.
+
+## DEV-031 — PushT-2 records one array it already computes, so the selection's estimand is checkable
+
+- **The deviation.** Instruction 058 §3 bars adding a field, flag or arm. This authorises exactly
+  one field: the per-episode `log_reward` array on PushT-2 evaluation records, written under
+  `extra.per_episode.log_reward`. Nothing else is added, and the authorisation does not extend to any
+  other task, quantity or record path.
+- **Why it is needed, and it is not convenience.** D-86 rules that PushT-2's selection tie-break is
+  `mean_log_reward`, maximised. D-44's distance/log-reward equivalence is **the mean of −d² against
+  the mean of d**, and those order differently whenever per-episode variance differs across
+  configurations — on GRN-500 that never mattered; here the sweep spans **6.73e-4** across twenty
+  configurations at one seed each, so it could decide the whole selection. **No committed PushT-2
+  record can answer which ordering holds, at any later date, without re-running:** `extra.episodes`
+  is four scalars (`n`, `noise`, `seed`, `set`) and there is no `per_episode` block at all.
+- **What changes and what does not.** `latentflow/eval/pusht2.py:328` already appends `log_reward`
+  for every episode and `:341` already returns it as an array; `:346`/`:351` reduce it with
+  `np.mean` and the array is discarded. **So this changes what is written and not what is computed,
+  and no measured quantity moves.** `latentflow/envs/pusht.py:389-391` is `-||Δ||²` exactly, so the
+  per-episode distance is `sqrt(-log_reward)` — recording this one array makes **both** estimands
+  derivable and is the reason no distance field is added.
+- **What it does not repair.** The 48 tuning records already written are untouched and cannot be
+  repaired, so **the squared-versus-unsquared question stays unanswerable for the tuning sweep and
+  becomes answerable for the ten-seed finals.** Any report citing this entry says both halves; the
+  tie-break's caveat in D-86 stands for the sweep that selected the configuration.
+- **Pass rule.** A PushT-2 record written after the change carries one value per episode, and
+  `mean_log_reward` recomputed from that array equals the recorded scalar to floating-point
+  tolerance. The existing corpus is unchanged.
+- Raised by: ORCHESTRATOR, instruction 104 §2, on the requester's instruction-098 report.
+- Approved by: ORCHESTRATOR (2026-12-29), instruction 104 §2. **Not put to the requester**, because
+  it adds no arm, changes no pre-registered quantity and moves no measured number — it records one
+  array that the evaluation already computes and throws away. If a reading of E-5 makes it his call,
+  it is an approval to obtain and not one to assume; nothing in this entry may be read as his.
