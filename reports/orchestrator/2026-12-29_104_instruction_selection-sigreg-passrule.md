@@ -122,7 +122,21 @@ answer instruction 089 §1 item 3.
 and 0.05" is met at λ = 1 by floats differing in the **seventh significant figure** — the rule is
 satisfied and the defect is untouched. So the bar is quantitative: at a **stated batch shape**, the
 statistic at std 1e-9 must differ from its value at unit scale **by at least an order of magnitude**,
-and the gradient on a collapsed latent must no longer be ~7,000× weaker than on a healthy one. The
+and the gradient on a collapsed latent must no longer be ~7,000× weaker than on a healthy one.
+
+**Why ten and not some other factor, measured rather than chosen** (VERIFY, report 136's addendum,
+at one fixed shape 512 × 128, std 1e-9 against unit scale): **the shipped bandwidth of 0.1 gives
+6.37× and the target of 1.0 gives 188×.** A ten-fold bar therefore sits between the two states it
+exists to separate, with an order of magnitude of margin on each side — it is neither unsatisfiable
+nor met by the defect. **A replacement for a rule that could not fail has to be shown capable of
+failing, and this one was**: 6.37× fails it.
+
+Two things that follow and should not be mis-stated. **Multiplying by N leaves both ratios
+unchanged**, N being common to both terms, **so the section's two defects really are independently
+testable** — which §3 asserts and nothing had measured until now. And the shipped statistic is **not
+flat at all scales**: 6.37× over that range is not 1×, and the interval where it is constant to nine
+digits is **std 1e-9 to 1e-3**. "Below the bandwidth" is the correct scope; do not write "constant
+everywhere". The
 gradient limb is the one with teeth; the value limb only counts with a magnitude attached.
 **A pass rule that any two distinct floats satisfy is not a pass rule** — and §1 of this same
 instruction sets the strictest condition of its kind while §3 set the weakest, which is worth

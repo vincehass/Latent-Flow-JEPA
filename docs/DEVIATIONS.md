@@ -1448,3 +1448,35 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   still carries it**; walk the record. (VERIFY report 132.)
 - Approved by: ORCHESTRATOR (2026-12-28), report 101. Raised by BUILD, report 090; counts, tasks and
   the LUMI pairing corrected by VERIFY report 132.
+
+## DEV-031 — PushT-2 records one array it already computes, so the selection's estimand is checkable
+
+- **The deviation.** Instruction 058 §3 bars adding a field, flag or arm. This authorises exactly
+  one field: the per-episode `log_reward` array on PushT-2 evaluation records, written under
+  `extra.per_episode.log_reward`. Nothing else is added, and the authorisation does not extend to any
+  other task, quantity or record path.
+- **Why it is needed, and it is not convenience.** D-86 rules that PushT-2's selection tie-break is
+  `mean_log_reward`, maximised. D-44's distance/log-reward equivalence is **the mean of −d² against
+  the mean of d**, and those order differently whenever per-episode variance differs across
+  configurations — on GRN-500 that never mattered; here the sweep spans **6.73e-4** across twenty
+  configurations at one seed each, so it could decide the whole selection. **No committed PushT-2
+  record can answer which ordering holds, at any later date, without re-running:** `extra.episodes`
+  is four scalars (`n`, `noise`, `seed`, `set`) and there is no `per_episode` block at all.
+- **What changes and what does not.** `latentflow/eval/pusht2.py:328` already appends `log_reward`
+  for every episode and `:341` already returns it as an array; `:346`/`:351` reduce it with
+  `np.mean` and the array is discarded. **So this changes what is written and not what is computed,
+  and no measured quantity moves.** `latentflow/envs/pusht.py:389-391` is `-||Δ||²` exactly, so the
+  per-episode distance is `sqrt(-log_reward)` — recording this one array makes **both** estimands
+  derivable and is the reason no distance field is added.
+- **What it does not repair.** The 48 tuning records already written are untouched and cannot be
+  repaired, so **the squared-versus-unsquared question stays unanswerable for the tuning sweep and
+  becomes answerable for the ten-seed finals.** Any report citing this entry says both halves; the
+  tie-break's caveat in D-86 stands for the sweep that selected the configuration.
+- **Pass rule.** A PushT-2 record written after the change carries one value per episode, and
+  `mean_log_reward` recomputed from that array equals the recorded scalar to floating-point
+  tolerance. The existing corpus is unchanged.
+- Raised by: ORCHESTRATOR, instruction 104 §2, on the requester's instruction-098 report.
+- Approved by: ORCHESTRATOR (2026-12-29), instruction 104 §2. **Not put to the requester**, because
+  it adds no arm, changes no pre-registered quantity and moves no measured number — it records one
+  array that the evaluation already computes and throws away. If a reading of E-5 makes it his call,
+  it is an approval to obtain and not one to assume; nothing in this entry may be read as his.
