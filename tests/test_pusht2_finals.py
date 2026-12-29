@@ -24,7 +24,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 EVAL_SEEDS = tuple(range(10))
-ARMS = ("pldm",)                       # sigreg_wm joins when its re-tuned sweep's finals land
+ARMS = ("pldm", "sigreg_wm")           # both arms of instruction 105
 FINALS = ROOT / "results/main3/PushT-2"
 SELECTIONS = ROOT / "results/main3_tune/PushT-2"
 

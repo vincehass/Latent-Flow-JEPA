@@ -172,27 +172,41 @@ def test_a_sweep_with_no_success_rate_at_all_still_refuses_and_still_names_tau()
 
 
 def test_the_whole_committed_pusht2_planner_corpus_is_admitted():
-    """All 28 of them, measured on the repository rather than on a fixture.
+    """All forty of them, measured on the repository rather than on a fixture.
 
     The fixtures above are hand-written copies of one record's shape, so they cannot show that the
-    OTHER 27 agree with it -- `extra.episodes` could have gained its `seed` field partway through
+    OTHER 39 agree with it -- `extra.episodes` could have gained its `seed` field partway through
     the sweep, or the SIGReg-WM arm could have been written by a different save path. The figure
     this asserts is the one instruction 105 depends on: every record the finals select from is
     admitted, and none is admitted for a reason other than its attestation.
     """
     cells = sorted((ROOT / "results/main3_tune/PushT-2").glob("*/"))
-    records, by_cell = [], {}
+    records, by_cell, by_arm = [], {}, {}
     for cell in cells:
         if cell.name == "world_model":
             continue                                  # a phase-1 sweep: no episodes to attest
         rs = [json.loads(p.read_text()) for p in sorted(cell.glob("seed_*.json"))]
         by_cell[cell.name] = len(rs)
+        by_arm[cell.name] = rs
         records.extend(rs)
-    assert by_cell == {"pldm": 20, "sigreg_wm": 8}, by_cell
-    assert all(PLANNER_SELECTION_METRIC not in r["metrics"] for r in records), by_cell
+    assert by_cell == {"pldm": 20, "sigreg_wm": 20}, by_cell
+
+    # The corpus has two vintages, and the backfill exists for exactly one of them. PLDM's twenty
+    # were written at 4bdc7f4, ten first-parent commits before a45368d introduced
+    # `record_selection_keys`, so the writer that names the key did not yet exist and none of them
+    # carries it. SIGReg-WM's twenty were re-drawn at aa03255, which has that writer, so all
+    # twenty carry it natively. Asserting the split -- rather than "none of them carries it" --
+    # is what keeps this test honest as the corpus ages: a third sweep run today joins the native
+    # side, and a test that demanded the absence would fail for the right code.
+    native = {c: sum(1 for r in rs if PLANNER_SELECTION_METRIC in r["metrics"])
+              for c, rs in by_arm.items()}
+    assert native == {"pldm": 0, "sigreg_wm": 20}, native
+
     out = backfill_selection_keys(records, 54321, 50)
     assert [why for _, why in out if why is not None] == []
     assert {r["metrics"][PLANNER_SELECTION_METRIC] for r, _ in out} == {0.0}
-    # And the quantity renamed is the record's own, not a constant that happens to match.
+    # And the quantity renamed is the record's own, not a constant that happens to match. This
+    # holds on both vintages at once: on the backfilled side because the rename copies it, and on
+    # the native side because the writer wrote the same number under both names.
     assert all(r["metrics"][PLANNER_SELECTION_METRIC] == r["metrics"]["success_rate"]
                for r, _ in out)
