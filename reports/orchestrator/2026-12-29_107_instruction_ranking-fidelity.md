@@ -41,13 +41,35 @@ and it is deliberate, because it makes the oracle achievable rather than an uppe
 consequence here is that **a candidate's true outcome is itself a random variable, so the
 achievable rank correlation is below 1 and we do not know by how much.**
 
-So measure it. Roll the same 32 candidates out a **second** time under an independent execution
-seed and report the Spearman correlation between the two independent true orderings. That is the
-ceiling any model could reach on this population. **Every correlation in §1 is reported beside it,
-in the same table, never alone.** A model correlation of 0.3 against a ceiling of 0.35 and the same
-0.3 against a ceiling of 0.95 are opposite findings, and the number alone cannot tell them apart.
+So measure it — and the first version of this section got the arithmetic of it wrong in the
+direction that flattered us, so the corrected form is below with the error kept visible.
 
-This doubles the simulator cost of the measurement and it is not optional **on this task**.
+Roll the same 32 candidates out under **three** independent execution seeds. Each pair of passes
+gives a Spearman between two independent true orderings; three passes give three pairs. Report
+**ρ_xx as the mean over those pairs, with its spread.**
+
+**The ceiling is √ρ_xx, not ρ_xx.** The model ranks *expected* outcomes and is compared against
+*one* execution, so noise enters one side only; the two-execution agreement has it on both. That is
+the classical attenuation relation, and VERIFY simulated it at exactly this shape — 32 candidates,
+Spearman, 4,000 worlds — where a **perfect** ranker scores 0.942, 0.828, 0.675, 0.522 and 0.343
+against ρ_xx of 0.895, 0.700, 0.468, 0.287 and 0.127, tracking √ρ_xx (0.946, 0.837, 0.684, 0.536,
+0.356) across the range.
+
+**So the example this section used to carry inverts.** I wrote that an observed 0.30 against a
+ceiling of 0.35 was a near-optimal ranker. At a measured ρ_xx of 0.35 the achievable value is about
+**0.59**, so an observed 0.30 is roughly **half** the available ordering, not 86 % of it. The error
+made our model look better than it is, which is the direction nobody audits.
+
+Report, for every correlation: **ρ_obs, ρ_xx, √ρ_xx, and the ratio ρ_obs/√ρ_xx bounded at 1.**
+Print the raw two rather than the ratio alone, because the attenuation relation is exact for
+additive noise and only approximate for a rank correlation, and a reader must be able to redo it.
+
+**And three passes are a minimum, not a nicety.** At a true ρ_xx of 0.287 a single two-execution
+Spearman lands anywhere in [−0.055, +0.588] across worlds, and any Spearman at n = 32 carries a
+null sampling error of 0.18 — so a one-pair ceiling could be execution-seed luck rather than a
+property of the task, and the whole contrast this section exists for would rest on it.
+
+This triples the simulator cost of the measurement and it is not optional **on this task**.
 
 **And the scope is exactly this task, which is why §1 runs on GRN-500.** `rollout_plan` requires a
 random generator, so a plan's outcome there is a random variable. `PushTEnv.step` and its rollouts
@@ -59,7 +81,7 @@ deterministic task needed a ceiling.
 
 ## 3. Size, and what it costs
 
-Three seeds, 50 evaluation episodes each, 32 candidates, executed twice: **9,600 true rollouts**.
+Three seeds, 50 evaluation episodes each, 32 candidates, executed three times: **14,400 true rollouts**.
 For scale, the oracle arm already performs tens of thousands of rollouts per episode, so this is
 small; report the measured wall rather than this sentence. Run it on **GRN-500 at the seeds that
 already carry LF-Shoot evaluation records**, so the episodes are the ones the existing control was
@@ -86,7 +108,7 @@ turns a measurement into an experiment.
 ## 5. What to report
 
 Per seed: the three quantities of §1, the §2 ceiling, the number of episodes, the measured wall,
-and the execution seeds used for the two independent passes. Then the pooled figures with bootstrap
+and the execution seeds used for the three independent passes, with the three pairwise ρ_xx values. Then the pooled figures with bootstrap
 intervals, and a plain statement of which of §4's three cases the result falls into.
 
 Flag rather than write: the register rows for this are ORCHESTRATOR's.
