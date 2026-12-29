@@ -177,7 +177,13 @@ def test_a_collapsed_latent_is_not_eligible():
 
 
 def test_the_rank_floor_is_a_tenth_of_the_latent_dimension():
-    """>= 13 at d = 128, and it scales with d rather than being a hard-coded 13."""
+    """**12.8** at d = 128 (D-92), and it scales with d rather than being hard-coded.
+
+    This docstring read ">= 13" until 2026-12-29 while the body below asserted that **12.9 is
+    eligible** at d = 128 -- which is only true under 12.8. So the test has been refuting its own
+    docstring, green, on every CI run since instruction 021. D-92 rules the fraction operative; the
+    body is unchanged because it was always right.
+    """
     assert latent_floor_violations(_record(0, 0.2, rank=12.7, dim=128))
     assert latent_floor_violations(_record(0, 0.2, rank=12.9, dim=128)) == []
     assert latent_floor_violations(_record(0, 0.2, rank=12.9, dim=256))     # floor is 25.6 here

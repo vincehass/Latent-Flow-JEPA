@@ -943,7 +943,7 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   ones dropped are precisely those that catch the failure mode this escalation is about.** There are
   **four**, each attributed to the row that rules it:
 
-  1. **Effective rank of `z_T` ≥ 0.1·d (≥ 13 at d = 128)** — D-53(b), first limb.
+  1. **Effective rank of `z_T` ≥ 0.1·d (**12.8** at d = 128, D-92)** — D-53(b), first limb.
   2. **Linear decoder gene-space R² of `D z_T` against `x_T` ≥ 0.5** — D-53(b), second limb.
   3. **`val_target_effective_rank` ≥ 0.1·d** — **D-56**, the same floor on the EMA target a
      configuration is scored against, because D-53(a)'s denominator *is* the target's variance, so a
@@ -1002,7 +1002,7 @@ in the encoder**, whose own rank has median 20.04.
 **The decision rule, fixed before the runs** (DEV-021's lesson: an early rule quoted wrongly is an
 early rule that has been loosened). Six runs: three arms — residual only, norm only, both — at
 configurations **107 and 119**. Each arm is judged on **the same D-53 floor as every other lever, all
-four limbs quoted from the rows that rule them**: effective rank of `z_T` ≥ 0.1·d, i.e. ≥ 13 at
+four limbs quoted from the rows that rule them**: effective rank of `z_T` ≥ 0.1·d, i.e. ≥ 12.8 at (D-92) 
 d = 128, **and** decoder gene-space R² ≥ 0.5 (both D-53(b)); `val_target_effective_rank` ≥ 0.1·d
 (D-56); and rollout gene-space R² **strictly above 0.3** (D-64, branch (b): "≤ 0.3 ⇒ not a pass").
 **No new floor is introduced and none of these is relaxed.** `latentflow/utils/tuning.py
