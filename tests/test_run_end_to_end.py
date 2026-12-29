@@ -70,15 +70,13 @@ def run_one(method: str, data_root: Path, results_root: Path, *extra: str) -> di
 def test_a_whole_run_writes_a_result_with_full_provenance(method, data_root, tmp_path):
     rec = run_one(method, data_root, tmp_path)
     assert all(f in rec for f in REQUIRED_FIELDS)
-    # Two findings are the TEST ENVIRONMENT's rather than the record's, and both are filtered.
-    # The tree is dirty in a test run, and a smoke result is allowed to be. And `host` is
-    # `platform.node()`, which on a machine behind an institutional VPN is a fully-qualified
-    # domain name -- flagged since instruction 104 section 4, correctly: such a record must not be
-    # committed, and a `tmp_path` record is not committed. Everything else stays exact, and the
-    # host limb has its own cases in `tests/test_record_secret_guard.py`, including one over the
-    # whole committed corpus. Filtered on the finding's own words, not on the field's name, so a
-    # future limb over `host` would still have to be looked at.
-    problems = [c for c in check_record(rec) if "fully-qualified domain name" not in c]
+    # One finding is the TEST ENVIRONMENT's rather than the record's: the tree is dirty in a test
+    # run, and a smoke result is allowed to be. The FQDN filter that stood here from instruction
+    # 104 section 4 until instruction 105 is GONE, and its removal is the assertion: `host` is now
+    # `machine_name()`, a bare node label, so a record written behind an institutional VPN is
+    # clean at the writer instead of being excused at the reader. If that writer regresses, this
+    # line reds -- which an excuse matched on the finding's wording could not do.
+    problems = check_record(rec)
     assert problems == ["git_dirty=true (not allowed for final runs)"] or problems == []
     m = rec["metrics"]
     for key in ("distance_mean", "log_reward_mean", "distance_ratio_to_start",

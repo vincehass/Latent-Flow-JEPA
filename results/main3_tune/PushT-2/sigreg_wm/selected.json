@@ -1,0 +1,26 @@
+{
+  "chosen": {
+    "baseline.bandwidth": 1.0,
+    "baseline.n_projections": 256,
+    "baseline.sigreg_weight": 0.1
+  },
+  "config_hash_of_winner": "e086960161dd",
+  "expected_records": 20,
+  "experiment": "main3_tune",
+  "git_shas_in_sweep": [
+    "aa03255b82313ea20b05e76cfe2faa5733a5f001"
+  ],
+  "method": "sigreg_wm",
+  "metric": "val_episode_success_rate",
+  "n_records": 20,
+  "overrides": [
+    "baseline.bandwidth=1.0",
+    "baseline.n_projections=256",
+    "baseline.sigreg_weight=0.1"
+  ],
+  "selected_config_index": 8,
+  "selected_seed": 108,
+  "selected_value": 0.0,
+  "task": "pusht2",
+  "world_model_git_sha": "aa03255b82313ea20b05e76cfe2faa5733a5f001"
+}

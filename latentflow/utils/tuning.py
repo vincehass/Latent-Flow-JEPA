@@ -37,17 +37,21 @@ from latentflow.utils.seed import tuning_seed
 
 __all__ = [
     "DECODER_R2_FLOOR",
+    "EPISODE_ATTESTATION",
     "LATENT_RANK_FRACTION",
     "PLANNER_SELECTION",
     "PLANNER_SELECTION_METRIC",
     "PLANNER_SELECTION_TIEBREAK",
     "SAMPLER_BASE_SEED",
     "SELECTION_METRIC",
+    "VALIDATION_EPISODE_SET",
     "WORLD_MODEL_SELECTION",
     "WORLD_MODEL_SELECTION_METRIC",
     "NoEligibleConfiguration",
     "SelectionRule",
     "apply_probe_overrides",
+    "attests_validation_episodes",
+    "backfill_selection_keys",
     "config_overrides",
     "grid_size",
     "latent_floor_violations",
@@ -328,6 +332,89 @@ def record_selection_keys(metrics: dict, extra: dict, tune_record: dict | None,
                         ("success_rate", PLANNER_SELECTION_METRIC)):
         if source in metrics:
             metrics[key] = metrics[source]
+
+
+# The block `scripts/run.py`'s episode path writes into every record it scores on episodes:
+# `{"n": ..., "seed": ..., "set": "validation"|"standard"|...}`. It is the record's own statement
+# of WHICH episode set produced its numbers, written by the run rather than by a selector, and it
+# predates `record_selection_keys` by several weeks -- which is why the 28 PushT-2 planner records
+# written before that function reached their save path carry the attestation and not the renamed
+# key.
+EPISODE_ATTESTATION = "episodes"
+VALIDATION_EPISODE_SET = "validation"
+
+
+def attests_validation_episodes(record: dict, validation_seed: int, n_episodes: int) -> str | None:
+    """`None` if the record itself says it was scored on the validation episode set, else why not.
+
+    The reason this exists rather than the name being required: PROTOCOL item 28 -- require the
+    CONTENT, not the medium. `PLANNER_SELECTION_METRIC`'s prefix is a medium. What the prefix
+    stands for is "these numbers came from `protocol.validation_seed`, not from `eval_seed`", and a
+    record that states that in `extra.episodes` has supplied the content under a different name.
+
+    Three conditions, and all three are the record's own words rather than an inference from which
+    code path wrote it -- a run's path is not in the record and a reader cannot check it:
+
+      * the set is named `validation`, so a test-set or mirror-symmetric record is not admitted;
+      * the seed is `protocol.validation_seed`, so a record scored on a validation set drawn at
+        some other seed is not pooled with one scored at 54321;
+      * the episode count is `protocol.validation_episodes`, so a half-sized set does not enter a
+        selection against full-sized ones.
+
+    This cannot admit GRN-500's refusal (the one the selector's message names tau for): that sweep
+    has no `success_rate` AT ALL, so there is nothing for the caller to rename, whatever this
+    function says. The two absences stay distinct, which is `record_selection_keys`'s whole point.
+    """
+    episodes = (record.get("extra") or {}).get(EPISODE_ATTESTATION)
+    if not isinstance(episodes, dict):
+        return f"no extra.{EPISODE_ATTESTATION} block, so the record does not say which episodes it scored"
+    got = episodes.get("set")
+    if got != VALIDATION_EPISODE_SET:
+        return f"extra.{EPISODE_ATTESTATION}.set is {got!r}, not {VALIDATION_EPISODE_SET!r}"
+    if episodes.get("seed") != int(validation_seed):
+        return (f"extra.{EPISODE_ATTESTATION}.seed is {episodes.get('seed')!r}, not the protocol's "
+                f"validation_seed {int(validation_seed)}")
+    if episodes.get("n") != int(n_episodes):
+        return (f"extra.{EPISODE_ATTESTATION}.n is {episodes.get('n')!r}, not the protocol's "
+                f"validation_episodes {int(n_episodes)}")
+    return None
+
+
+def backfill_selection_keys(records: Iterable[dict], validation_seed: int,
+                            n_episodes: int) -> list[tuple[dict, str | None]]:
+    """Write D-43's renamed keys IN MEMORY onto records that attest the validation episode set.
+
+    Returns one `(record, reason)` pair per record: `reason` is `None` where the rename was made
+    and a sentence where it was not. Nothing is written to disk -- the records on disk are the ones
+    the runs wrote, and a selector that edited them would make the corpus depend on who read it
+    last (`tests/test_selection_attestation.py` asserts the file is byte-identical afterwards).
+
+    Only a quantity the record already holds is renamed, by exactly the loop
+    `record_selection_keys` uses, so the number a selection sees is the number a run measured. A
+    record that already carries the renamed key is left alone and reported as renamed, because for
+    the caller the two are the same state.
+    """
+    out = []
+    for record in records:
+        metrics = record.setdefault("metrics", {})
+        if PLANNER_SELECTION_METRIC in metrics:
+            out.append((record, None))
+            continue
+        why = attests_validation_episodes(record, validation_seed, n_episodes)
+        if why is not None:
+            out.append((record, why))
+            continue
+        renamed = False
+        for source, key in ((PLANNER_SELECTION_TIEBREAK.removeprefix("val_episode_"),
+                             PLANNER_SELECTION_TIEBREAK),
+                            ("success_rate", PLANNER_SELECTION_METRIC)):
+            if source in metrics and key not in metrics:
+                metrics[key] = metrics[source]
+                renamed = renamed or key == PLANNER_SELECTION_METRIC
+        out.append((record, None if renamed else
+                    f"the record attests the validation episode set but holds no 'success_rate' "
+                    f"to rename into {PLANNER_SELECTION_METRIC!r}"))
+    return out
 
 
 def partition_by_latent_floor(records: Iterable[dict]) -> tuple[list[dict], list[tuple[dict, list[str]]]]:

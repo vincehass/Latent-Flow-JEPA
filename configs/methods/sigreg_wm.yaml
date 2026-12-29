@@ -62,14 +62,28 @@ search_space:
   # Sec. 4.3 / App. G Fig. 15: performance is "largely unaffected" by the number of projections.
   # The ablated values are not printed, so the grid brackets the stated default.
   baseline.n_projections: [256, 1024]
-  # ESC-022 / instruction 104 3. The paper states no bandwidth at all, so unlike the two ranges
-  # above this one cites nothing: it is BUILD's (D-5), and the report that adds it says so. It
-  # holds the value this module shipped with (0.1), the reference implementation's (1.0, i.e. no
-  # bandwidth in the weight function) and one above it, because 0.1 puts the statistic on a
-  # data-independent plateau and a grid that cannot leave that plateau cannot tell "the penalty
-  # does not prevent collapse" from "the penalty was not applied". The four previous
-  # configurations all sat on the plateau, which is why report 090 3's inference was withdrawn.
-  baseline.bandwidth: [0.1, 1.0, 2.0]
+  # ESC-022 / instruction 104 3, k chosen by instruction 105 3. The paper states no bandwidth at
+  # all, so unlike the two ranges above this one cites nothing: it is BUILD's (D-5), and the
+  # reports that set it say so. It holds the value this module shipped with (0.1), the reference
+  # implementation's (1.0, i.e. no bandwidth in the weight function) and ONE VALUE BETWEEN THEM,
+  # because 0.1 puts the statistic on a data-independent plateau and a grid that cannot leave that
+  # plateau cannot tell "the penalty does not prevent collapse" from "the penalty was not applied".
+  # The four previous configurations all sat on the plateau, which is why report 090 3's inference
+  # was withdrawn.
+  #
+  # **The third value was 2.0 when instruction 104 landed this line and is 0.3 now**, which
+  # instruction 105 3 asked for and this measurement supports (512 x 128, M = 256, collapsed std
+  # 1.217e-4, the ratio of the collapsed statistic to the statistic on a standard normal):
+  #
+  #     bandwidth  0.1     0.3      0.5      1.0      2.0
+  #     ratio      6.15x   31.61x   71.23x   174.27x  286.38x
+  #
+  # There is no sharp turn: the statistic's power rises monotonically across the whole range. So
+  # 0.3 is the only one of the two candidates that is INTERMEDIATE -- 2.0 is a second live point
+  # past 1.0, and a grid of 0.1/1.0/2.0 would hold two live values and nothing between the plateau
+  # and the first of them. Re-drawing the 20 configurations is the cost of the change, and report
+  # 093 prints the new draw.
+  baseline.bandwidth: [0.1, 0.3, 1.0]
 planner:
   # D-39 (ESC-006 answered, instruction 011). Equal treatment: on GRN-500 **every** method is
   # given the identical model reward, `log R_hat = -||D z_T - x*||^2 / G`. For this method the

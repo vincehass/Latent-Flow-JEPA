@@ -1,0 +1,441 @@
+{
+  "config": {
+    "baseline": {
+      "alpha": 26.2,
+      "beta": 15.5,
+      "delta": 0.75,
+      "explore_mix": 0.3,
+      "iterations": 4,
+      "n_samples": 500,
+      "omega": 5.4,
+      "sigma": 5.0,
+      "temperature": 0.05
+    },
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "execution": [
+        "S"
+      ],
+      "external": true,
+      "name": "pldm",
+      "source": "sobal2025pldm"
+    },
+    "planner": {
+      "log_reward_per_gene": false
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20,
+      "validation_episodes": 50,
+      "validation_seed": 54321
+    },
+    "results_root": "results",
+    "search_space": {
+      "baseline.alpha": [
+        2.2,
+        4.0,
+        26.2,
+        54.5
+      ],
+      "baseline.beta": [
+        0.5,
+        6.9,
+        12.0,
+        15.5
+      ],
+      "baseline.delta": [
+        0.1,
+        0.24,
+        0.75,
+        8.1
+      ],
+      "baseline.explore_mix": [
+        0.0,
+        0.1,
+        0.3
+      ],
+      "baseline.omega": [
+        0.0,
+        0.58,
+        5.4
+      ],
+      "baseline.temperature": [
+        0.0025,
+        0.005,
+        0.05,
+        0.5
+      ]
+    },
+    "seed": 8,
+    "task": {
+      "goal_directed_fraction": 0.5,
+      "horizon": 16,
+      "n_pushers": 2,
+      "n_train_episodes": 5000,
+      "n_val_episodes": 1000,
+      "name": "pusht2",
+      "symmetric": false
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": null,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decode_online_eta": 0.0,
+      "decode_rollout_eta": 0.0,
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "encoder_frozen": false,
+      "info_lambda": 0.0,
+      "info_sigma": 0.1,
+      "latent_reward": false,
+      "multistep_eta": 0.0,
+      "partition": true,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "predictor_norm": false,
+      "predictor_residual": false,
+      "variance_head": false,
+      "vc_gamma": 0.0,
+      "vc_std_target": 1.0
+    },
+    "world_model_inherits": [
+      "decoder_weight_eta"
+    ]
+  },
+  "config_hash": "11d10f36a465",
+  "created": "2026-12-29T10:21:49+0200",
+  "device": "mps",
+  "experiment": "main3",
+  "extra": {
+    "cell": {
+      "cem_execution": null,
+      "counts_decided_by": "D-76 (BUILD), not app:tasks",
+      "episode_set": "standard",
+      "goal_band": [
+        0.13,
+        0.17
+      ],
+      "horizon": 16,
+      "n_pushers": 2,
+      "success_radius": 0.05
+    },
+    "data_provenance": {
+      "train": {
+        "carries_o_steps": false,
+        "max_examples": 5000,
+        "n_examples": 5000,
+        "n_pushers": 2,
+        "n_shards": 1,
+        "shard_names": [
+          "shard_0.npz"
+        ],
+        "shard_sha256": [
+          "30ab066ad221546e203d6bfb135cce7701dfd549e0623e15e910eec4272e104b"
+        ]
+      },
+      "validation": {
+        "carries_o_steps": false,
+        "max_examples": null,
+        "n_examples": 1000,
+        "n_pushers": 2,
+        "n_shards": 1,
+        "shard_names": [
+          "shard_0.npz"
+        ],
+        "shard_sha256": [
+          "30ab066ad221546e203d6bfb135cce7701dfd549e0623e15e910eec4272e104b"
+        ]
+      }
+    },
+    "data_root": "$HOME/Documents/AIML/Thesis/repos/Latent-Flow-JEPA/data/pusht2",
+    "device_report": {
+      "components": {
+        "world_model": "mps:0"
+      },
+      "cuda_available": false,
+      "mps_available": true,
+      "mujoco": "4.1.0",
+      "platform": "macOS-26.7.3-arm64-arm-64bit",
+      "torch": "2.15.0"
+    },
+    "episodes": {
+      "n": 100,
+      "noise": "observation only, sd 0.01 (D-40)",
+      "seed": 12345,
+      "set": "test"
+    },
+    "goal_conditioning": {
+      "decision": "D-72 (policy conditioned on the goal), D-73 (reward masked)",
+      "goal_dim": 2,
+      "goals_from": "the training split, row for row with the start observations",
+      "pool_rows": 4096,
+      "scored_slots": [
+        0,
+        1
+      ]
+    },
+    "per_episode": {
+      "log_reward": [
+        -0.02840272976862028,
+        -0.01916568141279101,
+        -0.028379599425489163,
+        -0.015101661306499982,
+        -0.020225992724095355,
+        -0.019438347048430234,
+        -0.01848093610870441,
+        -0.028098169428463417,
+        -0.01696058060073065,
+        -0.023607495163268585,
+        -0.027045304736774925,
+        -0.019617892654084874,
+        -0.028203459023658485,
+        -0.028609874684325385,
+        -0.02268896092211366,
+        -0.023917190821774154,
+        -0.019910131315591682,
+        -0.025040101160418923,
+        -0.025430175529400204,
+        -0.021888117852569403,
+        -0.017415635550015476,
+        -0.020313599672076868,
+        -0.01791895015508293,
+        -0.018313553656324828,
+        -0.017507640010713078,
+        -0.017785868045569593,
+        -0.021367544266112662,
+        -0.01861266243172524,
+        -0.024343943431769703,
+        -0.01693234426773997,
+        -0.01721496107160994,
+        -0.022419477318483542,
+        -0.017354369639272935,
+        -0.02016496735493673,
+        -0.016830605408261458,
+        -0.018062747438545475,
+        -0.019806160470256816,
+        -0.024602747486432625,
+        -0.01784589945714198,
+        -0.026060833860443337,
+        -0.02063828260462037,
+        -0.01818059540641325,
+        -0.01886778953118823,
+        -0.02566177590406087,
+        -0.02117632699676172,
+        -0.020047012665154677,
+        -0.025216179847385292,
+        -0.027382586251380327,
+        -0.023465319186835528,
+        -0.02157285351070714,
+        -0.028754052320480727,
+        -0.0257807169905333,
+        -0.015397191914684714,
+        -0.018362849435416433,
+        -0.025511122255940273,
+        -0.01767383795851319,
+        -0.014177013229071039,
+        -0.018298981731714327,
+        -0.018389610912289807,
+        -0.0221744713372296,
+        -0.026323832867147047,
+        -0.01930977928657008,
+        -0.021211036825557864,
+        -0.022703692229003446,
+        -0.028024591703193096,
+        -0.023540551820341683,
+        -0.020603410680007938,
+        -0.017126444579284434,
+        -0.020901878191748907,
+        -0.027640444118586315,
+        -0.02004501301345126,
+        -0.01898602715892042,
+        -0.02025396435355926,
+        -0.025520547296088422,
+        -0.02198008523870636,
+        -0.016602689016637234,
+        -0.02694096003405803,
+        -0.023336078729891956,
+        -0.028831850423179338,
+        -0.026599648514341302,
+        -0.028697900597481795,
+        -0.027823095551825237,
+        -0.02954014901001274,
+        -0.01982401139401352,
+        -0.023148485145441138,
+        -0.017893838122834085,
+        -0.017907449330379493,
+        -0.02114822135323897,
+        -0.027094286998253368,
+        -0.01838010576449932,
+        -0.023702124748678065,
+        -0.02876920504016395,
+        -0.02992381110645516,
+        -0.02696646198108705,
+        -0.01933543824624932,
+        -0.025880779731920642,
+        -0.024720591098796423,
+        -0.01902528140431606,
+        -0.018618219440544783,
+        -0.021433275606726414
+      ]
+    },
+    "phase2_curves": {},
+    "timing": {
+      "device": {
+        "components": {
+          "world_model": "mps:0"
+        },
+        "cuda_available": false,
+        "mps_available": true,
+        "mujoco": "4.1.0",
+        "platform": "macOS-26.7.3-arm64-arm-64bit",
+        "torch": "2.15.0"
+      },
+      "iqr_s": 0.0005689787576557137,
+      "max_s": 0.048438249999890104,
+      "mean_s": 0.034659626507957,
+      "median_s": 0.033966292001423426,
+      "min_s": 0.03260825001052581,
+      "n_calls": 1000,
+      "n_warmup": 10,
+      "q25_s": 0.03368964624678483,
+      "q75_s": 0.034258625004440546
+    },
+    "wm_history_tail": [
+      {
+        "cov": 0.15502072870731354,
+        "decoder": 1.1418147087097168,
+        "end_point": 0.17502187192440033,
+        "grad_norm": 11.039533615112305,
+        "idm": 0.002496376633644104,
+        "lr": 4.626376824967725e-11,
+        "step": 19995,
+        "time_sim": 1.596837043762207,
+        "total": 20.902212142944336,
+        "var": 0.6095971465110779
+      },
+      {
+        "cov": 0.14678046107292175,
+        "decoder": 1.1281852722167969,
+        "end_point": 0.1913064569234848,
+        "grad_norm": 10.495316505432129,
+        "idm": 0.0028167462442070246,
+        "lr": 2.960881223534904e-11,
+        "step": 19996,
+        "time_sim": 1.5408270359039307,
+        "total": 21.095853805541992,
+        "var": 0.6232989430427551
+      },
+      {
+        "cov": 0.12942443788051605,
+        "decoder": 1.1116694211959839,
+        "end_point": 0.18700167536735535,
+        "grad_norm": 6.721726417541504,
+        "idm": 0.002979827579110861,
+        "lr": 1.6654957113449e-11,
+        "step": 19997,
+        "time_sim": 1.5127086639404297,
+        "total": 20.944961547851562,
+        "var": 0.6293736100196838
+      },
+      {
+        "cov": 0.1188783347606659,
+        "decoder": 1.1390221118927002,
+        "end_point": 0.17986583709716797,
+        "grad_norm": 7.868736267089844,
+        "idm": 0.0029171877540647984,
+        "lr": 7.402203233697387e-12,
+        "step": 19998,
+        "time_sim": 1.4626044034957886,
+        "total": 21.010955810546875,
+        "var": 0.6388071179389954
+      },
+      {
+        "cov": 0.14274775981903076,
+        "decoder": 1.1364994049072266,
+        "end_point": 0.1763634830713272,
+        "grad_norm": 7.314672470092773,
+        "idm": 0.002771648345515132,
+        "lr": 1.8505508292410282e-12,
+        "step": 19999,
+        "time_sim": 1.541648507118225,
+        "total": 20.94007682800293,
+        "var": 0.6199778914451599
+      }
+    ]
+  },
+  "git_dirty": false,
+  "git_sha": "c11d7629ed5eabc44c4e69c01d99975281e37ca6",
+  "host": "dyn36-74",
+  "index_kind": "seed",
+  "method": "pldm",
+  "metrics": {
+    "eval_seconds": 4.050329923629761,
+    "fraction_block_moved": 0.58,
+    "goal_dim": 2.0,
+    "log_reward_per_gene": 0.0,
+    "mean_log_reward": -0.022041307404238927,
+    "mean_log_reward_noop": -0.02199783283380252,
+    "mean_reward": 0.9782078300472108,
+    "median_block_displacement": 0.0008708119055760122,
+    "n_episodes": 100,
+    "n_start_latents": 4096.0,
+    "n_train_examples": 5000,
+    "n_val_examples": 1000,
+    "phase2_seconds": 0.0006017684936523438,
+    "phase2_steps": 0.0,
+    "plan_seconds_iqr": 0.0005689787576557137,
+    "plan_seconds_median": 0.033966292001423426,
+    "success_rate": 0.0,
+    "success_rate_noop": 0.0,
+    "val_decoder_r2": 0.19485494560754313,
+    "val_decoder_r2_rollout": -5.492656107910564,
+    "val_effective_rank": 49.19752829218993,
+    "val_latent_dim": 128,
+    "val_per_dim_std_max": 0.22559718787670135,
+    "val_per_dim_std_median": 0.18611657619476318,
+    "val_per_dim_std_min": 0.14892761409282684,
+    "val_source_effective_rank": 3.6187092940393786,
+    "val_target_effective_rank": 5.048553524111295,
+    "wm_steps": 20000,
+    "wm_train_seconds": 477.95578479766846
+  },
+  "seed": 8,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "PushT-2",
+  "wall_time_s": 517.4114692211151
+}
