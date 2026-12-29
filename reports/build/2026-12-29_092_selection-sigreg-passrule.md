@@ -284,6 +284,14 @@ the total does not give: **1,472 committed records carry a `git_sha` and 10 of t
 at all**, which is exactly the 1,472 − 1,462 gap — so the census's population is "records with a
 host", and the ten absent ones are a bucket rather than a value. **The totals agreeing while the
 distinct counts did not is what located it**; nothing in §4's argument rests on the figure.
+**And the cause of 121 is NOT established** (VERIFY, report 139's addendum, correcting the sentences
+above): the ten absent records explain 1,472 against 1,462, and ten was never the number in dispute
+— **two was.** Over all 1,472 records, `get("host", "")` gives **120** distinct and
+`str(get("host"))` gives **120**, and no record carries `host` as an explicit null, so neither
+obvious slip reaches 121. The selector was not recovered. What is established is only that `host`
+occurs at no other level and that the obvious slips give 120, **so whatever it was, it was not the
+field's structure.** A reader meeting a correction and an explanation in one paragraph takes the
+second as the cause of the first, and here the arithmetic does not connect them.
 
 So the heuristic's only false-positive class is the only class the corpus holds, and a limb without
 the exemption would have flagged the corpus on the day it landed. The pass rule's fourth limb — the
