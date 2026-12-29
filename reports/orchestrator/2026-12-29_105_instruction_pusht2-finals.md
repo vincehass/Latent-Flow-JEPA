@@ -130,6 +130,9 @@ a quarter. **Never write this as "×2 for the finals"; write the two components.
 
 **CORRECTED after merge (VERIFY report 139's addendum, reproduced by ORCHESTRATOR at three seeds):
 the re-tuning runs 20 configurations, not 24, so its row is ≈2.9 h and the total is ≈7.3 Mac-hours.**
+**Which world this describes: once instruction 104 §3's bandwidth axis lands (PR #125) the grid is 24
+and the sweep runs 20 of it; before that the grid is 8 (`sigreg_weight` × `n_projections` = 4 × 2) and
+the sweep runs all 8** — so the 7.3 h total is the figure for a main that carries #125, and no other.
 `configs/base.yaml:8` sets `protocol.tuning_configs: 20`, and `sample_configs` returns the whole grid
 only when `total <= n` (`latentflow/utils/tuning.py:410`; `:411` is that branch's body), so a
 24-point grid yields 20 draws — measured as n=20 at the sweep's own seed,
