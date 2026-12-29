@@ -17,7 +17,24 @@ What the paper states, and what is reproduced here (section numbers are the pape
   characteristic function `(1/N) sum_n exp(i t h_n)`, `phi_0` that of `N(0,1)`
   (`exp(-t^2/2)`), and `w(t) = exp(-t^2 / (2 lambda_w^2))`.
 * Appendix A: the integral is a trapezoid rule with nodes uniform on `[0.2, 4]`.
-* Sec. 3.1: defaults `M = 1024` projections and bandwidth `0.1`.
+* Sec. 3.1: defaults `M = 1024` projections and `0.1`.
+
+**ESC-022, instruction 104 section 3: `0.1` is the loss weight of eq. (3) and NOT the weight
+function's bandwidth, and the paper states no value for the bandwidth anywhere.** The symbol is
+overloaded -- `lambda` appears both in `w(t) = exp(-t^2 / (2 lambda^2))` and in
+`L_pred + lambda * SIGReg(Z)` -- and the only number attached to either is 0.1, which the text
+attaches to the loss. The authors' released implementation settles it: its weight function is
+`exp(-t^2 / 2)` with no bandwidth in the class at all, i.e. `lambda_w = 1`, and its trained loss
+weight is 0.09. Two further things read off the same source and recorded because our earlier
+figures were not reproducible without them:
+
+* the reference scales the statistic by the **sample count** (`* proj.size(-2)`), which this
+  module did not; the statistic is `O(1/N)` under the null, so the discrepancy between the two
+  implementations was a property of **(code, batch size)** and not of the code. **No figure about
+  this penalty means anything without its batch shape stated.**
+* its quadrature is 17 nodes on `[0, 3]`, where the paper's appendix says `[0.2, 4]`. Not changed
+  here: the paper is what `app:impl` says this baseline reproduces, and the two constants below
+  are the ones that decide whether the penalty does anything at all.
 * Sec. 3.1, verbatim: "We do not employ stop-gradient, exponential moving averages, or
   additional stabilization heuristics. Gradients are propagated through all components of the
   loss." The target embedding is therefore the **online** encoder's, which is the one real
@@ -48,7 +65,16 @@ NODE_LO = 0.2
 NODE_HI = 4.0
 N_NODES = 32
 N_PROJECTIONS = 1024        # Sec. 3.1: "we use M=1024 projections and lambda=0.1"
-BANDWIDTH = 0.1             # the lambda of w(t) = exp(-t^2 / (2 lambda^2)), Appendix A
+# The lambda of `w(t) = exp(-t^2 / (2 lambda^2))`. **Was 0.1, read from a sentence that is about
+# the loss weight** (see the module docstring): at 0.1 the weight function is
+# `exp(-t^2 / 0.02)`, which is 4.5e-9 at the first node of the `[0.2, 4]` grid and smaller at
+# every node after it, so the statistic was a data-independent constant over the whole regime the
+# paper is about -- 5.039938969e-06 to nine significant figures at std 1e-9 through 1e-3 -- and
+# the baseline applied no penalty there. 1.0 is the reference implementation's value, which has no
+# bandwidth in its weight function at all. It stays a constructor argument and is in the sweep's
+# search space (`configs/methods/sigreg_wm.yaml`), because a grid that cannot move the one
+# constant that decides whether the term acts cannot answer what the baseline is for.
+BANDWIDTH = 1.0
 SIGREG_WEIGHT = 0.1         # Sec. 3.1 default; Appendix G Fig. 16 peaks near 0.09
 
 
@@ -70,7 +96,15 @@ def epps_pulley(h: torch.Tensor, nodes: torch.Tensor, bandwidth: float) -> torch
     integrand = w * (re ** 2 + im ** 2)                       # (K, M)
     # trapezoid over the node grid, which is uniform by construction
     step = float(nodes[1] - nodes[0]) if nodes.numel() > 1 else 1.0
-    return (integrand[:-1] + integrand[1:]).sum(dim=0) * 0.5 * step
+    quadrature = (integrand[:-1] + integrand[1:]).sum(dim=0) * 0.5 * step
+    # The sample-count factor the reference implementation applies (`* proj.size(-2)`) and this
+    # module did not (ESC-022, instruction 104 section 3). `| phi_N - phi_0 |^2` is `O(1/N)` under
+    # the null, which is the Epps-Pulley statistic's whole point: `N * T` is the quantity with a
+    # fixed null distribution, and without the factor the penalty's scale depends on the batch
+    # size, so two implementations at different batch shapes cannot be compared and neither can two
+    # runs of this one. Measured on this grid: `N * sigreg` is flat at ~4.3e-4 over N = 256..2048
+    # while `sigreg` itself falls as 1/N.
+    return quadrature * h.shape[-2]
 
 
 def sigreg(z: torch.Tensor, n_projections: int = N_PROJECTIONS, bandwidth: float = BANDWIDTH,

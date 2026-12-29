@@ -169,3 +169,46 @@ def test_a_real_cluster_node_name_is_clean(monkeypatch: pytest.MonkeyPatch) -> N
     """The shape LUMI actually writes, so the exclusion is not carrying the common case."""
     monkeypatch.setenv("USER", "someaccount")
     assert residual_secrets({"host": "nid005012", "device": "cuda:AMD Instinct MI250X"}) == []
+
+
+def test_a_fully_qualified_host_is_flagged_and_mdns_is_not(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Instruction 104 section 4: `host` takes `platform.node()`, which on a laptop behind an
+    institutional VPN is an FQDN whose domain names the institution.
+
+    The limb is generic -- a dot -- because what this file may not contain is the thing it is
+    looking for. `.local` is exempt: mDNS names no institution, and it is the only dotted form the
+    committed corpus holds (ten of 1,462 records, all `MacBook-Pro.local`), so without the
+    exemption the limb would flag the corpus on the day it landed.
+    """
+    monkeypatch.setenv("USER", "someaccount")
+    assert residual_secrets({"host": "rc4284", "device": "cpu"}) == []
+    assert residual_secrets({"host": "nid005012"}) == []
+    assert residual_secrets({"host": "MacBook-Pro.local"}) == []
+    flagged = residual_secrets({"host": "node17.example-cluster.example.org"})
+    assert len(flagged) == 1, flagged
+    assert flagged[0].startswith("host is node17.<domain>"), flagged
+    assert "fully-qualified domain name" in flagged[0], flagged
+    # It is the field, not every string: a dotted value elsewhere is not a hostname.
+    assert residual_secrets({"extra": {"data_root": "data/pusht2/shard_0.npz"}}) == []
+    assert residual_secrets({"metrics": {"note": "scipy 1.17.1, numpy 2.3.4"}}) == []
+
+
+def test_the_fqdn_limb_passes_the_whole_committed_corpus() -> None:
+    """The limb whose absence let instruction 104 section 4 be drafted on a false premise.
+
+    Its first draft said no committed record's `host` contains a dot. Ten do. A heuristic whose
+    pass rule is "the corpus passes" catches that before the limb lands rather than after it has
+    failed a push; this asserts the FQDN finding specifically, so a corpus kept clean by some
+    other limb could not stand in for it.
+    """
+    dirty = {}
+    for p in sorted(ROOT.glob("results/**/*.json")):
+        rec = json.loads(p.read_text())
+        if not isinstance(rec, dict) or "host" not in rec:
+            continue
+        found = [m for m in residual_secrets({"host": rec["host"]})
+                 if "fully-qualified domain name" in m]
+        if found:
+            dirty[str(p.relative_to(ROOT))] = found
+    assert dirty == {}, dirty

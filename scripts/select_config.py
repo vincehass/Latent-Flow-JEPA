@@ -43,6 +43,81 @@ from latentflow.utils.tuning import (
     selection_is_degenerate,
 )
 
+# D-86 (ESC-021, ruled in report 099): PushT-2's selection tie-break. `success_rate` is 0.0 at
+# every configuration of every method ever run on the task -- not because the metric cannot see
+# the search space, but because no configuration succeeds -- and the tie-break the records
+# themselves name, `val_episode_distance_mean`, is not recorded on this task at all. The ruled
+# tie-break is `mean_log_reward`, maximised: `latentflow/envs/pusht.py` makes the reward
+# `exp(-||x_T - x*||^2)`, so this is a strictly monotone function of the mean SQUARED end-state
+# distance and the task has recorded a distance to the goal all along.
+#
+# Named here and nowhere else, deliberately (instruction 104 section 1). It is not a second
+# protocol metric and nothing outside this selector may rank on it: `latentflow/utils/tuning.py`
+# keeps the two pre-registered rules and this file keeps the one ruling about what to do when the
+# planner's rule saturates.
+DEGENERATE_TIEBREAK = "mean_log_reward"
+DEGENERATE_TIEBREAK_MAXIMISE = True
+# Printed beside the chosen value, because the number alone is misleading (D-86 caveat (b)).
+DEGENERATE_TIEBREAK_REFERENCE = "mean_log_reward_noop"
+
+
+def resolve_degenerate_sweep(records: list[dict], rule) -> tuple[str, str]:
+    """What to do with a sweep whose selection metric takes one value: refuse, or break the tie.
+
+    Returns `(decision, detail)` with `decision` one of:
+
+    * `"refuse"` -- the metric saw nothing the sweep varied. ESC-008's case: a planner block
+      selected on a phase-1 metric, where "selection" is configuration 0 wearing a protocol's
+      name. Refused unconditionally, and `detail` says which condition settled it.
+    * `"tiebreak"` -- the metric is genuinely saturated and `DEGENERATE_TIEBREAK` discriminates.
+
+    **The two situations are separated structurally, by the metric's identity, and that is the
+    load-bearing choice in this function.** Instruction 104 section 1 states three conditions;
+    they do not by themselves tell ESC-008's sweep from PushT-2's, because a GRN-500 planner sweep
+    selected on `val_end_point_relative` also carries a `mean_log_reward` that discriminates, and
+    would then select on it -- which the instruction forbids. What distinguishes them is *which*
+    metric is flat: `PLANNER_SELECTION_METRIC` is a quantity the planner grid can move, so its
+    being flat is a measurement about the planners; `WORLD_MODEL_SELECTION_METRIC` on a planner
+    grid is a quantity no planner can move, so its being flat is a statement about the metric.
+    Only the first may be broken by a tie-break.
+
+    Then the three conditions, all of which must hold:
+
+    1. the selection metric is degenerate (the caller has established this);
+    2. `DEGENERATE_TIEBREAK` is present and finite on **every** record in the sweep;
+    3. it has a **unique argmax**.
+
+    Unique argmax rather than "more than one value": a tie-break taking three values across twenty
+    configurations selects a group and then falls back to sort order inside it, which is the fault
+    the guard exists to prevent, wearing the tie-break's name. And rather than completeness (as
+    many distinct values as records), which refuses a sweep whose winner is unambiguous because
+    two configurations below it happen to tie. The guard's purpose is that selection never fall
+    back to sort order; a unique argmax is that purpose stated as a condition.
+    """
+    if rule.metric != PLANNER_SELECTION_METRIC:
+        return ("refuse",
+                (f"the flat metric is {rule.metric!r}, which a planner grid cannot move, so a "
+                 f"tie-break cannot repair it: it saw nothing the sweep varied"))
+    values = [(r.get("metrics") or {}).get(DEGENERATE_TIEBREAK) for r in records]
+    missing = [r.get("seed") for r, v in zip(records, values, strict=True)
+               if v is None or not math.isfinite(float(v))]
+    if missing:
+        return ("refuse",
+                (f"{len(missing)} of {len(records)} records have no finite "
+                f"{DEGENERATE_TIEBREAK!r} (seeds {missing}); breaking the tie over the subset that "
+                 f"carries it is not a selection over the sweep"))
+    finite = [float(v) for v in values]
+    best = max(finite) if DEGENERATE_TIEBREAK_MAXIMISE else min(finite)
+    if finite.count(best) != 1:
+        return ("refuse",
+                (f"{finite.count(best)} of {len(records)} records tie at the best "
+                f"{DEGENERATE_TIEBREAK} ({best!r}), so the tie-break has no unique argmax and the "
+                f"winner would still be decided by sort order -- the fault this guard exists for, "
+                 f"wearing the tie-break's name"))
+    return ("tiebreak",
+            (f"{len(set(finite))} distinct values across {len(records)} configurations, with a "
+             f"unique argmax at {best:.6g}"))
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -102,6 +177,17 @@ def main() -> None:
             f"mean final distance is not the pre-registered primary metric, and a cell selected "
             f"on it would not be comparable with one selected on SR. Run the calibration, or get "
             f"a ruling.")
+
+    # D-86, made operative (instruction 104 section 1). Resolved HERE, before the table below is
+    # printed, because the printed order must be the order the selection actually uses, tie-break
+    # included: a table that disagreed with the winner would read as a bug in the selection.
+    degenerate = selection_is_degenerate(records, metric)
+    decision, why_degenerate = "none", ""
+    if degenerate is not None and len(records) > 1:
+        decision, why_degenerate = resolve_degenerate_sweep(records, rule)
+        if decision == "tiebreak":
+            rule = replace(rule, tiebreak=DEGENERATE_TIEBREAK,
+                           tiebreak_maximise=DEGENERATE_TIEBREAK_MAXIMISE)
 
     rows = []
     for r in records:
@@ -166,14 +252,51 @@ def main() -> None:
     # metric no planner can move. Refused here, at the point where a whole array is selected,
     # rather than inside `select_best`, whose tie-break is the right answer for two configurations
     # that merely happen to score alike. ESC-008 is the open question.
-    identical = selection_is_degenerate(records, metric)
-    if identical is not None and len(records) > 1:
+    if decision == "refuse":
         raise SystemExit(
             f"\nall {len(records)} configurations have the identical {metric} "
-            f"({identical!r}), so this sweep distinguishes none of them and selecting would "
+            f"({degenerate!r}), so this sweep distinguishes none of them and selecting would "
             f"return whichever sorts first. The search space varies keys the metric cannot see: "
             f"a planner block selected on a phase-1 metric. See ESC-008; fix the metric or the "
-            f"search space, do not select.")
+            f"search space, do not select."
+            f"\n\nD-86's tie-break was considered and does not apply here: {why_degenerate}.")
+    if decision == "tiebreak":
+        # The second situation the old single guard refused with the first one's message: the
+        # metric is genuinely saturated -- every configuration scores 0.0 because none succeeds --
+        # and D-86's tie-break discriminates. The three caveats below are part of that ruling
+        # rather than commentary, and the number alone is misleading without them.
+        tb_values = [float((r.get("metrics") or {})[DEGENERATE_TIEBREAK]) for r in records]
+        noops = [(r.get("metrics") or {}).get(DEGENERATE_TIEBREAK_REFERENCE) for r in records]
+        paired = [(t, n) for t, n in zip(tb_values, noops, strict=True) if n is not None]
+        print(f"\n  {metric} is {degenerate!r} at all {len(records)} configurations. This is NOT "
+              f"ESC-008's case: {metric} is a quantity the planner grid can move, so its being "
+              f"flat is a measurement about the planners rather than about the metric. D-86 rules "
+              f"the tie-break for this task: {DEGENERATE_TIEBREAK}, "
+              f"{'highest' if DEGENERATE_TIEBREAK_MAXIMISE else 'lowest'} wins "
+              f"({why_degenerate}).")
+        print("  Three things that travel with any cell selected this way, or it is not honestly "
+              "reported:")
+        print("    (a) the estimand is the mean SQUARED end-state distance, not the mean "
+              "distance: the reward is exp(-||x_T - x*||^2), so this is the mean of -d^2. The "
+              "unsquared form orders differently when per-episode variance differs across "
+              "configurations (D-44, DEV-031).")
+        if paired:
+            beat = sum(1 for t, n in paired if t > float(n))
+            refs = sorted({round(float(n), 9) for _, n in paired})
+            ref = (f"{refs[0]:.6f}" if len(refs) == 1
+                   else f"{min(refs):.6f}..{max(refs):.6f} ({len(refs)} values)")
+            print(f"    (b) doing nothing scores {DEGENERATE_TIEBREAK_REFERENCE} = {ref} on the "
+                  f"same episode set, and {beat} of {len(paired)} configurations beat their own "
+                  f"no-op. This comparison is printed beside the chosen value because the chosen "
+                  f"value alone cannot say whether anything was planned.")
+        else:
+            print(f"    (b) {DEGENERATE_TIEBREAK_REFERENCE} is absent from these records, so the "
+                  f"comparison against doing nothing CANNOT be made here. Say that in the report "
+                  f"rather than omitting the caveat.")
+        print(f"    (c) whether the ordering exceeds run-to-run noise is UNMEASURED: the whole "
+              f"sweep spans {max(tb_values) - min(tb_values):.3g} "
+              f"({min(tb_values):.6f} to {max(tb_values):.6f}) over {len(records)} configurations "
+              f"at one seed each. The ten-seed finals are what would separate it.")
 
     # The validity floor (instruction 018 section 4, item 2) applies to the PHASE-1 selection only:
     # a planner sweep ranks on an episode success rate and the world model is frozen across it, so
@@ -207,6 +330,16 @@ def main() -> None:
     print(f"\nselected: config "
           f"{((best.get('extra') or {}).get('tune') or {}).get('config_index')} "
           f"(seed {best['seed']}), {metric} = {best['metrics'][metric]:.6f}")
+    if decision == "tiebreak":
+        # The metric on the line above is the flat one, so on its own that line says nothing about
+        # why this configuration won. The quantity that decided it goes beside it, with the
+        # reference it has to be read against (D-86 caveat (b), PROTOCOL 5.8).
+        ref = best["metrics"].get(DEGENERATE_TIEBREAK_REFERENCE)
+        print(f"          decided by {DEGENERATE_TIEBREAK} = "
+              f"{float(best['metrics'][DEGENERATE_TIEBREAK]):.9f}"
+              + (f", against {DEGENERATE_TIEBREAK_REFERENCE} = {float(ref):.9f} "
+                 f"({'beats' if float(best['metrics'][DEGENERATE_TIEBREAK]) > float(ref) else 'DOES NOT BEAT'} "
+                 f"doing nothing)" if ref is not None else ", no-op reference absent"))
     out = {"experiment": args.experiment, "task": args.task, "method": args.method,
            "metric": metric, "selected_config_index":
                ((best.get("extra") or {}).get("tune") or {}).get("config_index"),

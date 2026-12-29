@@ -103,14 +103,26 @@ def test_a_baseline_plans_the_same_way_twice_from_the_same_seed(name):
 
 # ------------------------------------------------------------------------------- SIGReg-WM
 def test_sigreg_is_near_zero_on_a_standard_normal_and_large_otherwise():
-    """Cramer-Wold, `maes2026lewm` Sec. 3.1: the penalty vanishes exactly at `N(0, I)`."""
+    """Cramer-Wold, `maes2026lewm` Sec. 3.1: the penalty vanishes exactly at `N(0, I)`.
+
+    The absolute bar below is stated **per sample**, which it was not before instruction 104
+    section 3 put the reference implementation's sample-count factor back into the statistic. What
+    vanishes at `N(0, I)` is the population quantity; `N * T` is the one with a fixed null
+    distribution, and at 4096 samples the empirical value on a standard normal is O(1) by
+    construction rather than near zero. Asserting `< 1e-3` on the factored statistic would be
+    asserting that the normalisation is absent.
+
+    The limb that carries the test's meaning is the ratio, and it is unchanged and far clearer
+    than before: 1651x on a collapsed batch, 3292x scaled, 5425x shifted, at 4096 x 16 with
+    M = 256.
+    """
     g = torch.Generator().manual_seed(0)
     normal = torch.randn(4096, 16, generator=g)
     at_target = float(sigreg(normal, n_projections=256, generator=g))
     shifted = float(sigreg(normal + 3.0, n_projections=256, generator=g))
     collapsed = float(sigreg(torch.zeros_like(normal), n_projections=256, generator=g))
     scaled = float(sigreg(normal * 5.0, n_projections=256, generator=g))
-    assert at_target < 1e-3
+    assert at_target / 4096 < 1e-3
     for other, label in ((shifted, "shifted"), (collapsed, "collapsed"), (scaled, "scaled")):
         assert other > 20 * max(at_target, 1e-9), f"{label} is not penalised: {other}"
 
