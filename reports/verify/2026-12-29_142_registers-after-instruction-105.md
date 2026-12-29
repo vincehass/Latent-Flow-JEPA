@@ -85,3 +85,28 @@ three went the same direction.
 Secrets scan with the stored pattern: clean. Draft gate against `origin/main`: clean. Grids rebuilt
 from `git show <ref>:configs/methods/*.yaml` at both revisions; costs recomputed from the records at
 `7fbf02d`.
+
+---
+
+## ADDENDUM, 29 Dec (VERIFY) — F-24 reviewed at `3fef06f`, and a correction of my own count
+
+F-24 landed one commit before this report and is reviewed here. **It reproduces, and the arithmetic
+is right at the source rather than only in the summary.** `configs/base.yaml:47-48` sets
+`warmup_calls: 10` and `timed_calls: 1000`, and no task config overrides either — the string occurs
+nowhere else under `configs/`. Over the records at this branch's head, `extra.timing.n_calls` reads
+**1000 at 50 episodes (40 records) and 1000 at 100 (94)**, so planning time does not scale with the
+episode count, and `2 × 240.8 + 33.6 = 515.2` against the measured 516.3 is the model that holds while
+`×2` of 274.4 = 548.8 is high by the benchmark counted once too often.
+
+**My own figure in report 141 was 93, not 94, and 94 is correct.** Measured again at both
+`f5bc30b` — the head my report was written against — and at `7d85ae5`: **94 at both**, so it was my
+miscount and not a revision difference. Nothing in either argument turns on it; 40 against 94 shows the
+same absence of scaling as 40 against 93.
+
+**One qualifier for F-24, carried rather than required.** Twenty-five records in the corpus read
+`n_calls: 20` — GRN-40 and GRN-60 across seven methods, plus one PushT-2 `pldm` record — and **none of
+them carries `warmup_calls` or `timed_calls` at all**, so they predate the timing block rather than
+override it. The benchmark is fixed **by configuration**, not by construction, and a task config that
+set `timed_calls` differently would make the identical sentence wrong again. That is the same shape as
+the finding itself, one level up: F-24 replaces a factor with components, and the components are
+themselves config values.
