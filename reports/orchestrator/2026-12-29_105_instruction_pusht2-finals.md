@@ -38,9 +38,15 @@ taken from the wrong row of its own table — and both were sound extrapolations
 not match the work. **One seed costs about a tenth of the arm and replaces every number below with a
 measurement.**
 
-**Stop and report, rather than continuing, if that seed's wall clock is more than twice §4's
-per-seed figure.** That is not a failure; it means the bracket was wrong and the arm needs re-sizing
-before nine more runs are committed.
+**Report the phase-1 wall clock separately from the planning time**, because the total alone cannot
+say which half was mis-bracketed. The prediction, written here before the run: **≈482 s of phase 1 and
+≈67 s of planning** for PLDM.
+
+**Stop and report if the total exceeds twice §4's per-seed figure** — that stays as the outer bound —
+**but the components are what diagnose it.** Phase 1 near 482 s with a large planning time means the
+episode side is mis-bracketed; phase 1 near 950 s means the full-budget assumption is wrong. Those are
+**different repairs**, and one seed separates them at no extra cost. A total alone would have sent us
+looking in one place with equal odds of being in the wrong one.
 
 ---
 
@@ -89,28 +95,42 @@ because the constant's repair makes it likelier.
 
 ---
 
-## §4 — What it costs, with every basis named
+## §4 — What it costs, in two components, with the basis of each
 
-**All of these are extrapolations from the tuning sweep's wall clock and none is a measurement of the
-work this instruction asks for.** Basis: PLDM's 20 tuning records have a **median wall of 274 s** and
-SIGReg-WM's 8 a **median of 526 s**, each at 50 validation episodes; episode count is doubled for the
-finals and the budget fraction differs.
+**A final run retrains phase 1 per seed, necessarily, and this is settled at source rather than left
+conditional.** `latentflow/utils/wm_cache.py:124` puts `"git"` in the cache key — the file says so
+itself, *"a campaign that spans two commits retrains"* — and `TRAIN_KEY_FIELDS` at `:53` carries
+`"steps"`. The tuning records are at `4bdc7f4` and the finals run later at a different step count, so
+**two key fields differ and every final misses the cache.** (Found by VERIFY, report 137.)
 
-| part | basis | figure |
+**So the cost is already inside the per-run figures and my separate `+0.7 h` row double-counted it.**
+PLDM's 274.4 s median decomposes as **≈241 s of phase-1 training + ≈34 s of planning**, against a
+`phase1-only` median of **237.9 s at the same budget** — the tuning runs trained their own phase 1
+too. The row is deleted.
+
+**Why the doubling holds, which my first version asserted without a reason: TWO things double, and
+their ratios happen to coincide.**
+- **phase 1** doubles because `configs/base.yaml:39` is `steps: 20000` and the tuning sweep ran
+  10,000;
+- **planning** doubles because it is 20 calls an episode and the episode count goes 50 → 100.
+
+Component-wise that is `2 × 241 + 2 × 34 = 548.8 s`, exactly 2× the 274.4 — **only because the budget
+ratio equals the episode ratio.** A task tuned at 15,000 steps would make the same sentence wrong by
+a quarter. **Never write this as "×2 for the finals"; write the two components.**
+
+| part | components | figure |
 |---|---|---|
-| PLDM, 10 seeds | 274 s × 2 (episodes) × 10 | **≈1.5 h** |
-| phase 1 per seed, **if** the finals retrain it | `world_model` sweep's 238 s median × 10 | **+0.7 h** |
-| SIGReg-WM re-tuning, *k* = 3 | 526 s × 24 configurations | **≈3.5 h** |
-| SIGReg-WM, 10 seeds | 526 s × 2 × 10 | **≈2.9 h** |
-| **total** | | **≈8 to 9 Mac-hours** |
+| PLDM, one seed | 2 × 241 s phase 1 + 2 × 34 s planning | **≈549 s** |
+| PLDM, 10 seeds | | **≈1.5 h** |
+| SIGReg-WM re-tuning, *k* = 3 | 24 configurations × 525.5 s at the tuning budget | **≈3.5 h** |
+| SIGReg-WM, one seed | 2 × 241 s phase 1 + 2 × 288 s planning | **≈1,051 s** |
+| SIGReg-WM, 10 seeds | | **≈2.9 h** |
+| **total** | | **≈7.9 Mac-hours** |
 
-**The one thing I could not settle from the records and that §1 settles in forty minutes: whether a
-final run retrains phase 1 per seed or evaluates against one world model.** The table carries it as a
-conditional row rather than folding it in, because folding it in would hide the assumption inside a
-total. If phase 1 is retrained at **full** rather than tuning scale the row is larger than 0.7 h and
-the total is wrong — which §1's single seed will show directly.
-
----
+One honesty note on the decomposition: 241 s and 34 s come from comparing the **medians of two
+different record populations** (the planner sweeps and the `phase1-only` sweep), not from two
+measurements of one run. They agree to about 1 %, which is why the split is usable — but it is a
+reconciliation of two populations and §1's seed is the first run that measures both halves at once.
 
 ## What not to do
 
