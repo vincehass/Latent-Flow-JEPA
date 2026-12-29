@@ -231,7 +231,11 @@ the opposite direction.
 
 * **The grid goes 8 → 24, sampled 20.** `sample_configs` draws without replacement and returns
   `min(20, |grid|)`, so `sigreg_wm` now gets the protocol's full 20 configurations, with the
-  bandwidth spread 7 / 7 / 6 across `[0.1, 1.0, 2.0]`. **DEV-029's per-method grid sizes move by
+  bandwidth spread 7 / 7 / 6 across `[0.1, 1.0, 2.0]`. **That spread is a property of the sweep that
+  will run and not of the grid** (VERIFY, report 139): `sampler_seed` is deterministic in method and
+  task, so 7 / 7 / 6 is what this sweep draws, while an arbitrary seed gives 5 / 7 / 8 or 8 / 6 / 6.
+  Item 27 in its mildest form, an hour after it landed — the qualifier is *which seed*.
+  **DEV-029's per-method grid sizes move by
   one method** and that register is ORCHESTRATOR's (instruction 089's amendment is explicit that
   BUILD must not write it).
 * **The eight committed SIGReg-WM tuning records are now from a different objective.** They were
@@ -268,9 +272,18 @@ committed to a public repository, for the same reason `scripts/draft_gate.sh` gr
 | | count |
 |---|---|
 | records with a `host` | **1,462** |
-| distinct host values | 121 |
+| distinct host values | **119** |
 | containing a dot | **10** |
 | distinct dotted values | **1** (`MacBook-Pro.local`) |
+
+**Corrected by VERIFY (report 139): the distinct count was 121 and is 119.** Reproduced here twice
+over, by ORCHESTRATOR, because BUILD cannot be woken: **1,462 records carry a top-level `host` and
+they hold 119 distinct values**, and a walk of every record at every level finds **`host` at no other
+level** and adds no value, so the difference was in the selector and not in the data. Worth the line
+the total does not give: **1,472 committed records carry a `git_sha` and 10 of them carry no `host`
+at all**, which is exactly the 1,472 − 1,462 gap — so the census's population is "records with a
+host", and the ten absent ones are a bucket rather than a value. **The totals agreeing while the
+distinct counts did not is what located it**; nothing in §4's argument rests on the figure.
 
 So the heuristic's only false-positive class is the only class the corpus holds, and a limb without
 the exemption would have flagged the corpus on the day it landed. The pass rule's fourth limb — the
@@ -379,7 +392,7 @@ the CJAS Jacobian, whose row already says in its first sentence that it is "a pr
 measured input, not a measurement"; **≈ 42.4 CPU-h** for the tuning dataset; **≈ 0.12 CPU-h** for
 Main-2's control condition.
 
-### 6.3 Three extrapolations in this file that were already wrong, and how each was wrong
+### 6.3 Four extrapolations in this file that were already wrong, and how each was wrong
 
 Kept together because §5's point is about how a basis fails, not about the 40 seconds:
 
