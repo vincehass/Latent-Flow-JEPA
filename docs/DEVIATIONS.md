@@ -1348,14 +1348,22 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   **AMENDED 2026-12-29 (ORCHESTRATOR, instruction 104 §3 / PR #125 `999ceea`; the count re-measured
   on BUILD's flag in report 093). `sigreg_wm` has left the list.** ESC-022's repair adds
   `baseline.bandwidth: [0.1, 1.0, 2.0]`, so its grid is **8 × 3 = 24** and the sweep draws
-  **20 of 24** — the first grid in this project to cross the cap, and the first method for which
-  `app:common`'s "20 uniformly sampled configurations" is now **literally true**. Its re-drawn sweep
+  **20 of 24**. **Not the first grid to cross the cap** — `pldm` (2304), `world_model` (144),
+  `hwm` (36) and `latdiff` (24) were all over it at `160e409`, and `pldm` and `world_model` were
+  each swept at 20 on PushT-2, so **the cap has bound on the two largest grids from the start**
+  (VERIFY report 142 corrected this claim of mine and F-23's weaker form of it together). What is
+  new is narrower: **`sigreg_wm` is the first grid small enough to enumerate that then GREW past
+  the cap**, so the first where a count written against the old grid went stale — which is this
+  amendment's own subject. Its re-drawn sweep
   is in `results/main3_tune/PushT-2/sigreg_wm/`, twenty records (report 093 §8).
 
   **And re-measuring the count found the entry wrong about it from the day it was written, which is
   the third membership-versus-count fault in this one entry.** It says *eight of thirteen are under
   20*; **its own table lists nine** — `sigreg_wm` 8, `dino_wm` and `dino_wm_warmup` 6, the five
-  four-point LF grids, and `lf_shoot` 1. Recomputed from the config files at `160e409`, the commit
+  four-point LF grids, and `lf_shoot` 1 — **a 1 and not a 0 because an absent `search_space` yields
+  exactly one configuration, the empty one** (`sample_configs({}, 20, seed) -> [{}]`), which limb
+  (b) above exists to establish and which VERIFY's first reconstruction of this count dropped, as
+  both of us did when the entry was written. Recomputed from the config files at `160e409`, the commit
   that introduced this entry: **13 methods, 9 under 20.** Recomputed on today's `main`: **13
   methods, 8 under 20**, now
   `dino_wm, dino_wm_warmup, lf_cem, lf_gfn, lf_gfn_product, lf_joint, lf_no_partition, lf_shoot`.
