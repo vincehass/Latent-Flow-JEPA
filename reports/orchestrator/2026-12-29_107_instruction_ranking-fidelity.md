@@ -27,7 +27,12 @@ them out in the true environment exactly as `scripts/run.py::_oracle_plan_fn` do
 achieved distance for each. Then report, per episode and pooled:
 
 - **Spearman rank correlation** between the model's score and the true outcome over the 32
-  candidates. This is condition (II) as a number.
+  candidates, **computed per episode and then aggregated across episodes and seeds** with this
+  project's own trimmed mean and a bootstrap over episodes. This is condition (II) as a number.
+  **A single ρ over 32 candidates in one episode is one draw and its interval is useless**: at
+  n = 32 a Fisher-z interval around ρ = 0.30 runs from −0.076 to +0.601. The planner returns scores
+  on every episode, so the episodes are the sample and n rises without touching the candidate set.
+  The ceiling of §2 is estimated the same way, per episode and then aggregated.
 - **Top-1 regret**: the true outcome of the model's chosen candidate, minus the true outcome of the
   best of the 32. In the units the paper already uses, a fraction of the starting distance.
 - The **fraction of the 32 that the chosen candidate beats** in truth. Under a model with no
@@ -102,12 +107,29 @@ turns a measurement into an experiment.
   running it.
 - **Anything between**: report the number with the ceiling and draw no categorical conclusion. The
   honest reading of a middling correlation is that it is middling.
+
+**And each reading is decided against intervals, not against point estimates, because otherwise two
+of the three can be true at once.** At n = 32 the interval around ρ_obs = 0.30 contains both zero
+and the corrected ceiling of 0.59, so the example §2 is built around would satisfy *near zero* and
+*close to the ceiling* simultaneously and the reader would pick. So:
+
+- *Near zero while the ceiling is substantial* requires ρ_obs's interval to **contain zero and
+  exclude the ceiling**.
+- *Close to the ceiling* requires it to **contain the ceiling and exclude zero**.
+- **Everything else is the middle reading, including an interval containing both**, which is what an
+  underpowered measurement looks like and must not be reported as either of the other two.
+
+This is why §1 aggregates over episodes rather than enlarging the candidate set: it is what makes
+the three readings decidable at all. **A reading that cannot be decided is the same defect as a
+check that cannot fail**, which is PROTOCOL item 30's near relation and was its second instance
+earlier today.
 - **No claim about the method follows from this instruction under any outcome**, and no figure from
   it enters a results table until it has been reviewed.
 
 ## 5. What to report
 
-Per seed: the three quantities of §1, the §2 ceiling, the number of episodes, the measured wall,
+Per seed: the three quantities of §1 as aggregates over episodes with their bootstrap intervals,
+the §2 ceiling aggregated the same way, the number of episodes, the measured wall,
 and the execution seeds used for the three independent passes, with the three pairwise ρ_xx values. Then the pooled figures with bootstrap
 intervals, and a plain statement of which of §4's three cases the result falls into.
 
