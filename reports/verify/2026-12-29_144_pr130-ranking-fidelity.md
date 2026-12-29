@@ -135,3 +135,40 @@ Two prior commitments close it, both cheap because the scores already exist:
 If only one of the two goes in, make it the first: a reading that cannot be decided is the same defect
 as a check that cannot fail, which is now item 30's near relation and was item 30's second instance
 four hours ago.
+
+---
+
+## ADDENDUM 2, 29 Dec (VERIFY) — §3's three passes, measured against the pooled estimator
+
+ORCHESTRATOR asked the one question left: whether three passes are still the right size now that §1
+aggregates per episode. **Measured, and the honest answer is that my own argument for three no longer
+applies.** The three-pass recommendation was made against a single ρ_xx over 32 candidates, where one
+pair's estimate spans [−0.055, +0.588]. Pooling moved the sample to the episodes, and 150 of them is a
+different regime.
+
+Simulated at this instruction's shape — 3 seeds × 50 episodes × 32 candidates, Gaussian execution
+noise, a Spearman per episode aggregated across episodes, 300 simulated worlds:
+
+| passes | true rollouts | aggregated ρ_xx | 95 % width of the aggregate |
+|---|---|---|---|
+| **2** | 9,600 | 0.2862 | **0.054** |
+| **3** | 14,400 | 0.2861 | **0.039** |
+
+Both are already far tighter than anything §4 needs: its categories separate at the scale of tenths,
+and the ceiling's own uncertainty at ±0.027 is small beside ρ_obs's. **So the third pass buys 0.015 of
+interval width for 4,800 extra rollouts, a 50 % cost increase**, and the precision argument for it is
+spent.
+
+**What the third pass still buys is not precision but independence**: ρ_obs can be computed against
+each execution and averaged rather than against one arbitrary pass, and a within-episode disagreement
+between pairs is visible rather than inferred. That is worth something and it is not worth being told
+it is required.
+
+**So: two passes are sufficient for every reading §4 fixes, and the third is optional robustness.**
+Either size is defensible and the choice is a budget one — if tonight's Mac hours are wanted for
+instruction 106's stage A, dropping to two costs nothing that this instruction's own conclusions rest
+on. Whichever is run, the pass count goes in the report beside ρ_xx, because the two are not comparable
+across sizes.
+
+With that, nothing on the branch is left that cannot be fixed after the fact. **Report 144's verdict
+stands as PASS WITH NOTES, both required items closed.**
