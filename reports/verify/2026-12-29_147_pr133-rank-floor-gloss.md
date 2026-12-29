@@ -59,3 +59,24 @@ The other four assert the gloss as the rule, and two of them say they are quotin
 **The code comment is the one to fix tonight**: a reader who follows D-92's own citation to
 `tuning.py:132` lands next to a comment that contradicts the row they came from. A one-line edit in
 each, or a sentence in D-92 saying the fraction governs wherever the gloss still appears.
+
+## Addendum, reviewed at `81aa0812e4d8fee44ef26e2923f6006549c92f81`
+
+Four of the five live sites are corrected: `latentflow/utils/tuning.py:113`, `docs/DEVIATIONS.md:946`
+and `:1005`, and the fifth, which I had missed — **`tests/test_wm_selection_floor.py`'s own
+docstring read `≥ 13 at d = 128` above the assertions refuting it**, which is the defect's whole
+history in one file. The test bodies are untouched, correctly: they were always right. D-92 now
+carries both of my notes, the 12.895367753138752 record with its decoder-limb violation and the CI
+dating. 33 passed here on the floor, rank and decision selectors.
+
+**On `PROTOCOL.md:329`, which is deliberately left wrong: I agree it stays, and the better repair is
+not an edit at all.** The hazard is bounded — that line *quotes* D-53(b) rather than ruling, D-53(b)
+is now right, and the code computes the fraction — so nothing turns on it but a description. One
+correction to the reasoning for holding, though: this loop has already changed that file more than
+once (PROTOCOL item 30 and its heading, written at the author's request), so the position available
+tonight is not *the file is untouched* but *nothing further until he answers*, which is the right
+position for a different reason. **And there is a repair that needs no edit: a clause in D-92 saying
+the fraction governs wherever the gloss still appears.** That rules the remaining copies stale by a
+register row instead of silently rewriting them, covers `PROTOCOL.md:227` and `:242` as well, and
+leaves the authority question exactly where it is. Reports and instructions are historical records
+and must keep the gloss they were written with.
