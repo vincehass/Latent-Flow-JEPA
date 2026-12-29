@@ -39,11 +39,12 @@ not match the work. **One seed costs about a tenth of the arm and replaces every
 measurement.**
 
 **Report the phase-1 wall clock separately from the planning time**, because the total alone cannot
-say which half was mis-bracketed. The prediction, written here before the run: **≈482 s of phase 1 and
-≈67 s of planning** for PLDM.
+say which half was mis-bracketed. The prediction, written here before the run: **≈482 s of phase 1, ≈67 s of
+planning, and ≈3 to 6 s of everything else** for PLDM, a total of **549 s ± 10**.
 
 **Stop and report if the total exceeds twice §4's per-seed figure** — that stays as the outer bound —
-**but the components are what diagnose it.** Phase 1 near 482 s with a large planning time means the
+**but the components are what diagnose it, and a correct total can hide a wrong model:** a seed at
+549 s with phase 1 at 950 and planning at 20 confirms the table and refutes everything behind it. Phase 1 near 482 s with a large planning time means the
 episode side is mis-bracketed; phase 1 near 950 s means the full-budget assumption is wrong. Those are
 **different repairs**, and one seed separates them at no extra cost. A total alone would have sent us
 looking in one place with equal odds of being in the wrong one.
@@ -127,10 +128,20 @@ a quarter. **Never write this as "×2 for the finals"; write the two components.
 | SIGReg-WM, 10 seeds | | **≈2.9 h** |
 | **total** | | **≈7.9 Mac-hours** |
 
-One honesty note on the decomposition: 241 s and 34 s come from comparing the **medians of two
-different record populations** (the planner sweeps and the `phase1-only` sweep), not from two
-measurements of one run. They agree to about 1 %, which is why the split is usable — but it is a
-reconciliation of two populations and §1's seed is the first run that measures both halves at once.
+**The decomposition is PAIRED, not a reconciliation of two medians — my own caveat, answered.** Both
+sweeps ran the same twenty seeds, **100 to 119**, so each planner run pairs with the `phase1-only` run
+at *its own* seed. Reproduced here: the planner run's wall, minus its measured planning time (per-call
+median **0.0336 s** × 1,000 calls = **33.6 s**), minus that seed's phase-1 wall leaves a residual of
+**+2.7 s median, range +0.8 to +5.7, positive in 20 of 20** — about 1 % of a run and never above 2.4 %.
+
+**The residual is not noise, and naming it beats absorbing it:** its sign is constant because a planner
+run also does phase 2 and episode setup, which the planning timer does not count. So the model is
+**phase 1 + planning + a few seconds of everything else**, and it holds seed by seed with no crossing.
+
+**One thing the pairing cannot settle and one seed can, free, off the same run:** whether that residual
+is fixed per run or scales with episodes. At a single episode count the two are indistinguishable, so
+it is either 2.7 s or 5.4 s at 100 episodes — immaterial to the budget, worth a line in the report only
+because it costs nothing to answer.
 
 ## What not to do
 
