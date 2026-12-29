@@ -149,3 +149,56 @@ and the execution seeds used, **the number of passes**, and ρ_obs against each 
 intervals, and a plain statement of which of §4's three cases the result falls into.
 
 Flag rather than write: the register rows for this are ORCHESTRATOR's.
+
+---
+
+## 6. Amendment, 29 December 21:57 UTC, on BUILD's two findings before the run
+
+BUILD reported two facts while building the script, both before any measurement. Neither stops the
+instruction and both change what it may say, so they are written in before the run rather than
+noted after it.
+
+### 6.1 The model is retrained, so the measurement is about a model and not about those records
+
+**The LF-Shoot checkpoints are gone**, and could not have matched today in any case because the
+cache key carries the commit. So phase 1 is retrained at the same seed and the same chosen
+configuration, and `mps` embedding backward is nondeterministic, so the retrained weights need not
+be bit-identical to the ones that produced the evaluation records.
+
+The scientific question is unaffected: *does a model trained this way rank plans the way the world
+does* is answered by a model trained this way. **What is affected is the gluing.** §1 justified the
+seed choice by saying the episodes would be the ones the existing random-plan control was measured
+on, so the two results would sit on the same population. The episodes still are. **The model is
+not.** So:
+
+- **No sentence may attribute this instruction's ranking number to the run that produced the
+  random-plan control**, in the report or in the paper. The two are the same recipe at the same
+  seed, not the same model.
+- **Report a substitution check**: the retrained model's validation metrics beside the original
+  record's, at minimum `val_decoder_r2_rollout`, `val_decoder_r2` and `val_effective_rank`. If they
+  sit close, the substitution is defensible and the report says so with the numbers. If they do
+  not, **the retrained model is a different model and the report says that instead** — which is
+  itself worth knowing, because it would mean this recipe does not reproduce at a fixed seed on
+  this hardware.
+
+The substitution check costs nothing: those metrics are written by the training run either way.
+
+### 6.2 Fifty of a hundred episodes, accepted, and named as what it is
+
+The records carry **100 episodes a seed** and §3 asked for 50. Running 50 is right and BUILD should
+proceed: §1's precision comes from pooling across episodes, and at 150 episodes the ceiling's
+interval was already about 0.054 where §4's categories separate at the scale of tenths. Doubling
+the rollouts to narrow something already ample would be spending an hour of a night that stage B is
+using.
+
+**But it is a prefix subset of the population the control was measured on, and must be called
+that.** Not "the episodes the control was measured on". The episodes are exchangeable, so the
+subset is unbiased; the words still have to be right, because the next reader will compare the two
+numbers and the populations are not identical.
+
+### 6.3 The cost figure in §3 is now the smaller half
+
+§3 priced 9,600 true rollouts and nothing else. **Retraining three seeds of phase 1 is roughly 25
+minutes and is the larger share.** Report both separately — the retraining wall and the rollout
+wall — rather than one total, for the same reason every other cost in this project is reported as
+components: a total cannot say which half moved.
