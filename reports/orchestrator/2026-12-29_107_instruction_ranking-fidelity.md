@@ -174,14 +174,25 @@ not.** So:
 - **No sentence may attribute this instruction's ranking number to the run that produced the
   random-plan control**, in the report or in the paper. The two are the same recipe at the same
   seed, not the same model.
-- **Report a substitution check**: the retrained model's validation metrics beside the original
-  record's, at minimum `val_decoder_r2_rollout`, `val_decoder_r2` and `val_effective_rank`. If they
-  sit close, the substitution is defensible and the report says so with the numbers. If they do
-  not, **the retrained model is a different model and the report says that instead** — which is
-  itself worth knowing, because it would mean this recipe does not reproduce at a fixed seed on
-  this hardware.
+- **Report a substitution check — and the fields I first named for it do not exist.** I asked for
+  `val_decoder_r2_rollout`, `val_decoder_r2` and `val_effective_rank`. **No `lf_shoot` record
+  carries any of the three, at any level**; the eleven GRN-500 ones carry `distance_*`,
+  `log_reward_*`, `train_end_point`, `val_end_point`, `val_end_point_relative`, `wm_steps` and
+  `wm_train_seconds`. Read from the key list, not from a `.get`, which would have printed three
+  pairs of nothing. The fingerprint those records *do* carry is better: **`extra.wm_history_tail`'s
+  final `decoder`, `end_point`, `info_nce`, `vc` and `total` at step 19,999**, with the end-point
+  read-outs beside them.
+- **"Close" is a rule, and the records calibrate it.** Across the ten seeds the quantities differ
+  enormously in how much they discriminate: `distance_ratio_to_start` spans 1.2157–1.2907
+  (**1.06×**) and the tail `decoder` 491.8–534.1, while `val_end_point` spans **3.72×**,
+  `train_end_point` **4.14×** and `val_end_point_relative` **39.7×**. **So the rule goes on the
+  tight quantities and the loose ones are reported beside it without a bar**: the retrained seed
+  passes if its `distance_ratio_to_start` and its tail `decoder` fall inside the seed-to-seed
+  spread, which is as close as two runs of this recipe ever are. If they do not, **the retrained
+  model is a different model and the report says that instead** — itself worth knowing, because it
+  would mean the recipe does not reproduce at a fixed seed on this hardware.
 
-The substitution check costs nothing: those metrics are written by the training run either way.
+The substitution check costs nothing: every field it reads is written by the run either way.
 
 ### 6.2 Fifty of a hundred episodes, accepted, and named as what it is
 
@@ -192,9 +203,18 @@ the rollouts to narrow something already ample would be spending an hour of a ni
 using.
 
 **But it is a prefix subset of the population the control was measured on, and must be called
-that.** Not "the episodes the control was measured on". The episodes are exchangeable, so the
-subset is unbiased; the words still have to be right, because the next reader will compare the two
-numbers and the populations are not identical.
+that.** Not "the episodes the control was measured on". VERIFY checked why that wording is exactly
+right rather than merely cautious: `episodes.py:136-140` builds episode *i* from
+`make_rng(eval_seed, "grn-episode", i)`, **index alone**, so the first fifty are **bit-identical**
+to the first fifty of the hundred.
+
+**And one addition, free, which VERIFY found and which matters more than it sounds: recompute the
+control on the same fifty.** The records carry 100-length `per_episode` arrays, so this costs no
+rollouts at all. Fifty against a hundred moves the median distance ratio by up to **0.0123** at one
+seed, median 0.0012 — and **the planner-versus-random advantage this whole line of work rests on is
+about 0.005.** Comparing a fifty-episode number against a hundred-episode one would therefore put a
+bookkeeping difference *inside* the effect. Every control figure quoted beside this measurement is
+recomputed on the same fifty indices.
 
 ### 6.3 The cost figure in §3 is now the smaller half
 
