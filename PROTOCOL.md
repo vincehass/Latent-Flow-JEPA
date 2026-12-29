@@ -587,7 +587,10 @@ items 1-7 and are cited by that number.
       name dropped from the alternation, where every earlier draft that night had included it; the
       scan passed because it was weakened in the same breath. A guard in a committed file cannot be
       retyped, which is why `tests/test_name_rule.py` caught an ORCHESTRATOR draft locally in two
-      seconds while a hand-composed scan passed.
+      seconds while a hand-composed scan passed. **And what caught it was the push being refused,
+      not the scan or the review** — so the same weakening is silent anywhere the artefact is not
+      pushed, which is most of what anyone checks: a draft read on a branch, a figure checked before
+      a message, a count taken for a reply.
     - **A pre-printed form invites its own completion.** `docs/DEVIATIONS.md`'s template offered
       `<Name> (date)` with the name already there, and the guard asserted that exact shape exists —
       so a fabricated approval line was never something review could catch: **it is the shape the
