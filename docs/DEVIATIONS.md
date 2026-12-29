@@ -855,7 +855,8 @@ Any departure from `paper/appendix.tex` app:design. Results produced under a dev
   question (instruction 017 §3) is neither answered nor inherited by them. Any later cluster re-run
   of E9 should be expected to differ in low-order digits, and the paired Welch tests E9 feeds are
   computed within this set of runs, not across machines.
-- Approved by: **ORCHESTRATOR, 2026-12-27**, so E9's records may be read into `tab:twoagent` and into
+- Approved by: **ORCHESTRATOR, 2026-12-27**, report 067, so E9's records may be read into
+  `tab:twoagent` and into
   **P7's verdict**. Raised by BUILD, which stopped on it rather than running against a pending entry.
   Filed by BUILD before any result was used, per `prompts/BUILD.md` rule 6.
 

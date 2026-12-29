@@ -111,24 +111,39 @@ def test_the_register_that_carries_the_name_on_purpose_still_does(carriers: set[
 
 
 def _approval_lines() -> list[str]:
-    """Every `Approved by:` line in the register, normalised so one formatting variant cannot hide a
+    r"""Every `Approved by:` line in the register, normalised so one formatting variant cannot hide a
     subset. The register uses at least five shapes -- `Name (date, ...)`, `Name date (ref)`,
     `**Name, date**, ...`, `**not yet** -- ...`, and a `**D-N: approved by ...**` prefix -- and the
     bolded form is the convention every entry from 2026-12-27 onward uses. A guard that matched only
     `^- Approved by: [A-Z][a-z]+ \(\d{4}-` covered **4 of 27** and so missed the shape the next
     entry would most naturally take (VERIFY, report 136's third addendum). Normalise, then match.
+
+    An approval and its route often WRAP, and the first version of this read one physical line --
+    so a route on the continuation was invisible and the line read as routeless. That is the selector
+    defining its own population for the third time in this file: `_the_name()` through one variant,
+    the route limb through one shape, this helper through one line. The unit is the bullet, so
+    indented continuations are joined to it.
     """
     text = (REPO / "docs" / "DEVIATIONS.md").read_text()
-    out = []
+    out: list[str] = []
+    current: list[str] | None = None
     for raw in text.splitlines():
-        if "Approved by:" not in raw:
-            continue
-        line = raw.split("Approved by:", 1)[1].replace("**", "").strip()
-        out.append(line)
-    return out
+        if "Approved by:" in raw:
+            current = [raw.split("Approved by:", 1)[1]]
+            out.append(current)
+        elif current is not None and raw.startswith("  ") and raw.strip():
+            current.append(raw)
+        elif current is not None:
+            current = None
+    return [" ".join(b).replace("**", "").strip() for b in out]
 
 
-_NON_PERSON = ("ORCHESTRATOR", "BUILD", "VERIFY", "not yet", "<Name>")
+_SESSIONS = ("ORCHESTRATOR", "BUILD", "VERIFY")
+_NON_PERSON = _SESSIONS + ("not yet", "<Name>")
+# A session approving its own entry needs no route -- the entry IS the ruling -- but a ruling with
+# no locus is still a gap: if the entry is the ruling, the ruling has to be findable. Nine of the
+# ten already cited one, so this costs a line on the tenth (VERIFY, report 136's fourth addendum).
+_REFERENCE = ("instruction", "report", "PR #", "card")  # a card is a locus too: it is findable
 _ROUTE = ('"', "card", "instruction", "report", "chat")
 
 
@@ -156,6 +171,42 @@ def test_every_named_approval_carries_the_route_it_was_given_by():
         "an approval attributed to a person carries no route, so it cannot be told apart from a "
         "filled-in template. Add the quoted words, the decision card and the option taken, or the "
         "instruction that carried it:\n  " + "\n  ".join(routeless))
+
+
+def test_no_approval_line_is_left_unclassified():
+    """The first version of this asserted `len(person) + len(non_person) == len(lines)`, which
+    **cannot fail**: the two lists come from complementary predicates over the same list, so they sum
+    to the whole for any input, a file of nonsense included. **A guard written against vacuity
+    acquired a vacuous assertion in the same commit** (VERIFY, report 136's fourth addendum).
+
+    What it reads as, and now is: every `Approved by:` line falls into a **named** bucket, and the
+    unclassified set is empty. A new shape that matches no bucket fails here by name instead of
+    silently leaving the route limb's population.
+    """
+    lines = _approval_lines()
+    assert lines
+    buckets = {"person with a route": [], "session with a reference": [],
+               "template": [], "not yet decided": [], "unclassified": []}
+    for ln in lines:
+        low = ln.lower()
+        if ln.startswith("<Name>"):
+            buckets["template"].append(ln)
+        elif ln.startswith("not yet"):
+            buckets["not yet decided"].append(ln)
+        elif ln.startswith(_SESSIONS):
+            (buckets["session with a reference"] if any(r in ln for r in _REFERENCE)
+             else buckets["unclassified"]).append(ln)
+        elif any(m in low or m in ln for m in _ROUTE):
+            buckets["person with a route"].append(ln)
+        else:
+            buckets["unclassified"].append(ln)
+    assert not buckets["unclassified"], (
+        "these approval lines match no bucket -- a person's without a route, or a session's citing "
+        "no instruction or report, which is a ruling with no locus:\n  "
+        + "\n  ".join(buckets["unclassified"]))
+    assert len(buckets["person with a route"]) >= 10 and buckets["session with a reference"], (
+        f"the buckets have drifted: {{k: len(v) for k, v in buckets.items()}}. The register's "
+        "formatting has changed and this guard now covers a subset nobody counted.")
 
 
 def test_the_route_limb_covers_every_approval_line_and_not_one_formatting_variant():
