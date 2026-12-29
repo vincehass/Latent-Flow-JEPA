@@ -223,6 +223,24 @@ _SECRET_SHAPES = (
 # excluded because nothing has needed it to be.
 _MACHINE_NAME_FIELDS = frozenset({"host"})
 
+# Instruction 104 section 4, from the gap VERIFY and the requester both reached from different
+# sides: the exemption above is right and no OTHER limb looks at `host` for an institutional name.
+# `platform.node()` returns whatever the machine is called, and on a laptop behind an institutional
+# VPN that is a fully-qualified domain name whose domain names the institution -- the same family of
+# identifier as an account name. No committed record carries one; nothing stopped the next one.
+#
+# What is matched is the FORM, generically: a dot. What this project wants from the field is a bare
+# node name (`nid005003`, `fc30569`, `uan02`, `rc4284`), and the domain is the part that identifies
+# a site. Deliberately not a literal naming a site, a user or a machine: this file is committed to
+# a public repository, so **what is searched for must not be what is being hidden** -- the same
+# reason `scripts/draft_gate.sh` greps for `documentclass` rather than for a surname.
+#
+# The exemption is measured rather than assumed. Ten of the 1,462 committed records with a `host`
+# already contain a dot, all of them `MacBook-Pro.local`: `.local` is mDNS and names no
+# institution, so the heuristic's only false-positive class is the only class the corpus holds, and
+# a limb without this exemption would flag the existing corpus on the day it landed.
+_MDNS_SUFFIX = ".local"
+
 
 def _walk_strings(node: Any, trail: str = "") -> Iterator[tuple[str, str]]:
     """Every string anywhere in a record, **keys included**, with the path that reaches it.
@@ -274,6 +292,11 @@ def residual_secrets(record: dict) -> list[str]:
                 problems.append(f"{trail or '<root>'} carries {what}")
         if user and len(user) > 2 and trail not in _MACHINE_NAME_FIELDS and user in text:
             problems.append(f"{trail or '<root>'} carries the current account name")
+        if trail in _MACHINE_NAME_FIELDS and "." in text and not text.endswith(_MDNS_SUFFIX):
+            problems.append(
+                f"{trail} is {text.split('.', 1)[0]}.<domain>: a fully-qualified domain name, whose "
+                f"domain names an institution. This field wants a bare node name; `{_MDNS_SUFFIX}` "
+                f"is the one exempt suffix (mDNS, naming no institution)")
     return problems
 
 

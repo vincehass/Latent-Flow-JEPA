@@ -1793,6 +1793,18 @@ def main() -> None:
                  "baseline_reward": r["baseline_reward"],
                  "opponent_plan_spread": r["opponent_plan_spread"]}
                 for r in nash_per_episode]} if nash_per_episode else {}),
+            # DEV-031, ruled in instruction 104 section 2. The array `evaluate_pusht2` already
+            # builds and `pusht2_metrics` used to reduce with `np.mean` and discard. It changes
+            # what is WRITTEN and not what is computed, so no measured quantity moves.
+            #
+            # Why this one field and no distance field: `latentflow/envs/pusht.py` makes the
+            # log-reward `-||x_T - x*||^2` exactly, so the per-episode distance is
+            # `sqrt(-log_reward)`. Recording this makes BOTH estimands derivable -- the mean of
+            # -d^2, which D-86's tie-break ranks on, and the mean of d, which D-44's
+            # distance/log-reward equivalence assumed -- from one array, at any later date and
+            # without re-running. Nothing else is added; the authorisation is scoped to this array
+            # on this task (instruction 058 section 3).
+            "per_episode": {"log_reward": [float(v) for v in outcome["log_reward"]]},
             "cell": {"n_pushers": int(pcfg.n_pushers),
                      "horizon": int(pcfg.horizon),
                      "success_radius": float(pcfg.success_radius),

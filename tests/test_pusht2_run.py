@@ -155,6 +155,31 @@ def test_the_run_block_records_the_keys_the_table_and_the_floor_row_read():
     assert "goal_conditioned_log_reward" in block and "reward_slots(task)" in block
 
 
+def test_the_record_carries_the_per_episode_log_reward_array():
+    """DEV-031: the array the evaluation computes and used to discard reaches the record.
+
+    Read off the source, like its neighbours above, because a full PushT-2 run is minutes. That is
+    the weaker half of DEV-031's pass rule and is named as such: what it cannot show is that the
+    expression evaluates, which the smoke run in build report 092 section 2 is for. What it does
+    show is that the key is in THIS task's block and is the evaluation's own array rather than a
+    recomputation -- a second mean taken somewhere else could drift from `mean_log_reward` while
+    every assertion about the scalar still passed.
+    """
+    src = (ROOT / "scripts" / "run.py").read_text()
+    block = src[src.index('    if args.task == "pusht2":'):src.index('    if args.task == "maze2d":')]
+    assert '"per_episode": {"log_reward": [float(v) for v in outcome["log_reward"]]}' in block
+    # Scoped to this task: no other episode-task block gained one (instruction 058 section 3).
+    # GRN-500's fall-through has written `extra.per_episode` with every outcome key all along --
+    # which is F-22's shape once more, a convention kept on one task and absent on the other three
+    # -- so the count over the whole file is not 1 and an assertion that it were would be false
+    # about code this item did not touch.
+    # Scoped to this task, asserted on the whole file rather than per block: the GRN-500 path is
+    # a fall-through with no `if args.task` of its own, so a block-boundary scan puts its
+    # `extra.per_episode` inside whichever task block precedes it and the assertion fails about
+    # code this item never touched.
+    assert src.count('"per_episode": {"log_reward"') == 1
+
+
 def test_the_record_says_where_this_tasks_noise_is():
     """A reader of a Maze2D-N record knows the dynamics were noisy; a reader of this one would
     assume the same unless the record says otherwise, and the pairing argument differs because of

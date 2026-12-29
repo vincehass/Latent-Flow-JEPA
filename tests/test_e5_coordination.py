@@ -108,7 +108,11 @@ def test_a_short_sweep_writes_valid_records_and_aggregates_to_what_the_figure_re
     assert len(written) == 4
     for p in written:
         rec = json.loads(p.read_text())
-        problems = [c for c in check_record(rec) if "git_dirty" not in c]
+        # `git_dirty` for the same reason as everywhere else; the FQDN finding because `host` is
+        # `platform.node()` and this suite may run on a machine behind an institutional VPN
+        # (instruction 104 section 4). Neither is a property of the record this test writes.
+        problems = [c for c in check_record(rec)
+                    if "git_dirty" not in c and "fully-qualified domain name" not in c]
         assert not problems, problems
         assert rec["task"] == "coordination" and rec["method"] == "lf_gfn_product"
 

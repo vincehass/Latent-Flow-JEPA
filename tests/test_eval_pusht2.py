@@ -173,6 +173,31 @@ def test_the_metrics_carry_the_names_the_table_reads():
     assert set(pusht2_metrics(out, suffix="_x")) == {f"{k}_x" for k in m}
 
 
+def test_the_mean_log_reward_is_recoverable_from_the_per_episode_array(tmp_path):
+    """DEV-031's pass rule, the half that does not need a run: the array and the scalar agree.
+
+    `scripts/run.py` writes `outcome["log_reward"]` under `extra.per_episode.log_reward` and
+    `pusht2_metrics` reduces the same list with `np.mean`, so a reader who recomputes the scalar
+    from the array must land on the recorded one. If they ever disagree, the recorded tie-break is
+    not the mean of the recorded episodes and D-86's ordering is over a quantity nobody can check.
+
+    The distance half is asserted too, because the array is recorded rather than a distance field
+    precisely on the strength of `log_reward = -||x_T - x*||^2`: if that identity does not hold,
+    `sqrt(-log_reward)` is not the per-episode distance and DEV-031's reason for adding no second
+    field is false.
+    """
+    env = _env()
+    eps = make_pusht2_episodes(env, 7, 9)
+    out = evaluate_pusht2(eps, lambda ep: _noop(env.cfg), env)
+    m = pusht2_metrics(out)
+    written = [float(v) for v in out["log_reward"]]          # exactly what run.py puts in `extra`
+    assert len(written) == m["n_episodes"] == 9
+    assert float(np.mean(written)) == pytest.approx(m["mean_log_reward"], abs=0.0, rel=1e-15)
+    for ep, lr, end in zip(eps, written, out["final_block_pose"], strict=True):
+        d = float(np.linalg.norm(np.asarray(end)[:2] - np.asarray(ep.goal)))
+        assert float(np.sqrt(-lr)) == pytest.approx(d, rel=1e-6, abs=1e-9)
+
+
 def test_the_reference_plan_beats_the_noop_which_is_what_makes_the_column_readable():
     """Not a result -- it uses a quantised demonstrator, not a method. It is here because a task
     whose demonstrator cannot beat "do nothing" has no range for nine methods to differ in, and on
