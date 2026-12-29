@@ -35,13 +35,18 @@ and must survive this change.
    `mean_log_reward` takes 20 distinct values across PLDM's 20 and 8 across SIGReg-WM's 8.
 
 The second selects, on the tie-break, **only when all three hold**: the selection metric is
-degenerate; the tie-break is present on **every** record in the sweep; and the tie-break takes as
-many distinct values as there are records. If any fails, refuse exactly as today.
+degenerate; the tie-break is present on **every** record in the sweep; and the tie-break has a
+**unique argmax**. If any fails, refuse exactly as today.
 
-**Why the third condition and not merely "more than one value".** A tie-break with three values
-across twenty configurations would select a group and then fall back to sort order inside it, which
-is the fault the guard exists to prevent, wearing the tie-break's name. Require that it
-discriminates completely or do not use it at all.
+**Why unique argmax and not "more than one value", and not completeness either.** More than one
+value is too weak: a tie-break with three values across twenty configurations selects a group and
+then falls back to sort order inside it, which is the fault the guard exists to prevent wearing the
+tie-break's name. **Completeness — as many distinct values as records — is too strong, and that was
+my first draft's error**: it refuses a sweep whose winner is unambiguous because two configurations
+below it happen to tie, which is not the fault being guarded against. The guard's purpose is that
+selection never fall back to sort order, and **a unique argmax is exactly that purpose stated as a
+condition.** Both sweeps have one (20 of 20 and 8 of 8 distinct values, so the point is not
+load-bearing today; the bar is).
 
 **What the selection must print, because the number alone is misleading** (D-86's three caveats,
 and they are part of the ruling rather than commentary):
@@ -59,32 +64,37 @@ shown to land, with the anchor asserted to have matched.
 
 ---
 
-## §2 — Whether the finals can answer their own estimand, which decides when they run
+## §2 — RULED: record the per-episode log-reward, and the finals then answer their own estimand
 
 The requester's report raises a sharper form of D-86's first caveat than I wrote it in: D-44's
 distance/log-reward equivalence is **mean of −d² against mean of d**, and those two order
 differently whenever per-episode variance differs across configurations. On GRN-500 it never
-mattered. Here it could decide the whole selection, because the sweep spans 6.7e-4.
+mattered. Here it could decide the whole selection, because the sweep spans 6.73e-4.
 
-**The question is not which form is right. It is whether the answer is recoverable afterwards.**
-Today it is not: these records carry **no `per_episode` block at all** — `extra.episodes` is four
-scalars — so the unsquared ordering cannot be computed from any committed artifact, at any later
-date, without re-running. Ten-seed finals are about ten Mac-hours; spending them on an ordering
-that cannot be checked is how that becomes ten hours spent twice.
+**This section asked a factual question and the answer came from source rather than from a BUILD
+cycle, so the ruling is made here.** `latentflow/eval/pusht2.py:328` appends `log_reward` for every
+episode, `:341` returns every quantity as an array, and `:346`/`:351` reduce with `np.mean`. **The
+per-episode values exist and are discarded at the metrics step.**
 
-**So, before any finals run, report which of these is true of `scripts/run.py` as it stands:**
-whether the PushT-2 evaluation path already computes per-episode end-state distances internally and
-discards them, or whether it never forms them. **Quote the lines.** The two answers have different
-costs and I will rule on the strength of that, not on an estimate:
-- if they exist and are discarded, recording them is a change to what is written and not to what is
-  computed, so no measured quantity moves;
-- if they are never formed, computing them is new work inside the evaluation loop and instruction
-  058 §3 applies — I rule before anything is added.
+**RULING. Record the per-episode `log_reward` array, and nothing else.** Three reasons it is the
+right field rather than a distance field:
+- `latentflow/envs/pusht.py:389-391` is `-||Δ||²` exactly, so **d per episode is `sqrt(-log_reward)`**
+  and recording this one array makes **both** estimands derivable — mean of −d² and mean of d —
+  without adding a distance quantity anywhere;
+- it changes **what is written and not what is computed**, so no measured quantity moves and no
+  existing record's meaning changes;
+- it is one array of floats per record, on records that already carry `extra.episodes`.
 
-**Do not decide this yourself and do not add the field.** Report the finding; the ruling and the
-deviation entry are mine.
+**This is a deviation and gets an entry** naming D-86, D-44 and the estimand question, written by me
+and not by BUILD. Instruction 058 §3 bars adding a field on BUILD's own judgement; this is the
+ruling that authorises exactly one, scoped to this array.
 
----
+**Pass rule.** A PushT-2 record written after the change carries `extra.per_episode.log_reward` with
+one value per episode; `mean_log_reward` recomputed from that array equals the recorded scalar to
+floating-point tolerance; and the existing 48 records are untouched, since the fix cannot reach
+records already written — **the squared-versus-unsquared question stays unanswerable for the tuning
+sweep and becomes answerable for the finals.** Say that in the report rather than implying the whole
+question is closed.
 
 ## §3 — SIGReg-WM's two independent defects (ESC-022)
 
@@ -108,10 +118,15 @@ search space**, because report 090 §3's withdrawn inference turned on all eight
 sitting on the flat plateau, and a grid that cannot move the one constant that matters cannot
 answer instruction 089 §1 item 3.
 
-**Pass rule.** The statistic must stop being constant across the collapse regime: show it taking
-distinct values at std 1e-9, 1e-3 and 0.05 after the change where it took one before, **at a stated
-batch shape**, and show the gradient on a collapsed latent is no longer ~7,000× weaker than on a
-healthy one. **No claim about SIGReg the method may be written until this lands**; until then the
+**Pass rule, and the first version of it passed vacuously.** "Distinct values at std 1e-9, 1e-3
+and 0.05" is met at λ = 1 by floats differing in the **seventh significant figure** — the rule is
+satisfied and the defect is untouched. So the bar is quantitative: at a **stated batch shape**, the
+statistic at std 1e-9 must differ from its value at unit scale **by at least an order of magnitude**,
+and the gradient on a collapsed latent must no longer be ~7,000× weaker than on a healthy one. The
+gradient limb is the one with teeth; the value limb only counts with a magnitude attached.
+**A pass rule that any two distinct floats satisfy is not a pass rule** — and §1 of this same
+instruction sets the strictest condition of its kind while §3 set the weakest, which is worth
+noticing about my own drafting rather than only fixing. **No claim about SIGReg the method may be written until this lands**; until then the
 only sentence the paper may carry is "our SIGReg-WM collapses on PushT-2 at every configuration
 tried". The earlier framing — that the collapse generalises to the method built to prevent it — is
 withdrawn and must not reappear.
@@ -134,36 +149,45 @@ a site, a user or a machine: this file is committed to a public repository, and 
 for must not be what is being hidden** — the same reason `scripts/draft_gate.sh` greps for
 `documentclass` rather than for a surname.
 
-**Pass rule.** A record whose `host` is `rc4284` passes; one whose `host` is
-`node17.example-cluster.example.org` is flagged, naming the field. Extend the pre-push scan to run
+**The premise that no record carries a dot is FALSE, and the limb must carry an exemption.** Ten of
+the 1,462 records with a `host` already contain one, all of the form `MacBook-Pro.local`. `.local`
+is mDNS and names no institution, so the heuristic's only false-positive class is the only class
+present in the corpus — a limb without the exemption flags the existing corpus and its pass rule
+contradicts itself. **Exempt the `.local` suffix, state why in the comment, and keep the rule
+otherwise generic.**
+
+**Pass rule.** A record whose `host` is `rc4284` passes; one ending `.local` passes; one whose `host`
+is `node17.example-cluster.example.org` is flagged, naming the field; and **the existing corpus
+passes in full**, which is the limb that would have caught this premise. Extend the pre-push scan to run
 the same limb, and show it failing on a crafted record and passing on the existing corpus.
 
 ---
 
-## §5 — The estimate that was 68× too high, and every estimate like it
+## §5 — The estimate was 68× too high because it read the wrong cell of its own table
 
-The PushT-2 steps regeneration was estimated at **~46 CPU-minutes** and took **40.5 s**. That is
-not a small miss: 55 s per 120 episodes extrapolated to 6,000 gives 2,750 s, which is **67.9× the
-measured cost**.
+The PushT-2 steps regeneration was estimated at **~46 CPU-minutes** and took **40.5 s** — 55 s per
+120 episodes extrapolated to 6,000 gives 2,750 s, **67.9×** the measured cost.
 
-**A hypothesis to test rather than a conclusion, because it is checkable from the records.** The
-55 s per 120 episodes was measured on a **best-of-192 search**; if the steps regeneration ran at
-`best_of = 1`, the goal-directed half does one rollout instead of 192, which is a factor of
-**96.5×** on rollout count — the right order for the 67.9 observed. **Read `config.best_of` off
-both records and say whether they differ.** If they do, the estimate was carried across a
-configuration boundary, not a scale one, and the lesson is the same family as this week's others:
-**a cost is a property of the configuration it was measured under.**
+**My first draft guessed a configuration boundary and asked BUILD to confirm it from
+`config.best_of`. That instruction is withdrawn: no steps-regeneration record exists and no PushT
+record carries `best_of = 1`, so the check could not have been run.** The answer was already in
+report 082 §3's own table, three cells to the left: **K = 1 costs 0.9 CPU-s per 120 episodes and
+K = 192 costs 55.** The estimate took the K = 192 row; the steps regeneration **replays the shipped
+plans** and does no search, so the right figure is K = 1 — **0.9 × 50 = 45 s against 40.5 measured,
+a factor of 1.11.**
 
-**Then audit the siblings, which is the part that matters more than this one number.** This
-project has already been bitten once in the same shape: `docs/BUDGET.md:85` records a phase-1
-projection from a 60-step basis that was **15.3× too high**, and the response was a convention —
-`is_projection: true`, `projected_*` field names, and a `projection_basis` string saying what the
-basis was. **Report every cost figure in `docs/BUDGET.md` that is an extrapolation and does not
-carry that convention**, with the basis each rests on. Do not correct them in this item; list them.
-A figure's basis is part of the figure, and this is the audit that finds the ones where it was
-dropped.
+So this was not a failed extrapolation. **The extrapolation was sound and was performed from the
+wrong row of a table that contained the right one.** That is worth more than the 40 seconds it cost:
+a projection can be wrong because its basis is wrong, and a basis can be wrong while sitting beside
+the correct one in the same artifact.
 
----
+**What is still owed, and it is the part that matters: audit the siblings.** This project has been
+bitten once in the neighbouring shape — `docs/BUDGET.md:85` records a phase-1 projection from a
+60-step basis that was **15.3× too high**, and the response was a convention: `is_projection: true`,
+`projected_*` field names, and a `projection_basis` string saying what the basis was. **Report every
+cost figure in `docs/BUDGET.md` that is an extrapolation and does not carry that convention, with the
+basis each rests on, and say for each whether the basis is the configuration the work will actually
+run in.** Do not correct them here; list them.
 
 ## What not to do in any section
 
