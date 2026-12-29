@@ -124,7 +124,7 @@ a quarter. **Never write this as "×2 for the finals"; write the two components.
 | PLDM, one seed | 2 × 241 s phase 1 + 2 × 34 s planning | **≈549 s** |
 | PLDM, 10 seeds | | **≈1.5 h** |
 | SIGReg-WM re-tuning, *k* = 3 | 24 configurations × 525.5 s at the tuning budget | **≈3.5 h** |
-| SIGReg-WM, one seed | 2 × 241 s phase 1 + 2 × 288 s planning | **≈1,051 s** |
+| SIGReg-WM, one seed | 2 × 338 s phase 1 + 2 × 188 s planning | **≈1,051 s** |
 | SIGReg-WM, 10 seeds | | **≈2.9 h** |
 | **total** | | **≈7.9 Mac-hours** |
 
@@ -133,6 +133,27 @@ sweeps ran the same twenty seeds, **100 to 119**, so each planner run pairs with
 at *its own* seed. Reproduced here: the planner run's wall, minus its measured planning time (per-call
 median **0.0336 s** × 1,000 calls = **33.6 s**), minus that seed's phase-1 wall leaves a residual of
 **+2.7 s median, range +0.8 to +5.7, positive in 20 of 20** — about 1 % of a run and never above 2.4 %.
+
+**REQUIRED FIX, VERIFY report 137's second addendum, and the row above carries the corrected
+figures.** My first SIGReg-WM row read `2 × 241 s phase 1 + 2 × 288 s planning`. The 241 is
+**PLDM's** phase-1 figure carried across arms, and 288 is not a measured quantity anywhere — it is
+what planning has to be for `2 × 241 + 2 × x` to reach the total the ×2 had already given.
+Measured on the same 8 records: wall median **525.5 s**, planning **188.0 s** (per-call median
+× 1,000 calls), remainder **337.5 s**. `2 × 338 + 2 × 188 = 1,051`; mine came to 1,058, which
+is why the row read sound.
+
+**Two things about this are worth more than the arithmetic.** The tell was **textual, not numerical**:
+241 appears in both arms' rows, and two arms with different training losses do not share a phase-1
+cost. Checking the total could not catch it, and did not — so this is the week's own family (a
+quantity carrying a hidden qualifier, here the arm) **committed inside the correction written for it,
+in the paragraph that forbids it.**
+
+**And it pointed the wrong way for §3.** The bandwidth and sample-count repairs change the statistic
+computed in the **training loss**, so they move **phase 1**, not planning. SIGReg's phase 1 is already
+**96 s longer than PLDM's** for exactly that reason — 337 against 241 — and a post-re-tune timing
+read against a 241 s baseline would credit that whole gap to the repair. **The arm whose cost is about
+to change is the arm whose components were mislabelled.** So §3's re-tuning is timed against
+**337.5 s**, and the expected direction is that it rises.
 
 **The residual is not noise, and naming it beats absorbing it:** its sign is constant because a planner
 run also does phase 2 and episode setup, which the planning timer does not count. So the model is
