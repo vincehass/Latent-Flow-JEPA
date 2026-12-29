@@ -143,8 +143,23 @@ _NON_PERSON = _SESSIONS + ("not yet", "<Name>")
 # A session approving its own entry needs no route -- the entry IS the ruling -- but a ruling with
 # no locus is still a gap: if the entry is the ruling, the ruling has to be findable. Nine of the
 # ten already cited one, so this costs a line on the tenth (VERIFY, report 136's fourth addendum).
-_REFERENCE = ("instruction", "report", "PR #", "card")  # a card is a locus too: it is findable
-_ROUTE = ('"', "card", "instruction", "report", "chat")
+def _has_locus(line: str) -> bool:
+    """A locus is a reference, not a word.
+
+    A quotation is a locus by itself: it says what was decided and anyone can contradict it. An
+    instruction, report or PR number is a locus: it is openable from this repository. **A decision
+    card is a locus only with the option quoted** -- the medium is not the condition, saying what was
+    chosen is. `on the card` names something a reader of this repository cannot open and cannot
+    contradict, and `_ROUTE` accepting the bare substring `card` was the last path by which a locus
+    could be a word (VERIFY, report 136's fifth addendum). All three card routes in the register
+    quote their option, so requiring it costs nothing today and closes that path.
+    """
+    low = line.lower()
+    if '"' in line:
+        return True
+    return any(token in low for token in ("instruction", "report", "pr #"))
+
+
 
 
 def test_every_named_approval_carries_the_route_it_was_given_by():
@@ -166,7 +181,7 @@ def test_every_named_approval_carries_the_route_it_was_given_by():
     lines = _approval_lines()
     assert lines, "the register carries no `Approved by:` line at all; rewrite this guard, do not delete it"
     person = [ln for ln in lines if not ln.startswith(_NON_PERSON)]
-    routeless = [ln for ln in person if not any(m in ln.lower() or m in ln for m in _ROUTE)]
+    routeless = [ln for ln in person if not _has_locus(ln)]
     assert not routeless, (
         "an approval attributed to a person carries no route, so it cannot be told apart from a "
         "filled-in template. Add the quoted words, the decision card and the option taken, or the "
@@ -194,9 +209,9 @@ def test_no_approval_line_is_left_unclassified():
         elif ln.startswith("not yet"):
             buckets["not yet decided"].append(ln)
         elif ln.startswith(_SESSIONS):
-            (buckets["session with a reference"] if any(r in ln for r in _REFERENCE)
+            (buckets["session with a reference"] if _has_locus(ln)
              else buckets["unclassified"]).append(ln)
-        elif any(m in low or m in ln for m in _ROUTE):
+        elif _has_locus(ln):
             buckets["person with a route"].append(ln)
         else:
             buckets["unclassified"].append(ln)
