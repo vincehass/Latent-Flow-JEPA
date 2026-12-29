@@ -87,3 +87,51 @@ than the differences between them.
 Signatures read at the two files named. The attenuation claim simulated at the measurement's own n
 with the project's Spearman (`scipy.stats.spearmanr`), 4,000 worlds a cell. Secrets scan with the
 stored pattern: clean. Draft gate against `origin/main`: clean.
+
+---
+
+## ADDENDUM, 29 Dec (VERIFY), the revision at `89fb53a` — §4 needs no change of units, and it does need a way to be decided
+
+Both required items are in: §2 carries √ρ_xx with the inverted example left visible, three passes with
+ρ_xx as the mean over the three pairs and its spread, and ρ_obs, ρ_xx, √ρ_xx and the bounded ratio all
+printed. The cost is restated at 14,400 true rollouts.
+
+**ORCHESTRATOR is right that §4's three readings do not need restating in corrected units.** They are
+written against "the ceiling" rather than against a number, so the correction flows into them: *near
+zero while the ceiling is substantial*, *close to the ceiling*, and *in between* all take their meaning
+from whatever √ρ_xx turns out to be. Changing the units there would add nothing.
+
+**What §4 does need, and it is the one thing on this branch that cannot be fixed afterwards, is a rule
+for deciding which reading applies.** All three are comparisons between two estimates, and at 32
+candidates both estimates are very wide. Fisher-z intervals for a Spearman at n = 32:
+
+| ρ_obs | 95 % interval |
+|---|---|
+| 0.00 | [−0.368, +0.368] |
+| 0.30 | [−0.076, **+0.601**] |
+| 0.59 | [+0.284, +0.787] |
+
+**At n = 32 an observed 0.30 contains both zero and 0.59**, so the very example §2 is built around
+satisfies *near zero* and *close to the ceiling* at the same time, and the middle category is whatever
+the reader wants it to be. That is not a flaw in the three readings; it is the sample size meeting
+them.
+
+Two prior commitments close it, both cheap because the scores already exist:
+
+1. **Decide each reading against intervals rather than point estimates.** *Near zero while the ceiling
+   is substantial* requires ρ_obs's interval to contain zero **and** exclude the ceiling; *close to the
+   ceiling* requires it to contain the ceiling **and** exclude zero; anything else is the middle
+   reading, including the case where it contains both. Written this way the three readings stay as
+   they are and become decidable, and the case that is currently ambiguous lands in the category the
+   instruction already reserves for it.
+2. **Raise n by pooling, not by enlarging the candidate set.** A correlation over 32 candidates in one
+   episode is one draw. The planner returns scores for every episode, so the natural estimator is a
+   **Spearman per episode, aggregated across episodes and seeds** — the project's own IQM with a
+   bootstrap over episodes — rather than a single ρ over 32. The ceiling is estimated the same way,
+   per episode across the three passes. That turns a ±0.34 interval into one narrow enough for §4's
+   categories to separate, and it costs nothing beyond what §3 already prices, because the second and
+   third passes supply the same episodes.
+
+If only one of the two goes in, make it the first: a reading that cannot be decided is the same defect
+as a check that cannot fail, which is now item 30's near relation and was item 30's second instance
+four hours ago.
