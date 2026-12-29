@@ -6,7 +6,7 @@ item: M5.2
 status: done
 branch: build/104-selection-sigreg-passrule
 pr: ""
-commit: PENDING
+commit: 06e2c39
 instruction: reports/orchestrator/2026-12-29_104_instruction_selection-sigreg-passrule.md
 tests: "2474 passed, 7 skipped, 4 deselected"
 fir_job_ids: []
