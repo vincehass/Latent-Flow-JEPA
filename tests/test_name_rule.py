@@ -110,30 +110,67 @@ def test_the_register_that_carries_the_name_on_purpose_still_does(carriers: set[
     )
 
 
+def _approval_lines() -> list[str]:
+    """Every `Approved by:` line in the register, normalised so one formatting variant cannot hide a
+    subset. The register uses at least five shapes -- `Name (date, ...)`, `Name date (ref)`,
+    `**Name, date**, ...`, `**not yet** -- ...`, and a `**D-N: approved by ...**` prefix -- and the
+    bolded form is the convention every entry from 2026-12-27 onward uses. A guard that matched only
+    `^- Approved by: [A-Z][a-z]+ \(\d{4}-` covered **4 of 27** and so missed the shape the next
+    entry would most naturally take (VERIFY, report 136's third addendum). Normalise, then match.
+    """
+    text = (REPO / "docs" / "DEVIATIONS.md").read_text()
+    out = []
+    for raw in text.splitlines():
+        if "Approved by:" not in raw:
+            continue
+        line = raw.split("Approved by:", 1)[1].replace("**", "").strip()
+        out.append(line)
+    return out
+
+
+_NON_PERSON = ("ORCHESTRATOR", "BUILD", "VERIFY", "not yet", "<Name>")
+_ROUTE = ('"', "card", "instruction", "report", "chat")
+
+
 def test_every_named_approval_carries_the_route_it_was_given_by():
     """A name and a date are a form; the route is the evidence the approval happened.
 
-    `docs/DEVIATIONS.md`'s template offered `<Name> (date)` as a filled-in alternative, and
-    `_the_name()` above asserts that exactly this shape exists -- so a fabricated approval line is
-    not something the guard would have caught, it is **the shape the guard asks for**. On
-    2026-12-29 an entry was drafted ending `Approved by: <the requester's name> (2026-12-29)` for a
-    deviation the
-    requester had never seen; it was stopped before it reached the file, and no reading of the prose
-    would have found it.
+    `docs/DEVIATIONS.md`'s template offered `<Name> (date)` as a filled-in alternative with the name
+    already printed, and `_the_name()` above asserts that exactly this shape exists -- so a
+    fabricated approval line is not something that guard would have caught, it is **the shape the
+    guard asks for**. On 2026-12-29 an entry was drafted ending
+    `Approved by: <the requester's name> (2026-12-29)` for a deviation the requester had never seen;
+    it was stopped before it reached the file, and no reading of the prose would have found it.
 
     The repair is not a check on the name. It is that **a real approval with no route is
-    indistinguishable from an invented one**, so every named approval must say HOW it was given: the
-    requester's own words quoted, the decision card and the option taken, or the instruction that
-    carried it. Nine of the register's eleven name-carrying lines already did; the two that did not
-    (DEV-027 and DEV-028) were genuine approvals, which is exactly the point.
+    indistinguishable from an invented one**, so every approval attributed to a PERSON must say how
+    it was given: their own words quoted, the decision card and the option taken, or the instruction
+    or report that carried it. An entry ruled by one of this loop's own sessions is exempt, because
+    there the register entry IS the ruling and there is no outside judgement being reported.
     """
-    text = (REPO / "docs" / "DEVIATIONS.md").read_text()
-    lines = [ln for ln in text.splitlines()
-             if re.match(r"^- Approved by: [A-Z][a-z]+ \(\d{4}-", ln)]
-    assert lines, "the register's named-approval shape has changed; rewrite this guard, do not delete it"
-    routeless = [ln for ln in lines
-                 if '"' not in ln and "card" not in ln.lower() and "instruction" not in ln.lower()]
+    lines = _approval_lines()
+    assert lines, "the register carries no `Approved by:` line at all; rewrite this guard, do not delete it"
+    person = [ln for ln in lines if not ln.startswith(_NON_PERSON)]
+    routeless = [ln for ln in person if not any(m in ln.lower() or m in ln for m in _ROUTE)]
     assert not routeless, (
-        "a named approval line carries no route, so it cannot be told apart from a filled-in "
-        "template. Add the quoted words, the decision card and the option taken, or the "
+        "an approval attributed to a person carries no route, so it cannot be told apart from a "
+        "filled-in template. Add the quoted words, the decision card and the option taken, or the "
         "instruction that carried it:\n  " + "\n  ".join(routeless))
+
+
+def test_the_route_limb_covers_every_approval_line_and_not_one_formatting_variant():
+    """The limb above is only as good as the lines it reaches, and the first version reached 4 of 27.
+
+    This asserts the partition is total: every `Approved by:` line is either attributed to one of
+    this loop's sessions, or to the template, or it is a person's and carries a route. A new
+    formatting variant therefore cannot quietly fall outside the limb -- it lands here instead, where
+    the count is checked rather than assumed.
+    """
+    lines = _approval_lines()
+    person = [ln for ln in lines if not ln.startswith(_NON_PERSON)]
+    non_person = [ln for ln in lines if ln.startswith(_NON_PERSON)]
+    assert len(person) + len(non_person) == len(lines)
+    assert len(person) >= 10, (
+        f"only {len(person)} of {len(lines)} approval lines were read as a person's. The register's "
+        "formatting has changed and this guard is now covering a subset nobody counted -- which is "
+        "the exact defect it was written for.")
