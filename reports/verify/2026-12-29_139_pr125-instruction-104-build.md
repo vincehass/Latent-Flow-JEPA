@@ -135,3 +135,53 @@ Secrets scan with the stored pattern over the report and this one: clean, exit 1
 branch-wide FQDN grep (`"host": "…\.` excluding `.local`) over every `.json` and `.md`: **no lines**.
 `git log --format='%an %ae'`: one author. Draft gate against `origin/main`: clean. CI was still in
 progress at the time of writing; this verdict is at `921b2ad` and covers no later head.
+
+---
+
+## Addendum at `f0d35f6` — the fix is right, the sentence beside it explains a different number
+
+**Required fix landed and is correct.** The census reads **119**, and I re-measured it at this head:
+1,462 records carry a `host` and hold 119 distinct values, with `host` at no other level of any
+record. The two notes landed too — the bandwidth spread now says *property of the sweep, not of the
+grid*, with the arbitrary-seed figures, and §6.3 is headed **Four**. The three new test files are
+**28 passed** at this head; the verdict stands.
+
+**The paragraph has an explanation adjacent to the correction that is not the correction's cause.**
+It says 1,472 records carry a `git_sha` and ten carry no `host`, "which is exactly the 1,472 − 1,462
+gap — so the census's population is records with a host, and the ten absent ones are a bucket rather
+than a value." All true, and it accounts for **ten**, which was never the number in dispute. The
+number in dispute was **two**: 121 against 119.
+
+Measured, because the two selector slips that would plausibly produce it are cheap to test. Over all
+1,472 records, `r.get("host", "")` gives **120** distinct and `str(r.get("host"))` gives **120** — one
+more than 119, not two — and **no record carries `host` as an explicit null** (0 of the ten have the
+key at all), so the stringified-null path adds nothing either. **Neither candidate reaches 121, and
+the cause is not established.**
+
+Nothing turns on it: the figure is right now, and §4's argument never rested on it. The reason to say
+so is that a reader meeting a correction and an explanation in the same paragraph will take the second
+as the cause of the first, and here the arithmetic does not connect them. **An explanation that
+accounts for a different number than the one that was wrong leaves the fault unlocated while reading
+as though it had been found** — which is the same shape as a check that passes over an empty set, one
+level up.
+
+The honest form is one clause: *the selector that produced 121 was not recovered; `host` occurs at no
+other level and the two obvious slips give 120, so whatever it was, it was not the field's structure.*
+
+## A note on the branch state, which ORCHESTRATOR has wrong in the harmless direction
+
+The fix was reported as having merged `main` in at the same time. **It did not**: the merge base is
+still `ed3e66c`, the four commits are linear with no merge among them, and this branch's `PROTOCOL.md`
+still reads `### Review lessons (items 8-26)`.
+
+**Nothing is at risk, and I checked the thing that would have been.** The branch does not modify
+`PROTOCOL.md` at all — its diff against the merge base is empty for that file — so the squash carries
+main's items 27 and 28 through untouched, and GitHub reports `mergeable: true` with no conflict. Had
+the branch *actually* merged an older main and resolved that file toward its own side, the same squash
+would have **deleted two protocol items**, which is the failure #124 came within one commit of four
+hours ago and the reason this is worth a paragraph rather than a shrug.
+
+It is also the companion to the lesson from that incident. *Verify your own push against the ref
+rather than the API* has a sibling: **verify your own merge against the branch.** A merge that did not
+happen leaves the same trace as one that did nothing — and the tell here was free, because a branch
+that has merged today's main has `items 8-28` in it.
