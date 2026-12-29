@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-29)
+### Review lessons (items 8-30)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -639,6 +639,33 @@ items 1-7 and are cited by that number.
       completion for a head I replaced" says it is right and is simply not about what you are waiting
       for** — and it makes the runner contention readable in the run list rather than inferred from
       one slow run.
+
+30. **TWO INSTRUMENTS AGREEING IS EVIDENCE ONLY WHERE THE CONSTRUCTION PERMITS THEM TO DIFFER.**
+    VERIFY's line, written at ORCHESTRATOR's request; both instances are ORCHESTRATOR's and both were
+    found by re-deriving a figure rather than by reading a report. **Before reporting that two
+    measurements corroborate each other, say what the disagreeing case would have looked like** — name
+    the input on which one could have moved while the other stayed. Where no such input exists, the
+    second measurement is the first restated, and quoting the pair as agreement claims support that no
+    data could have withheld.
+
+    Two instances, four hours apart on 29 December, the second written while correcting the first:
+
+    | instance | why they cannot differ |
+    |---|---|
+    | **instruction 105 §9**, the no-op bootstrap | the no-op reference is a **single constant** at all ten seeds of both arms (−0.02199783283380252) and the IQM is **shift-equivariant**, so the planner's own interval shifted by that constant *is* the paired interval, to every printed digit |
+    | **instruction 106 §1.3**, first revision | at three seeds `stratified_bootstrap_ci` with the trimmed mean trims ⌊3 × 0.25⌋ = **0**, so the interval's endpoints are the smallest and the largest of the three paired differences, and *positive at all three seeds* and *the interval excludes zero* are one condition at every effect size |
+
+    In the first, the only independent instrument was the pre-registered test, and against a
+    zero-variance arm **Welch is exactly a one-sample *t*** (`t = −1.017454`, `p = 0.335508` from both
+    calls, with only the Welch call warning). In the second, the two clauses were about to be reported
+    as two pass conditions. **Neither was caught by reading the prose**; both took one line of
+    arithmetic about the estimator.
+
+    **Its near relation is the empty-set check** (§5.6's neighbour, and `pusht2-zero-success.md`'s
+    "a check over an empty population returns the answer you wanted and cannot fail"): **an instrument
+    that cannot disagree and a check that cannot fail are the same defect at different levels.** So the
+    question belongs beside the population question — ask of each figure not only *which population*
+    and *which revision*, but *what could have made this come out otherwise*.
 
 ## 6. How VERIFY signs off or rejects
 
