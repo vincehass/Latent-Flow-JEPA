@@ -73,7 +73,7 @@ is usually that document's own subsection, not an item here** -- `instruction 02
 6. A pre-registered prediction (P1–P7) that comes out unsupported is reported as unsupported. It is **not** a bug and **not** an escalation. Never re-tune or re-run to change a conclusion; any extra run must be logged as such in the report.
 7. Any deviation from `paper/appendix.tex` (section "Detailed experimental design") is a **protocol deviation**: it needs a line in `docs/DEVIATIONS.md` and an ORCHESTRATOR approval before results produced under it are used. Deviations that change a pre-registered decision rule, seed count, metric definition or tuning budget need Vincent (section 7).
 
-### Review lessons (items 8-28)
+### Review lessons (items 8-29)
 
 Each item below records a fault that occurred in this loop, names its instances, and states the rule
 it generalises to. None was written from argument alone. They are numbered in the same series as
@@ -611,6 +611,34 @@ items 1-7 and are cited by that number.
       slipping outside. The same fault appeared three times in that one file — `_the_name()` through
       one variant, the limb through one shape, the helper through one physical line — and **the
       common form is that each selector was checked against the population it returned.**
+
+29. **A LOCAL ARTEFACT ANSWERS INSTANTLY AND NEVER SAYS IT IS OUT OF DATE — read the remote.**
+    Three faults in one hour, 29 Dec, all the same move: asserting the state of a remote from
+    something on your own machine.
+    - **Your own push.** `gh api pulls/N --jq '.head.sha'` read seconds after your own push returns
+      the **previous** head. `git ls-remote origin refs/heads/<branch>` is correct immediately. So
+      "read `head.sha` from the API every time" holds for **someone else's** push and is the wrong
+      instrument for your own. **The tell is indistinguishable from a failed push for a few
+      seconds**, which is how a landed merge gets reported as not landed.
+    - **Your own merge.** Every fetch in a session that names an explicit refspec for a topic branch
+      leaves `origin/main` where it was, so `git merge origin/main` runs against a commit already in
+      the history, **does nothing, and succeeds**. A stale remote-tracking ref is worse than a wrong
+      read: it is a read that succeeds, agrees with itself, and is checkable against nothing. Fetch
+      `main` **by name** before any claim about containment, then
+      `git merge-base --is-ancestor origin/main HEAD`. **Verify your own merge against the branch,
+      not against your account of it** — a merge that did not happen leaves the same trace as one
+      that did nothing, and here the tell was free, because a branch carrying today's main has the
+      newest item number in this heading.
+    - **What it nearly cost:** had the branch merged an older main and resolved a register toward its
+      own side, the squash would have **deleted two items of this file** — which another branch came
+      within one commit of the same night.
+    - **A "stale check-suite event" is usually not stale**: it is a **completion for a head you have
+      replaced**, arriving in completion order while the current head's run is still going. Seven
+      runs on one branch in thirteen minutes, every one a success. The habit is unchanged; the
+      diagnosis is not. "Stale" says the notification is wrong and invites ignoring it; **"a
+      completion for a head I replaced" says it is right and is simply not about what you are waiting
+      for** — and it makes the runner contention readable in the run list rather than inferred from
+      one slow run.
 
 ## 6. How VERIFY signs off or rejects
 
