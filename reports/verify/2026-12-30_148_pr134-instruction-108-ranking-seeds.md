@@ -87,3 +87,28 @@ conclusive* holds unconditionally, and *failure is conclusive* holds **to the ex
 correlates with what selection optimised**. Name that in the same sentence; it does not change what
 to run, and it stops the stronger half being quoted as if the graph's favourability had been
 measured.
+
+## Addendum, reviewed at `3847b1699d325dd87b38b0392cc94016d9547678`
+
+All five items are in. §3 now transfers on the middle **or** the near-ceiling reading and stops only
+on near-zero; §0 carries the per-plan factor with the 35,000-against-42,000 mismatch stated, all
+three measurements with their 1.40× spread, and the x86 caveat on any M1 wall derived from 4.57; §2's
+control reads 0.383 core-hours with the reason; and §2 names the unmeasured correlation between
+D-53's selection criterion and ranking fidelity, with the limit that this control may never be read
+as confirming the published ten-seed number.
+
+**The fifth was found after the first four: `docs/DECISIONS.md`'s D-93 row still asserted the
+withdrawn 10.3× while the instruction one file over called it withdrawn** — the report carrying the
+correction and the register carrying the error, which is this week's fourth instance of a correction
+landing beside the claim rather than in it, and the first where the surviving copy is the **register
+row**, the artefact that is quoted and that outlives the branch. Now corrected; zero live occurrences
+in `docs/`, the one in `docs/BUDGET.md:280` being an unrelated row and the reports being records.
+
+**And how it survived is worth more than the fix.** The edit was a two-replacement script with an
+assertion on each. **The first assertion fired** — its anchor had been rewritten by the preceding
+commit — and the traceback was read as the script's failure rather than as *that edit's* failure,
+with the second edit's success on the next line taken for the pair. The guard worked exactly as
+designed. So **"verify the write, not the intent" is not sufficient for a multi-edit script: the
+failure has to be attributed to an edit by name**, and the check that catches this is grepping for
+the **wrong** string, not the corrected one — grepping for the corrected string finds the edit that
+landed and says nothing about the edit that did not.
