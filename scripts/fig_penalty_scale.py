@@ -33,7 +33,22 @@ from latentflow.baselines.sigreg import BANDWIDTH, N_NODES, N_PROJECTIONS, sigre
 # An earlier version of this script asserted (1e-2, 1e0) and attributed it to the records
 # without reading them; the low end was wrong by four decades.
 OPERATING_BAND = (0.120, 0.290)
-COLLAPSED_SCALE = 1.08e-6
+
+# The collapsed regime, also measured. 34 of the 182 records sit below 0.01, in three
+# tight clusters rather than as scattered outliers -- which is why they are drawn as
+# groups and not as one marker:
+#   * five PLDM tuning runs at 1.08-1.94e-6 (seeds 100, 103, 105, 107, 114)
+#   * ALL TEN SIGReg-WM finals at 2.97-3.66e-5 -- the arm ESC-022 is about, at its own
+#     latent scale, which is what makes this figure a statement about that arm and not
+#     about an anecdotal seed
+#   * eighteen SIGReg-WM tuning runs at 1.17-1.31e-4
+# then one PLDM tuning run at 0.0084 and nothing else until 0.0187.
+COLLAPSED_CLUSTERS = (
+    (1.5e-6, "5 PLDM tuning runs"),
+    (3.3e-5, "all 10 SIGReg-WM finals"),
+    (1.23e-4, "18 SIGReg-WM tuning runs"),
+)
+COLLAPSED_SCALE = COLLAPSED_CLUSTERS[0][0]
 
 
 def curve(scales: np.ndarray, bandwidth: float, dim: int, n: int, seed: int
@@ -48,7 +63,7 @@ def curve(scales: np.ndarray, bandwidth: float, dim: int, n: int, seed: int
         v = sigreg(z, n_projections=N_PROJECTIONS, bandwidth=bandwidth,
                    n_nodes=N_NODES, generator=gp)
         (gr,) = torch.autograd.grad(v, z)
-        values.append(float(v))
+        values.append(float(v.detach()))
         grads.append(float(gr.norm()))
     return np.asarray(values), np.asarray(grads)
 
@@ -62,7 +77,10 @@ def main() -> None:
     ap.add_argument("--record", default="results/_smoke/penalty-scale/figure.json")
     args = ap.parse_args()
 
-    scales = np.logspace(-6, 2, 33)
+    scales = np.unique(np.concatenate([
+        np.logspace(-6, 2, 33),
+        np.asarray([x for x, _ in COLLAPSED_CLUSTERS]),
+    ]))
     shipped = curve(scales, 0.1, args.dim, args.batch, args.seed)
     repaired = curve(scales, 1.0, args.dim, args.batch, args.seed)
 
@@ -76,8 +94,9 @@ def main() -> None:
         ax.plot(scales, repaired[idx], marker="s", ms=3, label="bandwidth 1.0 (repaired)")
         ax.axvspan(*OPERATING_BAND, alpha=0.12, lw=0,
                    label="scale our encoders occupy (measured, interquartile)")
-        ax.axvline(COLLAPSED_SCALE, ls=":", lw=1.0,
-                   label="a collapsed run (measured)")
+        for j, (x, name) in enumerate(COLLAPSED_CLUSTERS):
+            ax.axvline(x, ls=":", lw=1.0, color=f"C{j + 2}",
+                       label=f"collapsed: {name} (measured)")
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_xlabel("per-dimension standard deviation of the latent")
@@ -103,6 +122,12 @@ def main() -> None:
         "repaired_grad_at_band": [float(repaired[1][lo]), float(repaired[1][hi])],
         "shipped_grad_at_collapse": float(shipped[1][coll]),
         "repaired_grad_at_collapse": float(repaired[1][coll]),
+        "collapsed_clusters": [
+            {"scale": x, "what": name,
+             "shipped_grad": float(shipped[1][int(np.abs(scales - x).argmin())]),
+             "repaired_grad": float(repaired[1][int(np.abs(scales - x).argmin())])}
+            for x, name in COLLAPSED_CLUSTERS
+        ],
         "scales": [float(s) for s in scales],
         "shipped_values": [float(v) for v in shipped[0]],
         "shipped_grad_norms": [float(v) for v in shipped[1]],
@@ -118,8 +143,10 @@ def main() -> None:
           f"{shipped[1][lo]:.4g}->{shipped[1][hi]:.4g}; repaired value "
           f"{repaired[0][lo]:.4g}->{repaired[0][hi]:.4g}, gradient "
           f"{repaired[1][lo]:.4g}->{repaired[1][hi]:.4g}")
-    print(f"at the collapsed scale {COLLAPSED_SCALE:g}: gradient "
-          f"{shipped[1][coll]:.4g} shipped against {repaired[1][coll]:.4g} repaired")
+    for x, name in COLLAPSED_CLUSTERS:
+        k = int(np.abs(scales - x).argmin())
+        print(f"collapsed, {name} at {x:g}: gradient {shipped[1][k]:.4g} shipped "
+              f"against {repaired[1][k]:.4g} repaired")
 
 
 if __name__ == "__main__":

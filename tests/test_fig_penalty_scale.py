@@ -14,7 +14,9 @@ import numpy as np
 import pytest
 
 from latentflow.baselines.sigreg import N_NODES, N_PROJECTIONS
-from scripts.fig_penalty_scale import COLLAPSED_SCALE, OPERATING_BAND, curve
+from scripts.fig_penalty_scale import (
+    COLLAPSED_CLUSTERS, COLLAPSED_SCALE, OPERATING_BAND, curve,
+)
 
 DIM, BATCH, SEED = 128, 256, 0
 
@@ -30,7 +32,20 @@ def test_the_operating_band_is_the_one_measured_from_the_records():
     """The band is read from `val_per_dim_std_median`, not chosen. An earlier version of
     the script asserted (1e-2, 1e0) and was wrong at the low end by four decades."""
     assert OPERATING_BAND == (0.120, 0.290)
-    assert COLLAPSED_SCALE == pytest.approx(1.08e-6)
+    assert COLLAPSED_SCALE == pytest.approx(1.5e-6)
+
+
+def test_the_collapsed_regime_is_three_clusters_and_one_of_them_is_the_arm():
+    """34 of 182 records sit below 0.01, in three tight groups, not as scattered
+    outliers -- and the middle group is **every one of the ten SIGReg-WM final runs**.
+    That is what makes this figure a statement about the arm ESC-022 is about, at its own
+    latent scale, rather than an anecdote about a seed. An earlier version marked a single
+    PLDM record, and a reviewer's count of five was also short."""
+    assert len(COLLAPSED_CLUSTERS) == 3
+    scales = [x for x, _ in COLLAPSED_CLUSTERS]
+    assert scales == sorted(scales)
+    assert all(x < 0.01 for x in scales)
+    assert any("SIGReg-WM finals" in name for _, name in COLLAPSED_CLUSTERS)
 
 
 def test_value_flatness_does_not_discriminate_the_two_bandwidths(curves):
@@ -53,6 +68,14 @@ def test_the_gradient_is_what_separates_them(curves):
 
     assert shipped[1][0] < 1e-9                        # inert at a collapsed latent
     assert repaired[1][0] > 1e-7
+
+    # The number the paper's sentence rests on: the shipped gradient at the scale where
+    # every SIGReg-WM final run actually sat.
+    finals = COLLAPSED_CLUSTERS[1][0]
+    sh = curve(np.asarray([finals]), 0.1, DIM, BATCH, SEED)
+    rp = curve(np.asarray([finals]), 1.0, DIM, BATCH, SEED)
+    assert sh[1][0] < 1e-8
+    assert rp[1][0] / sh[1][0] > 1e3
 
 
 def test_both_bandwidths_put_their_minimum_at_the_standard_normal(curves):
