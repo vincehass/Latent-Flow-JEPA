@@ -1542,7 +1542,14 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   so ranking quality moves it across about 36 points. Measured through `evaluate_pusht2` on quantised
   plans over three eval seeds × 100 episodes; the floor is estimated over all 9,300 perturbed proposals
   rather than first draws alone, and the pool excludes the unperturbed reference so that choosing
-  candidate 0 is not mistaken for ranking.
+  candidate 0 is not mistaken for ranking — deliberately the opposite convention to
+  `scripts/gen_pusht2_data.py:78`, where candidate 0 *is* the unperturbed plan, so a reader of that
+  file is not misled. **No sentence may say a model plans**: `reference_plan` generated the behaviour
+  data, so the proposals are near-expert by construction and every claim is about **ordering
+  near-expert plans**. The ceiling was measured independently twice, **0.380 and 0.360 over 300
+  episodes each**, agreeing inside sampling error once both seeded episodes per episode; an earlier
+  0.303 was a different sample of episodes, not a different space or pool — **the episode set is part
+  of the quantity**. The arm recomputes its own floor and ceiling on its own draws and cites neither.
 - **What changes and what does not.** `latentflow/eval/pusht2.py:296` already takes any `plan_fn`, so no
   evaluation plumbing changes. **The blind-planner column is still produced and still reported** for every
   arm, because dropping it would be choosing the evaluation after seeing the result; it is expected to
