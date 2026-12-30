@@ -589,6 +589,146 @@ def trajectory_diversity_report(plans: np.ndarray,
     }
 
 
+# The capacity parameter of the excitation score, `gamma` in eq. (3) of SADL (arXiv:2611.21596v2).
+# Their Table 7 uses 9 for every reported control experiment; it is a module constant rather than a
+# literal so that a figure quoting the score can name the value it was computed at. The score is
+# NOT invariant to it: gamma sets how hard the normalising term in the denominator works, so two
+# excitation numbers at different gammas are not comparable.
+GAMMA_EXC = 9.0
+# The energy floor of their eq. (2), and **it is not used as a floor here**. At our scales it would
+# swallow the records this score was added for: a latent at a per-dimension std of 3.3e-5 -- the ten
+# SIGReg-WM PushT-2 finals -- has a mean energy near 1.1e-9, three decades under this value, so the
+# floored form returns the same 0.0 for a structureless near-zero latent and a perfectly structured
+# one. That is ESC-022's fault exactly: a statistic that becomes a data-independent constant over
+# the regime being studied. The appendix's own invariance claim is stated "whenever the energy floor
+# is inactive", so computing the score unfloored wherever the energy is positive is the form that
+# keeps the property the score is wanted for. The constant is kept, and reported through
+# `excitation_energy_floor_active`, so a comparison with a number from the paper can see whether
+# their implementation would have floored it.
+EPS_EXC = 1e-6
+
+
+def centered_effective_rank(embeddings: np.ndarray) -> float:
+    """`effective_rank` of the embeddings with their batch mean removed.
+
+    **This exists because `effective_rank` does not remove it, and the difference is one-sided.**
+    That function is the exponentiated entropy of the singular values of the matrix as it stands,
+    so a component shared by every sample is a rank-one direction with a large singular value and
+    drives the score DOWN -- it can make a healthy representation read as collapsed and can never
+    do the reverse. Measured at d = 128 with the sample variation held fixed and perfectly
+    isotropic, only a shared offset varying: the uncentered score falls 127.5 -> 127.4 -> 112.8 ->
+    25.7 at offsets 0, 0.1, 1 and 10, while this one reads 127.5 at every offset. D-53(b)'s floor
+    of 0.1*d is applied to the uncentered form, so part of what it screens on is the latent's
+    offset and not the number of directions in use.
+
+    Reported beside `effective_rank` and never in place of it: every committed number, every floor
+    and every `tab:collapse` cell is the uncentered form, and `tests/test_metrics.py` pins it.
+    """
+    x = np.asarray(embeddings, dtype=float)
+    if x.ndim != 2:
+        raise ValueError("embeddings must be (batch, d)")
+    return effective_rank(x - x.mean(axis=0, keepdims=True))
+
+
+def excitation(embeddings: np.ndarray, gamma: float = GAMMA_EXC) -> float:
+    """`F_exc` of SADL eq. (3): how much of a representation is sample variation, in [0, 1].
+
+        F_exc(U) = log det(I + gamma * Sigma_U / e_U) / (m * log(1 + gamma * d / m))
+
+    with `Sigma_U` the sample covariance, `e_U` the **uncentered** mean energy per coordinate and
+    `m = min(d, N - 1)`. It is 1 exactly when the batch is as isotropic as its rank permits, and it
+    falls both when a component shared by every sample dominates the energy (through `e_U`, which
+    the centering in `tr(Sigma)` would otherwise hide) and when the variation concentrates in a few
+    directions. One score for the two failure modes, which is the property the paper's Appendix A
+    establishes and the reason it is preferred here to reporting `var_fraction` alone.
+
+    Scale and orthogonally invariant at every positive scale, because the energy floor of the
+    paper's implementation is not applied (see EPS_EXC). **There is deliberately no `eps`
+    parameter**: one was here and was never read, so a caller reaching for the paper's floored form
+    would have been handed the unfloored one with nothing raised. The constant reaches only
+    `excitation_energy_floor_active`, which reports whether their implementation would have floored
+    the value without changing ours. Both invariances are asserted in
+    `tests/test_latent_geometry.py` rather than taken on trust, because the normalisation by `e_U`
+    is what makes this a different quantity from an uncentered coding rate, whose value stays
+    positive on a constant representation where this one is 0.
+    """
+    x = np.asarray(embeddings, dtype=float)
+    if x.ndim != 2:
+        raise ValueError("embeddings must be (batch, d)")
+    n, d = x.shape
+    if n < 2:
+        raise ValueError(f"excitation needs at least two samples, got {n}")
+    e = float((x ** 2).sum()) / (n * d)
+    if e <= 0.0:
+        # Exactly zero, where the ratio is undefined rather than small. 0.0 is the limit and the
+        # honest reading: there is no sample variation to measure. EPS_EXC is deliberately NOT
+        # the test here, and is not an argument of this function -- see EPS_EXC.
+        return 0.0
+    xc = x - x.mean(axis=0, keepdims=True)
+    cov = (xc.T @ xc) / n
+    m = min(d, n - 1)
+    ev = np.linalg.eigvalsh(cov / e)
+    num = float(np.log1p(gamma * np.clip(ev, 0.0, None)).sum())
+    return num / (m * math.log1p(gamma * d / m))
+
+
+def mean_sample_cosine(embeddings: np.ndarray) -> float:
+    """Mean off-diagonal cosine between samples -- the paper's `cos`, near 1 under a shared component.
+
+    Computed from the sum of the unit-normalised rows rather than from the N x N matrix of pairs:
+    `(||sum_i u_i||^2 - N) / (N (N - 1))` is the same number and is linear in memory, which matters
+    because `latent_health` runs this on up to 5,000 samples. The identity is asserted against the
+    pairwise form in `tests/test_latent_geometry.py`, since a drift between them would be silent.
+    """
+    x = np.asarray(embeddings, dtype=float)
+    if x.ndim != 2:
+        raise ValueError("embeddings must be (batch, d)")
+    n = x.shape[0]
+    if n < 2:
+        raise ValueError(f"mean_sample_cosine needs at least two samples, got {n}")
+    norms = np.linalg.norm(x, axis=1, keepdims=True)
+    # A row that is exactly zero has no direction; it contributes 0 to every pair it is in, which
+    # is what dividing by a floored norm gives.
+    u = x / np.maximum(norms, 1e-30)
+    total = float((u.sum(axis=0) ** 2).sum())
+    return (total - n) / (n * (n - 1))
+
+
+def latent_geometry(embeddings: np.ndarray, prefix: str = "") -> dict:
+    """The shared-component diagnostics for one latent, under `prefix`-ed names.
+
+    Added 2026-12-30 after reading SADL (arXiv:2611.21596v2) against our own code and records. The
+    paper's claim is that a Demand Regularizer on an endpoint leaves a component shared by every
+    sample unconstrained; our `WorldModel.vc_loss` centers its input on its first line, so the same
+    invariance holds here with the identity in place of their projector Jacobian -- measured, the
+    term's value is identical to eight digits and its gradient along that direction is at float32
+    noise, for offsets of 0, 1, 10 and 100. None of these numbers was recorded by any run.
+
+    `mean_energy` is the uncentered mean energy per coordinate, `var_fraction` the share of it
+    carried by sample variation (`f` in the paper), `mean_norm` the length of the batch mean.
+    `mean_energy` is also the only field here that moves with the latent's SCALE: `effective_rank`
+    normalises its singular values by their sum and so cannot see the scale at all, which is why a
+    rank cell says nothing about collapse without one of these beside it.
+    """
+    x = np.asarray(embeddings, dtype=float)
+    n, d = x.shape
+    e = float((x ** 2).sum()) / (n * d)
+    tr = float(x.var(axis=0, ddof=0).sum())
+    mu = x.mean(axis=0)
+    return {f"{prefix}mean_energy": e,
+            f"{prefix}mean_norm": float(np.linalg.norm(mu)),
+            # Guarded, not floored: a zero denominator here would be a latent of exactly zero, and
+            # 0.0 is then the right reading of "no energy is sample variation", not an error.
+            f"{prefix}var_fraction": (tr / (d * e)) if e > 0 else 0.0,
+            f"{prefix}excitation": excitation(x),
+            # Whether the paper's own energy floor would have been active at this scale. Carried
+            # beside the score, never applied to it, so a comparison with one of their figures can
+            # tell whether the two were computed on the same side of it.
+            f"{prefix}excitation_energy_floor_active": bool(e < EPS_EXC),
+            f"{prefix}centered_effective_rank": centered_effective_rank(x),
+            f"{prefix}mean_cosine": mean_sample_cosine(x)}
+
+
 def effective_rank(embeddings: np.ndarray) -> float:
     """appendix: "exp of the entropy of the normalised singular values of a 4096 x d batch".
 
