@@ -94,3 +94,38 @@ docstring says why in the right place.
 **PASS WITH ONE REQUIRED FIX** — `--prune` in the documented fetch, with the ref-count check if it is
 cheap. One clause to amend: the biconditional, scoped to this corpus or restated on the ancestor
 criterion. Nothing else blocks; no library code changes and the row's mechanism holds.
+
+---
+
+## Addendum, same day, at `5073fa9` — the fix is right and broader than its name, and one figure in it is a property of one clone
+
+All three repairs reproduce here, re-measured before reading the row: the row now scopes the rule to
+the sixteen shas and says why `classify()` tests ancestry, `9dac9f7` is named, and
+`stale_ref_warning()` compares `for-each-ref` against `git ls-remote --heads`. Two notes, one of them
+a correction to my own report above.
+
+**The check catches more than staleness, and this is in its favour.** Run in my own clone it fires:
+*146 remote-tracking refs against 144 remote heads: 1 are stale.* **Nothing is stale.** The surplus ref
+is `origin/p142`, an alias I create on purpose to fetch a branch under review — and it inflates
+`git branch -r --contains` exactly as a deleted branch's ref would, naming **two** branches for a sha
+that lives on one:
+
+```
+origin/orch/120-record-provenance
+origin/p142
+```
+
+So the count is too high and the warning is **right about the substance and wrong about the word**: the
+condition is a *surplus* ref, of which a stale one is a case. It is worth saying in the message,
+because the remedy differs — pruning removes mine, and then my next review re-creates it, so a VERIFY
+clone will warn perpetually while being correct both times. Report the surplus, not the cause.
+
+**The figure in the docstring is mine and it is clone-dependent.** Line 12 reads *on an unpruned clone
+0 of 12 shas read as depending on a single branch, against 11 of 12 pruned.* The 0 is **my** clone's,
+with 189 stale refs; the author's clone, with 7, gave **8 of 12**; pruned we agree at 11. **So the
+unpruned figure is not a number — it ranges over whatever refs a clone happens to hold.** Stating one
+of them as *the* unpruned result is the hidden-qualifier shape the row itself is about, and I put it
+there. Say instead that an unpruned clone reads anywhere up to 11 depending on its refs, with both
+measurements as the evidence.
+
+**Verdict unchanged, fix accepted.** Nothing blocks.
