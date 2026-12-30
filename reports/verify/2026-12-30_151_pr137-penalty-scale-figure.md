@@ -138,3 +138,50 @@ Also verified on this head: `7 passed`, the markers are labelled as populations 
 test asserting `"collaps"` appears in no marker label does what it says (the string is absent from
 every label in `figure.json`), and the finals' gradient is kept with the comment that the shipped
 column is counterfactual for them.
+
+## Third addendum, reviewed at `8ad5d9a` — F-27 holds, F-26 is stronger than its own caveat allows
+
+**F-27's two mechanical claims reproduce here on my own sample** (`latentflow/eval/metrics.py:592`),
+and the challenge they answer was wrong in both halves:
+
+- **Scale invariance is exact**, not approximate: one sample at 1e-9, 1 and 1e9 returns
+  **123.631192** at all three, identical to six decimal places across eighteen decades. The function
+  normalises its singular values, so a shrunken latent cannot inflate it.
+- **The missing centring biases rank DOWNWARD.** With a constant offset added to every row:
+  uncentred **123.63 / 123.52 / 109.17 / 24.50** at offsets 0.0 / 0.1 / 1.0 / 10.0, against
+  **123.63** centred throughout. So an uncentred rank is a floor on the centred one, never a ceiling,
+  and the correction can only make the eligible set smaller.
+- **F-26's noise ceiling reproduces exactly**: 123.6 at n = 512 and **127.5** at n = 4096.
+
+## The per-arm inversion, re-measured, and the caveat is backwards
+
+Every figure in the row reproduces over `results/main3*/PushT-2/`:
+
+| arm | n | median rank | median `val_decoder_r2` |
+|---|---|---|---|
+| `world_model` | 20 | **10.35** | **0.96463** |
+| `pldm` | 30 | 38.12 | 0.162101 |
+| SIGReg-WM bw 1.0 | 16 | 111.23 | −5.34925e-05 |
+| SIGReg-WM bw 0.3 | 7 | 112.12 | −0.000455993 |
+| SIGReg-WM bw 0.1 | 7 | 17.14 | −0.000563152 |
+
+**Required, and it matters because the caveat is what would stop this finding being used.** The row
+says *"`world_model` trains with `decoder_weight_eta: 1.0`, SIGReg-WM does not, so R² is no neutral
+referee."* Measured, that is the wrong way round: **`pldm` is 30/30 at 1.0 and SIGReg-WM is 30/30 at
+1.0, while `world_model` is the mixed arm — 8 records at 0.1 and 12 at 1.0.** And on `world_model`'s
+own records the coefficient barely moves the quantity: median R² **0.9630** at eta 0.1 against
+**0.9646** at 1.0, a difference of 0.002 against the 0.96-versus-0.0000 the finding rests on. So the
+named confound does not exist in this comparison; what is true is that `world_model`'s median pools
+two settings of its own.
+
+**And the inversion is sharper than the medians show.** Running `latent_floor_violations` over those
+twenty records: **16 of 20 are ineligible**, median rank 7.77 — and their median decoder R² is
+**0.9626**, against 0.9829 for the four eligible ones. One record sits at **effective rank 1.98 with
+R² 0.9684**. So D-53(b) rejects latents from which the observation is almost perfectly linearly
+recoverable, and it is not a boundary effect: the rejected population is as decodable as the accepted
+one to within 0.02.
+
+`better="none"` with no arrow is right, and `scripts/make_tables.py:490` carries the reason in the
+code. The caption's noise ceiling should be the n = 4096 figure with its n beside it, since the
+ceiling moves with the sample size — 123.6 at 512, 127.5 at 4096 — and a table whose rows have
+different n would otherwise be read against one bar. Tests: 7 passed on this head.
