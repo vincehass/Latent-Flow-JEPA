@@ -3,9 +3,16 @@
 `0.1 * d` was set as a fraction of the LATENT width (128) with no reference to the
 dimension of the data being encoded. The two-pusher observation is `(7 + 2N,)` --
 eleven numbers at N=2 (`latentflow/envs/pusht.py:146`) -- and its distribution
-concentrates further than that. So a floor of 12.8 cannot be met by an encoder that
-represents the observation and nothing else: clearing it requires variance in
-directions the observations do not have. See F-29.
+concentrates to about seven effective directions.
+
+**A LINEAR encoder therefore cannot clear the floor at all. A nonlinear one clears it
+trivially**, and the first version of this file said the stronger, false thing about any
+encoder. Effective rank measures LINEAR spread, so a nonlinear map can carry eleven
+numbers onto a curved surface spanning many more latent directions while keeping every
+bit of the information -- which the random-lift test below demonstrates with no training
+at all. The floor is thus badly set in both directions: it rejects our most informative
+arm and a random projection passes it while reconstructing the observation exactly.
+See F-29.
 
 This is measured from the environment rather than from `data/pusht2`, which is
 git-ignored. The proxy uses the environment's own episode sampler with uniform random
@@ -46,10 +53,37 @@ def test_the_observation_has_eleven_dimensions() -> None:
 def test_the_floor_exceeds_the_observation_dimension_outright() -> None:
     """Before any distributional argument: 12.8 > 11.
 
-    No statistic bounded by the number of columns can reach the floor, however the
-    variance is spread. The distributional figure below is the sharper version.
+    This bounds a LINEAR read of the observation, which is the only thing it bounds: a
+    nonlinear encoder is not limited by the input's column count, as the test below shows.
     """
     assert LATENT_FLOOR > OBSERVATION_DIM
+
+
+def test_a_random_untrained_nonlinear_lift_clears_the_floor_while_losing_nothing() -> None:
+    """The floor is not impossible -- it is trivial, which is the sharper fault.
+
+    A fixed random Fourier-feature map of the same eleven numbers, with no training, spans
+    more than twice the floor's directions while a LINEAR decoder reconstructs the
+    observation exactly. So clearing the floor certifies nothing about information, about
+    learning, or about usefulness -- and the same threshold rejects `world_model` at rank
+    10.4 with decoder R-squared 0.9646.
+    """
+    x = _observations()
+    scaled = (x - x.mean(axis=0)) / (x.std(axis=0) + 1e-12)
+    rng = np.random.default_rng(7)
+    projection = rng.normal(scale=0.05, size=(OBSERVATION_DIM, 64))
+    phase = rng.uniform(0.0, 2.0 * np.pi, size=64)
+    angles = scaled @ projection + phase
+    latent = np.hstack([np.cos(angles), np.sin(angles)])
+
+    rank = effective_rank(latent - latent.mean(axis=0))
+    assert rank > 2.0 * LATENT_FLOOR, rank
+
+    design = np.hstack([latent, np.ones((len(latent), 1))])
+    weights, *_ = np.linalg.lstsq(design, x, rcond=None)
+    residual = ((x - design @ weights) ** 2).sum()
+    total = ((x - x.mean(axis=0)) ** 2).sum()
+    assert 1.0 - residual / total > 0.999
 
 
 def test_the_observations_effective_rank_is_about_seven() -> None:
