@@ -67,8 +67,10 @@ So the three tuned configurations are the only way this project varies seeds on 
 is why stage A did it that way too. **The consequence for what may be claimed, which belongs in the
 report and not only here: the pairing is WITHIN a configuration.** Each configuration gives one
 paired triple with everything but `info_lambda` held fixed, and the three triples differ from each
-other in `info_sigma`, `decoder_weight_eta` and `ema` as well as in seed. Fifteen `world_model`
-fields are identical across all three, `vc_gamma: 10.0` and `partition` among them.
+other in `info_sigma`, `decoder_weight_eta` and `ema` as well as in seed — four fields, counting
+`info_lambda` itself. **Fifteen of the nineteen keys in those three records' own `world_model` block
+are identical across all three**, `vc_gamma: 10.0` and `partition` among them; that is a count over
+the records, not over `configs/methods/world_model.yaml`, whose search space holds five keys.
 
 **And the nine runs sit beside no existing record.** Stage A's three controls carry `info_lambda`
 0.1, 0.01 and 0.1 — the quantity under test is *assigned by the seed* in that population — so there
