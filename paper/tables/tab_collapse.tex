@@ -3,11 +3,11 @@
 % \TBD = no VERIFY-passed value yet; -- = the cell does not exist for that row.
 \begin{table}[h]
 \centering\small
-\caption{Anti-collapse audit, GRN-500, all nine methods. Latent health after phase 1, on the same held-out split the world model is selected on. IQM over seeds 0--9 with a 95\% stratified bootstrap CI.}
+\caption{Anti-collapse audit, GRN-500, all nine methods, after phase 1 on the same held-out split the world model is selected on. IQM over seeds 0--9 with a 95\% stratified bootstrap CI. Effective rank carries no direction here and is deliberately not emboldened: the statistic normalises its singular values, so it is blind to the latent's scale, and isotropic noise of this dimension attains 124 to 128 of a possible 128. A high value therefore shows only that the latent is not confined to a narrow subspace, and on the two-pusher task the ordering it induces over these methods is the reverse of the ordering by decoder $R^2$.}
 \label{tab:collapse}
 \begin{tabular}{lccc}
 \toprule
-Method & Effective rank $\uparrow$ & Decoder $R^2$ $\uparrow$ & Rollout $R^2$ $\uparrow$ \\ \midrule
+Method & Effective rank & Decoder $R^2$ $\uparrow$ & Rollout $R^2$ $\uparrow$ \\ \midrule
 LF-GFN & \TBD & \TBD & \TBD \\
 LF-GFN-$\otimes$ & \TBD & \TBD & \TBD \\
 LF-Joint & \TBD & \TBD & \TBD \\
