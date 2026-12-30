@@ -79,9 +79,20 @@ differ in seed and in configuration at once, one seed per cell, which is the pop
 reading a rank-derived ordering from. If it survives a controlled test it is a result about our own
 objective rather than a borrowing from anyone's paper, which is why it is worth three runs.
 
-**The design.** `info_lambda` in {0.001, 0.01, 1.0}, every other field fixed at the selected
-configuration, three model seeds per value, nine runs, GRN-500 at data seed 100 (the sweep's own data
-seed, and the only GRN-500 corpus on the machine), **20,000 steps, which is the pre-registered budget
+**The design, amended once before the arm was built and the amendment recorded rather than made
+silently.** `info_lambda` in {0.001, 0.01, 1.0}, nine runs, GRN-500 at data seed 100 (the sweep's own
+data seed, and the only GRN-500 corpus on the machine). It first read *three model seeds at the
+selected configuration*, which is the better design and **cannot run on that machine**:
+`scripts/run.py:944` refuses a sampled configuration at any seed but `100 + index`, and outside the
+tuning path `scripts/run.py:918` takes the data and graph seed from the run seed, so a final run there
+can only be seed 100. What runs instead is three `info_lambda` values at each of the three tuned
+configurations 7, 16 and 19, at seeds 107, 116 and 119 — **the pairing is within a configuration**,
+with every other field held at that configuration's own value, and the three triples differing from
+each other in `info_sigma`, `decoder_weight_eta` and `ema` as well as in seed. The pass rule below is
+unchanged by this and is satisfiable as written, because it was already a within-seed paired rule.
+A consequence worth stating where the arm is reported: stage A's three controls carry `info_lambda`
+0.1, 0.01 and 0.1, so the quantity under test is *assigned by the seed* in that population and these
+nine runs sit beside no existing record, **20,000 steps, which is the pre-registered budget
 and is NOT the budget the hypothesis-generating records ran at**. Corrected here before anything was
 built: the twenty `main1_tune` records carry `config.train.steps: 20000` and ran 10,000, which is
 F-17 exactly — `extra.tune.wm_steps` reads 10000 and the last step in `wm_history_tail` is 9999 in
@@ -103,6 +114,17 @@ supported only if **at each of the three seeds, f at `info_lambda` = 1.0 is belo
 the paired difference across the three seeds has a 95% bootstrap interval excluding zero. **A
 difference, never a ratio** — f reaches 4e-5 in this corpus and a ratio against a denominator that
 small is unbounded, which is the reason D-91 refused one for the rollout read-out.
+
+**The second limb is arithmetic at n = 3 and is not a second instrument. Recorded here before the
+arm runs, from VERIFY's review of instruction 110 and reproduced through the repository's own
+function.** `iqm` trims `floor(3 × 0.25) = 0` values, so it is the plain mean, and
+`stratified_bootstrap_ci`'s endpoints come out as exactly the smallest and the largest of the three
+differences — checked at six effect sizes including `(0.2, 0.2, −0.0001)`, `(1e-5, 2e-5, 3e-5)` and
+stage A's own `(0.064285, 0.174302, 0.116348)`, equal to min and max in 6 of 6. So all-positive
+implies the interval excludes zero and one-negative implies it contains zero, with nothing in between
+at any effect size. **The rule is unchanged and it is one condition, not two**: the interval must
+never be written up as corroborating the per-seed result. This is report 143's finding reappearing in
+a rule fixed after it, which is why it is written into the rule rather than left for the report.
 
 **What a pass licenses, written before the result so it cannot grow afterwards:** *in our objective,
 at matched seed and budget on GRN-500 at data seed 100, the intervention-information term removes
