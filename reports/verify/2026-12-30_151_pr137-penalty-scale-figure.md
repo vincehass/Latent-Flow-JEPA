@@ -221,3 +221,45 @@ than a paradox, and D-53(b)'s `0.1·d` floor is asking the latent for more direc
 has. That is a claim about the floor, not about the arms, and it is ten lines on the validation split
 with no training. It cannot be run here — `data/pusht2` is git-ignored and lives on the Mac — so it
 belongs in the morning's queue rather than in a finding tonight.
+
+## Fifth addendum — the per-arm medians in §2 are pooled, and two of the three are mine
+
+Reviewed at `b13270e`. The defect is in the table rather than the prose, and **my own §2 quoted the
+same pooled figures**, so this corrects this report as much as it confirms the row.
+
+Measured per experiment root, median `val_effective_rank`:
+
+| arm | finals (`main3`) | tuning sweep (`main3_tune`) | pooled, as §2 quoted it |
+|---|---|---|---|
+| `pldm` | **48.31** (n=10, 46.85–49.75) | **5.90** (n=20, 1.00–56.22) | **38.12** |
+| `sigreg_wm` | 111.09 (n=10, 110.35–111.82) | 111.59 (n=20, 1.59–112.77) | 111.23 |
+| `world_model` | **none** | 10.35 (n=20, 1.18–25.74) | 10.35 |
+
+**38.12 is close to neither of the populations it averages.** The finals are ten seeds of one selected
+configuration and are tight; the sweep ranges over the search space and is not an estimate of
+anything. **Both roots train at 20,000 steps**, checked rather than assumed, so the eightfold gap is
+configuration selection and not budget.
+
+Three things follow, and the third is the one that reaches the paper.
+
+**A tuning sweep's median is a median over the search space, not over the arm.** It is the central
+value of the configurations someone chose to try, so it moves when the grid moves and says nothing
+about how the method performs once selected. `sigreg_wm` pools harmlessly by luck — 111.09 against
+111.59 — which is why the defect was invisible in two arms of three and why neither of us saw it in
+the figure we each built on.
+
+**My own quotation carried it.** §2 of this report printed `world_model` 10.35, `pldm` 38.12 and
+SIGReg-WM 111.23 as per-arm values; two of the three are pooled and the third has no finals to pool
+with. The population was in the record paths in front of me and I did not split it.
+
+**And the headline comparison cannot be made at the finals level for our own arm yet.** `world_model`
+has no finals at all, so "the arm with the lowest rank has by far the most informative latent" sets a
+tuning median for us against finals medians for the baselines. The claim about the medians still
+holds at the tuning level for all three — 10.35 against 5.90 and 111.59 — but it is not like for like
+at the level a results table reports, and **supplying exactly those rows is what instruction 109
+exists to do.**
+
+One caveat on my own measurement, stated because it would otherwise look like evidence: the
+configuration spread above was read from each record's `planner` block, which is **not** where these
+arms' swept fields live, so that column distinguished nothing and is omitted here. The 20,000-step
+equality is the check the conclusion rests on.
