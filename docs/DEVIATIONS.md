@@ -1522,8 +1522,14 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
 
 - **The deviation.** `app:design`'s Push-T-2 evaluation draws candidate plans uniformly over the action
   grid. Instruction 111 proposes them instead as perturbations of the analytic reference plan already in
-  the repository (`scripts/diagnose_pusht.py::reference_plan`, epsilon 0.35 — the device the task's own
-  calibration uses), scores K = 32 of them with the world model, and executes the argmax. **The metric is
+  the repository (`latentflow/envs/pusht.py:452`, epsilon 0.35 — the device the task's own calibration
+  uses), **quantises each one** with `scripts/gen_pusht2_data.py::quantise`, scores K = 32 of them with
+  the world model, and executes the argmax. The quantisation is mandatory, not cosmetic:
+  `evaluate_pusht2` contracts for integer grid indices and `reference_plan` is continuous, so an
+  unquantised plan stops the run on episode 0 — and `gen_pusht2_data.py:70-78` already rules that the
+  score is the quantised plan's end state, because `median_quantisation_block_gap` is **0.0579 against
+  a 0.050 success radius**, so a search optimising the continuous plan hands its winner to a quantiser
+  able to push it back out of the goal. **The metric is
   untouched:** success remains "block within 0.05 of the goal". The same proposal and the same budget go
   to our arms and to the baselines; only the scorer differs.
 - **Why it is needed, and it is not convenience.** Measured by ORCHESTRATOR on 2026-12-30 in a container
@@ -1532,8 +1538,11 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   0.100 arena widths to succeed and the best of 200 uniform plans moves it 0.023** (max 0.064, any
   direction). So the blind evaluation cannot distinguish a perfect world model from a collapsed one, and
   every zero it has produced is a property of the search space. Under the reference proposal the same
-  metric reads **0.010 with no ranking, 0.380 with the true simulator at K = 32 and 0.680 at K = 200**,
-  so ranking quality moves it across 37 points.
+  metric reads **0.0217 with no ranking (CI [0.0188, 0.0247]) and 0.380 with the true simulator at K = 32**,
+  so ranking quality moves it across about 36 points. Measured through `evaluate_pusht2` on quantised
+  plans over three eval seeds × 100 episodes; the floor is estimated over all 9,300 perturbed proposals
+  rather than first draws alone, and the pool excludes the unperturbed reference so that choosing
+  candidate 0 is not mistaken for ranking.
 - **What changes and what does not.** `latentflow/eval/pusht2.py:296` already takes any `plan_fn`, so no
   evaluation plumbing changes. **The blind-planner column is still produced and still reported** for every
   arm, because dropping it would be choosing the evaluation after seeing the result; it is expected to

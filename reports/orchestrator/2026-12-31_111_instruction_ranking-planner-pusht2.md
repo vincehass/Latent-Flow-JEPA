@@ -29,8 +29,17 @@ variants twice, which is why they are folded.
 **The metric does not change.** Success remains "block within 0.05 of the goal", exactly as
 `app:metrics` defines it. **What changes is the planner's proposal distribution**, from uniform samples
 to perturbations of the analytic reference plan already in the repository
-(`scripts/diagnose_pusht.py::reference_plan`, epsilon 0.35 — the same device the task's own calibration
-uses). Every method gets the same proposal and the same budget; **only the scorer differs.** This is a
+(`latentflow/envs/pusht.py:452`, `reference_plan`, epsilon 0.35 — the device the task's own calibration
+uses). Every method gets the same proposal and the same budget; **only the scorer differs.**
+
+**Every proposal is quantised before it is scored, and this is not a detail.** `evaluate_pusht2`
+contracts for integer grid indices (`latentflow/eval/pusht2.py:316` checks the shape, `:322` the range)
+and `reference_plan` returns a continuous `(T, n_pushers, 2)` plan, so a planner that hands it over
+unquantised **stops the run on episode 0**. Beyond the crash, `scripts/gen_pusht2_data.py:70-78`
+already settles which space the score lives in: the shard stores `quantise(cont)` and
+`median_quantisation_block_gap` is **0.0579 against a success radius of 0.050**, so a search that
+optimises the continuous plan hands its winner to a quantiser able to push it back out of the goal.
+**Both the proposal and the executed plan are `quantise(reference_plan(...))`.** This is a
 change to the planner, applied identically to our arms and to the baselines, not a change to what counts
 as success.
 
@@ -45,13 +54,27 @@ model never generates a plan; **its entire contribution is the ordering.**
 
 Two controls, run on the same episodes and the same proposals:
 
-- **Floor — no ranking at all:** execute the first proposal. Measured by ORCHESTRATOR at **0.010** over
-  100 episodes.
-- **Ceiling — the true simulator as scorer:** measured at **0.160** (K=8), **0.380** (K=32) and
-  **0.680** (K=200). The unperturbed reference alone reads 0.190.
+- **Floor — no ranking at all:** the expected success of a single proposal. Estimated over **all 9,300
+  perturbed proposals** of the ceiling pass rather than from first draws alone, which is a free ×32 in
+  precision on rollouts already paid for: **0.0217, CI [0.0188, 0.0247]**. First draws alone give 0.017
+  over 300 episodes, inside that interval.
+- **Ceiling — the true simulator as scorer:** **0.150** (K=8) and **0.380** (K=32), over three eval seeds
+  × 100 episodes (K=32 per seed: 0.330 / 0.440 / 0.370). The unperturbed reference alone reads **0.167**
+  (0.160 / 0.170 / 0.170).
 
-So at K = 32 the measurement has **37 points of range between 0.010 and 0.380**, and ranking quality is
-the only thing that moves a model within it.
+**The pool is the 32 perturbed draws and excludes the unperturbed reference**, deliberately: with the
+reference in the pool a model could score 0.167 by always choosing candidate 0, which is not ranking.
+The reference is reported beside the ladder, not inside it.
+
+So at K = 32 the measurement has **about 36 points of range between 0.022 and 0.380**, and ranking
+quality is the only thing that moves a model within it.
+
+**An open disagreement on the ceiling, recorded rather than resolved:** VERIFY's independent quantised
+pass reads **0.303** at K = 32 where this one reads 0.380. The likely cause is pool composition — theirs
+appears to include the unperturbed candidate, which changes what the argmax chooses — and the two have
+not been reconciled. **Nothing in the pass rule depends on which is right**, because both are an order of
+magnitude above the floor, but the instruction's ceiling is the figure measured under *this* pool
+definition and the arm must recompute it rather than cite either.
 
 ## 3. The pass rule, fixed before any model is scored (D-89)
 
@@ -66,8 +89,15 @@ controls computed on that seed's own episodes and proposals.
   selection.
 - **A result at or below the floor is reported as a failure to rank**, not as a planner failure, because
   the proposal is shared and the planner is fixed.
-- **The ceiling is a bound, not a target.** A model at 0.380 has matched the true simulator *on this
-  proposal*, which is not the same as having learned the dynamics.
+- **The ceiling is a bound, not a target.** A model at the ceiling has matched the true simulator *on
+  this proposal*, which is not the same as having learned the dynamics.
+- **No sentence may say that a model plans.** `reference_plan` is the device that generated the
+  behaviour data, so the proposals are near-expert by construction and every claim here is about
+  **ordering near-expert plans**, nothing more. A table or caption that implies otherwise is wrong even
+  if its number is right.
+- **Both columns come from one commit.** `latentflow/utils/wm_cache.py:124` puts the git sha in the
+  checkpoint key, so a blind-planner column and a ranking column written at different commits are not
+  the same model and may not share a row.
 
 ## 4. What each outcome means, written before the run
 
