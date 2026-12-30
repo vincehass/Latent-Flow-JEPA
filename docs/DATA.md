@@ -77,6 +77,10 @@ seed's 42,000 plans is **≈ 53 CPU-h** and all ten are **≈ 533**, against the
 `docs/BUDGET.md:295` has carried this correction since 2026-12-13; **this pointer exists because the
 correction was written there and not here, and on 2026-12-30 a session read this table, took 547 as
 the cost of regenerating one seed, and reported that three seeds would take eleven days** — see D-93.
+Note that **547 prices 35,000 plans and the figures above price 42,000**, so the two are compared only
+per plan: 56.2 s against 3.258 / 3.6054 / 4.57, i.e. 17.3× / 15.6× / 12.3×. The three disagree among
+themselves by 1.40× and imply 38.0 / 42.1 / 53.3 CPU-h a seed; **4.57 is the conservative pick and is
+an x86 rate**, so a wall-clock figure for the M1 derived from it is a rate from another machine.
 
 Two independent runs of the same command differ by 1.9%; the per-seed figures above use 11.25 s.
 The cost is SERGIO's per-gene Python loop, not the arithmetic. GRN-500-2A re-uses the same graphs

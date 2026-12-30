@@ -21,8 +21,16 @@ The real per-plan cost has now been measured three times, on three machines, and
 240-task Roihu run, x86). At 42,000 plans a seed that is **≈ 53 CPU-h a seed**, and the Roihu job
 spent **≈ 533 CPU-h for all ten** — which is the arithmetic the coordinator did and it holds.
 
-So the estimate was **10.3× high**, and in the direction that stops work rather than the direction
-that burns an allocation. Two things follow, and the second is the one worth keeping.
+So the estimate was high by **12.3×** — and that factor is **per plan** (56.2 s against 4.57 s),
+which is the only form in which it reproduces. VERIFY caught me quoting a per-seed ratio across two
+different plan counts: 547 CPU-h prices **35,000** plans and the 53 above prices **42,000**, so
+"10.3×" compared two different jobs. Per plan the three measurements give **17.3× / 15.6× / 12.3×**
+against SERGIO's 56.2 s, and they do not agree with each other either: they span **1.40×** and imply
+**38.0, 42.1 and 53.3 CPU-h a seed**. **4.57 is the right pick because it is the most recent, the
+largest sample and the slowest**, and it is an **x86** rate, so a wall-clock figure derived from it
+for this Mac is a rate measured on another machine. The ruling below holds at all three, which is how
+to say it rather than picking one. The direction matters as much as the size: this estimate was high
+in the direction that **stops work**, and nobody re-checks a number that forbids an experiment.
 
 `docs/BUDGET.md:295` has carried this exact correction since 2026-12-13, in the words *"The B0.3
 number was not wrong about SERGIO; it was the wrong basis for the budget"*. `docs/DATA.md` kept the
@@ -34,7 +42,8 @@ table and names this instance.
 
 ## 1. Nothing is regenerated on the Mac
 
-Even at the true 53 CPU-h a seed, three seeds is about 27 hours of wall on six performance cores, on
+Even at the true cost, three seeds is **19.0 to 26.7 hours** of wall on six performance cores
+(the range is the three measurements, and the upper end uses the x86 rate for an M1), on
 the one machine that also has to run stage B, this measurement, and every figure between now and the
 freeze. And the three seeds **already exist**: tonight's Roihu corpus is `seed_0` through `seed_9`,
 24 shards each at about 18.1 MB, so three seeds is about 1.3 GB that has already been paid for.
@@ -50,8 +59,10 @@ pair its records with the published ones as the same bytes.
 **better formed than the one instruction 107 §3 describes**, for a reason the amendment itself
 supplies. §6.1 established that the model must be retrained and is therefore not the model that
 produced the random-plan control, so no sentence may attribute the ranking number to that run. At
-`seed_100` that caveat disappears: **run the random-plan control here too**, which costs about
-0.13 core-hours against the 24.5 the rollouts cost anyway, and the control, the ranking and the
+`seed_100` that caveat disappears: **run the random-plan control here too**, once per model seed, which costs about
+**0.383 core-hours** against the 24.5 the rollouts cost anyway — fifty episodes once is 0.13, and §4.2
+asks for three model seeds with the control re-run under each, which is the whole point of doing it
+here — and the control, the ranking and the
 ceiling then share one model, one set of fifty episodes and one environment. The thing §6.2 went to
 some trouble to approximate — the control measured on the same episodes — becomes exact.
 
@@ -68,12 +79,28 @@ can has not yet shown it can elsewhere. The project's standing prior is failure,
 why this is the cheap test to run first and exactly why a good number here may not be reported as the
 result.
 
+**Both halves of that asymmetry rest on something unmeasured, and it is named here rather than left
+implicit.** The selection pressure at `seed_100` was applied on **D-53's criterion**, and ranking
+fidelity has never been part of that criterion. So "a failure here is conclusive" holds only as far as
+the two correlate, and **how far they correlate is unmeasured by construction** — this instruction is
+the first thing in the project to measure ranking fidelity at all. The honest form is: a failure at
+the tuning graph is the strongest negative evidence available to us, and it is not a proof, because
+the graph was never tuned for the quantity being measured. That sentence travels with the result.
+
+**One further limit on the control, and it bites on exactly the sentence this measurement exists to
+produce.** The control run here is not comparable with the published random-plan number, which is ten
+LF-Shoot models over 100 episodes on graphs 0–9. So the `seed_100` control may be read as a control
+*for this measurement*, and never as confirming the published one.
+
 ## 3. Seeds 0–2 are a transfer, and they are conditional
 
-Run them only if `seed_100` lands in §4's **middle** reading — the one where neither the near-zero nor
-the near-ceiling interval is excluded — because that is the only outcome a single environment cannot
-settle. If it does, three seeds come off Roihu as one archive rather than 72 files, and nothing is
-rebuilt. The steps for that are in the thread, not here, because they need the requester's hands and
+Run them on **either the middle reading or the near-ceiling one. Stop only on near-zero.** My first
+version said the middle reading alone, and VERIFY found that it contradicts §2 one section earlier:
+if a success at the tuning graph settles nothing, then stopping on a success is the one path that
+puts **an unreplicated tuning-graph number in the paper** — which is precisely the outcome §2 was
+written to prevent. The rule that matches the asymmetry is: near-zero ends it, anything else gets
+replicated. If it does, three seeds come off Roihu as one archive rather than 72 files, and nothing
+is rebuilt. The steps for that are in the thread, not here, because they need the requester's hands and
 his time is not the repository's to spend.
 
 ## 4. What BUILD does next
