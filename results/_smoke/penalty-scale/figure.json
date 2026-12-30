@@ -1,5 +1,5 @@
 {
-  "figure": "/tmp/fig2.png",
+  "figure": "/tmp/fig4.png",
   "dim": 128,
   "batch": 256,
   "seed": 0,
@@ -30,22 +30,22 @@
   ],
   "shipped_grad_at_collapse": 1.3959487834923435e-10,
   "repaired_grad_at_collapse": 3.6581611880024376e-06,
-  "collapsed_clusters": [
+  "corpus_scales": [
     {
       "scale": 1.5e-06,
-      "what": "5 PLDM tuning runs",
+      "what": "5 PLDM tuning runs (rank 1.0-5.9)",
       "shipped_grad": 1.3959487834923435e-10,
       "repaired_grad": 3.6581611880024376e-06
     },
     {
       "scale": 3.3e-05,
-      "what": "all 10 SIGReg-WM finals",
+      "what": "10 SIGReg-WM finals (rank 111.1)",
       "shipped_grad": 3.071087323217971e-09,
       "repaired_grad": 8.047954576468449e-05
     },
     {
       "scale": 0.000123,
-      "what": "18 SIGReg-WM tuning runs",
+      "what": "18 SIGReg-WM tuning runs (rank 1.6-112.8)",
       "shipped_grad": 1.1446780000503086e-08,
       "repaired_grad": 0.0002999691981492483
     }

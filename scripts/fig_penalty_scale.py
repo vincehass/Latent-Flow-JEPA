@@ -34,21 +34,21 @@ from latentflow.baselines.sigreg import BANDWIDTH, N_NODES, N_PROJECTIONS, sigre
 # without reading them; the low end was wrong by four decades.
 OPERATING_BAND = (0.120, 0.290)
 
-# The collapsed regime, also measured. 34 of the 182 records sit below 0.01, in three
-# tight clusters rather than as scattered outliers -- which is why they are drawn as
-# groups and not as one marker:
-#   * five PLDM tuning runs at 1.08-1.94e-6 (seeds 100, 103, 105, 107, 114)
-#   * ALL TEN SIGReg-WM finals at 2.97-3.66e-5 -- the arm ESC-022 is about, at its own
-#     latent scale, which is what makes this figure a statement about that arm and not
-#     about an anecdotal seed
-#   * eighteen SIGReg-WM tuning runs at 1.17-1.31e-4
-# then one PLDM tuning run at 0.0084 and nothing else until 0.0187.
-COLLAPSED_CLUSTERS = (
-    (1.5e-6, "5 PLDM tuning runs"),
-    (3.3e-5, "all 10 SIGReg-WM finals"),
-    (1.23e-4, "18 SIGReg-WM tuning runs"),
+# Where our corpus actually sits on this axis, measured. **`val_per_dim_std_median` is a
+# SCALE and says nothing about collapse**, which in this project means low effective rank:
+# at essentially one scale (1.23e-4) the SIGReg-WM tuning sweep contains both the worst
+# effective rank in the corpus (1.59) and nearly the best (112.8), split by bandwidth and
+# not by scale. An earlier version of this script called these clusters "collapsed" and
+# said the ten SIGReg-WM finals were in a collapsed regime; they are **rank 111.1 of 128**
+# and trained under the **repaired** bandwidth 1.0, so that reading was wrong twice over.
+# The markers below are therefore labelled by what they are: populations at a scale.
+CORPUS_SCALES = (
+    (1.5e-6, "5 PLDM tuning runs (rank 1.0-5.9)"),
+    (3.3e-5, "10 SIGReg-WM finals (rank 111.1)"),
+    (1.23e-4, "18 SIGReg-WM tuning runs (rank 1.6-112.8)"),
 )
-COLLAPSED_SCALE = COLLAPSED_CLUSTERS[0][0]
+COLLAPSED_CLUSTERS = CORPUS_SCALES          # kept: the record schema and tests name it
+COLLAPSED_SCALE = CORPUS_SCALES[0][0]
 
 
 def curve(scales: np.ndarray, bandwidth: float, dim: int, n: int, seed: int
@@ -79,7 +79,7 @@ def main() -> None:
 
     scales = np.unique(np.concatenate([
         np.logspace(-6, 2, 33),
-        np.asarray([x for x, _ in COLLAPSED_CLUSTERS]),
+        np.asarray([x for x, _ in CORPUS_SCALES]),
     ]))
     shipped = curve(scales, 0.1, args.dim, args.batch, args.seed)
     repaired = curve(scales, 1.0, args.dim, args.batch, args.seed)
@@ -96,7 +96,7 @@ def main() -> None:
                    label="scale our encoders occupy (measured, interquartile)")
         for j, (x, name) in enumerate(COLLAPSED_CLUSTERS):
             ax.axvline(x, ls=":", lw=1.0, color=f"C{j + 2}",
-                       label=f"collapsed: {name} (measured)")
+                       label=f"{name}")
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_xlabel("per-dimension standard deviation of the latent")
@@ -122,11 +122,11 @@ def main() -> None:
         "repaired_grad_at_band": [float(repaired[1][lo]), float(repaired[1][hi])],
         "shipped_grad_at_collapse": float(shipped[1][coll]),
         "repaired_grad_at_collapse": float(repaired[1][coll]),
-        "collapsed_clusters": [
+        "corpus_scales": [
             {"scale": x, "what": name,
              "shipped_grad": float(shipped[1][int(np.abs(scales - x).argmin())]),
              "repaired_grad": float(repaired[1][int(np.abs(scales - x).argmin())])}
-            for x, name in COLLAPSED_CLUSTERS
+            for x, name in CORPUS_SCALES
         ],
         "scales": [float(s) for s in scales],
         "shipped_values": [float(v) for v in shipped[0]],
@@ -143,9 +143,9 @@ def main() -> None:
           f"{shipped[1][lo]:.4g}->{shipped[1][hi]:.4g}; repaired value "
           f"{repaired[0][lo]:.4g}->{repaired[0][hi]:.4g}, gradient "
           f"{repaired[1][lo]:.4g}->{repaired[1][hi]:.4g}")
-    for x, name in COLLAPSED_CLUSTERS:
+    for x, name in CORPUS_SCALES:
         k = int(np.abs(scales - x).argmin())
-        print(f"collapsed, {name} at {x:g}: gradient {shipped[1][k]:.4g} shipped "
+        print(f"{name} at {x:g}: gradient {shipped[1][k]:.4g} shipped "
               f"against {repaired[1][k]:.4g} repaired")
 
 

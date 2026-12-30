@@ -15,7 +15,7 @@ import pytest
 
 from latentflow.baselines.sigreg import N_NODES, N_PROJECTIONS
 from scripts.fig_penalty_scale import (
-    COLLAPSED_CLUSTERS, COLLAPSED_SCALE, OPERATING_BAND, curve,
+    CORPUS_SCALES, COLLAPSED_SCALE, OPERATING_BAND, curve,
 )
 
 DIM, BATCH, SEED = 128, 256, 0
@@ -35,17 +35,22 @@ def test_the_operating_band_is_the_one_measured_from_the_records():
     assert COLLAPSED_SCALE == pytest.approx(1.5e-6)
 
 
-def test_the_collapsed_regime_is_three_clusters_and_one_of_them_is_the_arm():
-    """34 of 182 records sit below 0.01, in three tight groups, not as scattered
-    outliers -- and the middle group is **every one of the ten SIGReg-WM final runs**.
-    That is what makes this figure a statement about the arm ESC-022 is about, at its own
-    latent scale, rather than an anecdote about a seed. An earlier version marked a single
-    PLDM record, and a reviewer's count of five was also short."""
-    assert len(COLLAPSED_CLUSTERS) == 3
-    scales = [x for x, _ in COLLAPSED_CLUSTERS]
+def test_the_marked_scales_are_labelled_as_populations_and_not_as_collapse():
+    """`val_per_dim_std_median` is a SCALE; collapse in this project is low effective rank.
+
+    The corpus proves they are independent: at essentially one scale (1.23e-4) the
+    SIGReg-WM tuning sweep holds effective ranks from 1.59 to 112.8. An earlier version of
+    this script marked these groups "collapsed" and said the ten SIGReg-WM finals were in
+    a collapsed regime -- they are rank 111.1 of 128 and trained under the REPAIRED
+    bandwidth. This test exists so that the word cannot come back.
+    """
+    assert len(CORPUS_SCALES) == 3
+    scales = [x for x, _ in CORPUS_SCALES]
     assert scales == sorted(scales)
-    assert all(x < 0.01 for x in scales)
-    assert any("SIGReg-WM finals" in name for _, name in COLLAPSED_CLUSTERS)
+    labels = " ".join(name for _, name in CORPUS_SCALES).lower()
+    assert "collaps" not in labels
+    assert "rank" in labels                       # every marker states the rank it carries
+    assert any("finals" in name and "111" in name for _, name in CORPUS_SCALES)
 
 
 def test_value_flatness_does_not_discriminate_the_two_bandwidths(curves):
@@ -69,9 +74,10 @@ def test_the_gradient_is_what_separates_them(curves):
     assert shipped[1][0] < 1e-9                        # inert at a collapsed latent
     assert repaired[1][0] > 1e-7
 
-    # The number the paper's sentence rests on: the shipped gradient at the scale where
-    # every SIGReg-WM final run actually sat.
-    finals = COLLAPSED_CLUSTERS[1][0]
+    # The finals' own scale. The gradient there is real, but the SHIPPED column is
+    # counterfactual for those ten records: they trained under bandwidth 1.0. Nothing in
+    # this file may be read as explaining their behaviour.
+    finals = CORPUS_SCALES[1][0]
     sh = curve(np.asarray([finals]), 0.1, DIM, BATCH, SEED)
     rp = curve(np.asarray([finals]), 1.0, DIM, BATCH, SEED)
     assert sh[1][0] < 1e-8
