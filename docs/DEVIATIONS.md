@@ -1517,3 +1517,34 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   it adds no arm, changes no pre-registered quantity and moves no measured number — it records one
   array that the evaluation already computes and throws away. If a reading of E-5 makes it his call,
   it is an approval to obtain and not one to assume; nothing in this entry may be read as his.
+
+## DEV-032 — Push-T-2 plans are proposed from the reference, because the blind planner cannot separate models
+
+- **The deviation.** `app:design`'s Push-T-2 evaluation draws candidate plans uniformly over the action
+  grid. Instruction 111 proposes them instead as perturbations of the analytic reference plan already in
+  the repository (`scripts/diagnose_pusht.py::reference_plan`, epsilon 0.35 — the device the task's own
+  calibration uses), scores K = 32 of them with the world model, and executes the argmax. **The metric is
+  untouched:** success remains "block within 0.05 of the goal". The same proposal and the same budget go
+  to our arms and to the baselines; only the scorer differs.
+- **Why it is needed, and it is not convenience.** Measured by ORCHESTRATOR on 2026-12-30 in a container
+  that runs the simulator: the **true simulator** with blind best-of-1000 scores **0.0000**, the same as
+  a no-op and the same as all 130 committed Push-T-2 records across four methods. **The block must travel
+  0.100 arena widths to succeed and the best of 200 uniform plans moves it 0.023** (max 0.064, any
+  direction). So the blind evaluation cannot distinguish a perfect world model from a collapsed one, and
+  every zero it has produced is a property of the search space. Under the reference proposal the same
+  metric reads **0.010 with no ranking, 0.380 with the true simulator at K = 32 and 0.680 at K = 200**,
+  so ranking quality moves it across 37 points.
+- **What changes and what does not.** `latentflow/eval/pusht2.py:296` already takes any `plan_fn`, so no
+  evaluation plumbing changes. **The blind-planner column is still produced and still reported** for every
+  arm, because dropping it would be choosing the evaluation after seeing the result; it is expected to
+  read 0.0000 throughout. D-53(b), D-56 and D-64 are untouched and ranking usefully grants no eligibility.
+- **What it does not repair.** The 130 existing Push-T-2 records keep their zeros and are not reinterpreted
+  as evidence about any method. Nothing here transfers to GRN-500, whose planner already has a working
+  control (`_oracle_plan_fn`) and measurable range.
+- **Pass rule.** Fixed in instruction 111 §3 before any model was scored under the new planner: a model
+  ranks usefully only if it exceeds the no-ranking floor at **every** seed, paired on episode, with the
+  differences and their interval reported and no magnitude threshold.
+- Approved by: the requester, 2026-12-30 23:08 UTC, their own words — "is it a problem from experiments
+  if so lets change the experiments and define experiments that likely will work ... you choose as long
+  as we backed them with strong theory and good performance" — and their decision card of 23:25 UTC,
+  option **"Fold 109 into 111"**. Put to them because E-5 covers a change to how a prediction is tested.
