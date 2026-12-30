@@ -185,3 +185,39 @@ one to within 0.02.
 code. The caption's noise ceiling should be the n = 4096 figure with its n beside it, since the
 ceiling moves with the sample size — 123.6 at 512, 127.5 at 4096 — and a table whose rows have
 different n would otherwise be read against one bar. Tests: 7 passed on this head.
+
+## Fourth addendum, reviewed at `ac45385` — both merge orders clean, and what the inversion does not say
+
+**The reconciliation works and the diagnosis of why the first attempt did not is right.** Re-simulated
+as GitHub does it, squashing one branch onto main and merging the other: **137-then-138 clean,
+138-then-137 clean**. Containment was indeed not the property — a squash resets the base to main, so
+two branches appending to the same region conflict whichever contains which; identical blobs are what
+settles it. The dangling citation (F-28 naming an instruction whose document arrives with the other
+PR) is the right trade against a register conflict no merge can resolve correctly.
+
+**The within-versus-between scope correction is right, and it is measurable.** Inside `world_model`
+the two quantities move **together**: Spearman between effective rank and decoder R² over its twenty
+records is **+0.66**, and the four records above the floor hold the four highest R² (0.9785, 0.9825,
+0.9833, 0.9854). So rank is informative within the arm, and the sentence that survives is the narrow
+one: **the floor rejects latents from which the observation is almost perfectly linearly recoverable,
+while an arm clears it by being structureless.** My own population statement stands as measured —
+median R² 0.9626 rejected against 0.9829 accepted — and must not be read as *rank is uninformative*.
+The sharpest single record is the author's: **`seed_114`, effective rank 1.178 with R² 0.9648.**
+
+**And a correction to an inference I was about to make, recorded because it is the project's own
+fault shape.** Seeing `val_source_effective_rank` at 1.188 on that record, I read it as the
+*observation's* rank and nearly concluded that the task's data is near one-dimensional, which would
+have made the whole inversion a miscalibrated floor. **It is not a data quantity.**
+`latentflow/models/train.py:197` and `:267` define it as `effective_rank(f(o_0))` — the **online
+encoder's own output**, a trained thing, which is why it varies by arm: medians 3.34 (`pldm`), 5.47
+and 85.63 and 85.71 (SIGReg-WM at bandwidths 0.1, 0.3, 1.0) and 7.09 (`world_model`). What it shows
+is the F-14 story from the other side: each arm's latent rank at T tracks the rank its encoder built
+at 0.
+
+**So the question stays open and needs one measurement nothing in `results/` can answer: the
+effective rank of the Push-T-2 observations themselves.** If the observation's variance is
+concentrated in a couple of directions, a rank-1.2 latent decoding it at 0.96 is arithmetic rather
+than a paradox, and D-53(b)'s `0.1·d` floor is asking the latent for more directions than the data
+has. That is a claim about the floor, not about the arms, and it is ten lines on the validation split
+with no training. It cannot be run here — `data/pusht2` is git-ignored and lives on the Mac — so it
+belongs in the morning's queue rather than in a finding tonight.
