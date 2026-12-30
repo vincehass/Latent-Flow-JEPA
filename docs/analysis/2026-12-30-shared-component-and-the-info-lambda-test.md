@@ -79,9 +79,20 @@ differ in seed and in configuration at once, one seed per cell, which is the pop
 reading a rank-derived ordering from. If it survives a controlled test it is a result about our own
 objective rather than a borrowing from anyone's paper, which is why it is worth three runs.
 
-**The design.** `info_lambda` in {0.001, 0.01, 1.0}, every other field fixed at the selected
-configuration, three model seeds per value, nine runs, GRN-500 at data seed 100 (the sweep's own data
-seed, and the only GRN-500 corpus on the machine), **20,000 steps, which is the pre-registered budget
+**The design, amended once before the arm was built and the amendment recorded rather than made
+silently.** `info_lambda` in {0.001, 0.01, 1.0}, nine runs, GRN-500 at data seed 100 (the sweep's own
+data seed, and the only GRN-500 corpus on the machine). It first read *three model seeds at the
+selected configuration*, which is the better design and **cannot run on that machine**:
+`scripts/run.py:944` refuses a sampled configuration at any seed but `100 + index`, and outside the
+tuning path `scripts/run.py:918` takes the data and graph seed from the run seed, so a final run there
+can only be seed 100. What runs instead is three `info_lambda` values at each of the three tuned
+configurations 7, 16 and 19, at seeds 107, 116 and 119 — **the pairing is within a configuration**,
+with every other field held at that configuration's own value, and the three triples differing from
+each other in `info_sigma`, `decoder_weight_eta` and `ema` as well as in seed. The pass rule below is
+unchanged by this and is satisfiable as written, because it was already a within-seed paired rule.
+A consequence worth stating where the arm is reported: stage A's three controls carry `info_lambda`
+0.1, 0.01 and 0.1, so the quantity under test is *assigned by the seed* in that population and these
+nine runs sit beside no existing record, **20,000 steps, which is the pre-registered budget
 and is NOT the budget the hypothesis-generating records ran at**. Corrected here before anything was
 built: the twenty `main1_tune` records carry `config.train.steps: 20000` and ran 10,000, which is
 F-17 exactly — `extra.tune.wm_steps` reads 10000 and the last step in `wm_history_tail` is 9999 in
