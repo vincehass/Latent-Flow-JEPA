@@ -79,3 +79,32 @@ searched one level too high and came back empty, which is the shape that reads a
 **PASS WITH NOTES.** No fix is required on this branch. Two are required before the result is
 written: the design document amended so the two documents agree on the replicate unit, and the pass
 rule reported as one condition rather than two.
+
+## Addendum — §2 and §3 are both wrong, and both because I read the wrong file
+
+Reviewed at `2d6c133`.
+
+**§2 is withdrawn.** I wrote that two documents disagree about the replicate unit, having read the
+design document **on main**. The branch amends it in the same commit I was reviewing:
+`docs/analysis/2026-12-30-shared-component-and-the-info-lambda-test.md` on `f4c5ea5` opens *"The
+design, amended once before the arm was built and the amendment recorded rather than made silently"*
+and carries the same two `run.py` citations. **There was never a contradiction except on main, where
+the amendment has not landed yet** — a citation dangling on main and correct on the branch, which is a
+shape in my own notes, committed while checking someone else's work against it. The only part that
+survives is the header sentence reading as a denial of what §2 does, and that is deleted.
+
+**§3's key count is wrong: 19 and 15, not 10 and 6.** At
+`config.world_model` of `results/i106_rollout_40k/decode_rollout_eta0.0/GRN-500/world_model/seed_{107,116,119}.json`
+each record carries **19** keys, **15** identical, `partition: true` present, and the four differing
+are `decoder_weight_eta`, `ema`, `info_lambda`, `info_sigma`. **The instruction's fifteen is simply
+right.** My 10 and 6 came from a `main1_tune` record reached by a recursive glob — a different
+population, and not the one the sentence is about. So my "name the population" note was itself the
+error it warned against, and the instruction carrying the path beside the number is the right repair.
+
+**What survives of §3**: the differing-field list omits `info_lambda` itself, confirmed in both
+readings — the four that differ include the quantity under test, which the sentence named three of.
+
+**§1 stands and is unaffected**, and taking it into the registered rule rather than leaving it to the
+write-up is better than what I asked for: the rule now says in its own words that it is one condition
+and that the interval must never be reported as corroboration. Nothing about what passes changed,
+which is the test of whether a rule change is a correction or a weakening.
