@@ -115,6 +115,17 @@ the paired difference across the three seeds has a 95% bootstrap interval exclud
 difference, never a ratio** — f reaches 4e-5 in this corpus and a ratio against a denominator that
 small is unbounded, which is the reason D-91 refused one for the rollout read-out.
 
+**The second limb is arithmetic at n = 3 and is not a second instrument. Recorded here before the
+arm runs, from VERIFY's review of instruction 110 and reproduced through the repository's own
+function.** `iqm` trims `floor(3 × 0.25) = 0` values, so it is the plain mean, and
+`stratified_bootstrap_ci`'s endpoints come out as exactly the smallest and the largest of the three
+differences — checked at six effect sizes including `(0.2, 0.2, −0.0001)`, `(1e-5, 2e-5, 3e-5)` and
+stage A's own `(0.064285, 0.174302, 0.116348)`, equal to min and max in 6 of 6. So all-positive
+implies the interval excludes zero and one-negative implies it contains zero, with nothing in between
+at any effect size. **The rule is unchanged and it is one condition, not two**: the interval must
+never be written up as corroborating the per-seed result. This is report 143's finding reappearing in
+a rule fixed after it, which is why it is written into the rule rather than left for the report.
+
 **What a pass licenses, written before the result so it cannot grow afterwards:** *in our objective,
 at matched seed and budget on GRN-500 at data seed 100, the intervention-information term removes
 sample variation from the encoder's representation.* Nothing about the planner, nothing about

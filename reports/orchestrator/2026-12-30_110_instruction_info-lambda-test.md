@@ -4,8 +4,9 @@ _Requested by **the requester** · 2026-12-30_
 
 The design and the pass rule for this arm were merged in PR 139, before the arm existed, which is
 what D-89 requires. They are in `docs/analysis/2026-12-30-shared-component-and-the-info-lambda-test.md`
-and **nothing in this instruction changes them.** Read that file first; this one says only how the
-nine runs are launched and what to report.
+Read that file first; this one says only how the nine runs are launched and what to report.
+**It does change one paragraph of that design, in the same branch and not silently** — §2 below says
+which and why — and it changes **nothing** about the pass rule, which D-89 is the rule for.
 
 ## 0. Queue position, and who decided it
 
@@ -68,9 +69,12 @@ is why stage A did it that way too. **The consequence for what may be claimed, w
 report and not only here: the pairing is WITHIN a configuration.** Each configuration gives one
 paired triple with everything but `info_lambda` held fixed, and the three triples differ from each
 other in `info_sigma`, `decoder_weight_eta` and `ema` as well as in seed — four fields, counting
-`info_lambda` itself. **Fifteen of the nineteen keys in those three records' own `world_model` block
-are identical across all three**, `vc_gamma: 10.0` and `partition` among them; that is a count over
-the records, not over `configs/methods/world_model.yaml`, whose search space holds five keys.
+`info_lambda` itself. **Fifteen of the nineteen keys in `config.world_model` of
+`results/i106_rollout_40k/decode_rollout_eta0.0/GRN-500/world_model/seed_{107,116,119}.json` are
+identical across all three**, `vc_gamma: 10.0` and `partition` among them, and the four that differ
+are `decoder_weight_eta`, `ema`, `info_lambda` and `info_sigma`. The path is part of the count: those
+three records each carry 19 keys there, and a count over `configs/methods/world_model.yaml`, whose
+search space holds five, is a different number.
 
 **And the nine runs sit beside no existing record.** Stage A's three controls carry `info_lambda`
 0.1, 0.01 and 0.1 — the quantity under test is *assigned by the seed* in that population — so there
