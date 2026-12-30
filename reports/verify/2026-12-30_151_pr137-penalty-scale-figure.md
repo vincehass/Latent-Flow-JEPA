@@ -292,3 +292,40 @@ different sentence in the same row.** A split is worth running even when the con
 and the whole row gets re-read afterwards rather than the clause that was edited. My own suggestion —
 keep the headline so the row does not read as withdrawn — would have preserved a false sentence for
 the sake of appearing consistent, which is the worst reason to keep one.
+
+## Seventh addendum — my "20,000 steps in both roots, checked" is false, and the field is wrong in both directions
+
+Reviewed at `f9f8f82`. The fifth addendum said the two roots train at the same budget, called that
+*"the check the conclusion rests on"*, and concluded that `pldm`'s eightfold gap is configuration
+selection rather than budget. **The check was wrong, so the conclusion is unsupported: the two are
+confounded and these records cannot separate them.**
+
+Measured over the executed trace rather than the configuration:
+
+| root | `config.train.steps` | `extra.tune.wm_steps` | last step in `wm_history_tail` |
+|---|---|---|---|
+| `main3_tune` (all three arms, 60 records) | 20000 | **10000** | **9999** |
+| `main3` (both baselines, 20 records) | 20000 | 20000 | 19999 |
+
+**And it is not only the tuning roots, which is worse than the rule as first stated.** Over every
+non-smoke record carrying both fields: **97 tuning records run 10,000 against a configured 20,000**,
+100 records run what they configure, and **12 run 40,000 against a configured 20,000** — the stage A
+sweep. `config.train.steps` therefore disagrees with the executed budget in **109 of 209 records, in
+both directions**, by a factor of a half and a factor of two. Any analysis keyed on that field
+silently pools 10,000-, 20,000- and 40,000-step runs.
+
+**A budget claim is read from the executed trace, never from the configuration** — `wm_history_tail`'s
+last step, or `extra.tune.wm_steps`.
+
+**The instructive part is how it survived: two sessions verified it independently and both read the
+same configured field.** Two readings of one field are not two instruments, which is the agreement
+rule this loop has spent the week citing — and it was missed here because reading a configuration
+*feels* like reading ground truth, so the question of which level a value came from never got asked.
+It is the same fault as a count whose population is the instrument's rather than the data's, in the
+one place that looks least like a measurement.
+
+What this does to the row: selection is still plausibly most of the gap — 1.00–56.22 against a finals
+range of 46.85–49.75 is a spread no budget term explains — but F-17 measured rank moving from 2.03 to
+14.54 across a floor limb on a single configuration, so the budget term is not negligible and the
+split cannot be attributed. **The claim that survives is the one that needs no attribution: the floor
+rejects the most informative arm, passes the emptiest, and being below it predicts nothing.**
