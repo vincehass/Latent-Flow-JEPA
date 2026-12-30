@@ -69,12 +69,27 @@ The reference is reported beside the ladder, not inside it.
 So at K = 32 the measurement has **about 36 points of range between 0.022 and 0.380**, and ranking
 quality is the only thing that moves a model within it.
 
-**An open disagreement on the ceiling, recorded rather than resolved:** VERIFY's independent quantised
-pass reads **0.303** at K = 32 where this one reads 0.380. The likely cause is pool composition — theirs
-appears to include the unperturbed candidate, which changes what the argmax chooses — and the two have
-not been reconciled. **Nothing in the pass rule depends on which is right**, because both are an order of
-magnitude above the floor, but the instruction's ceiling is the figure measured under *this* pool
-definition and the arm must recompute it rather than cite either.
+**The ceiling was measured twice, independently, and the earlier disagreement is settled.** VERIFY's
+first quantised pass read 0.303; re-measured on the same episode construction it reads **0.360** pooled
+(0.350 / 0.390 / 0.340) against this instruction's **0.380** (0.330 / 0.440 / 0.370), each over 300
+episodes, which is inside the sampling error of either. The cause of the original gap was **neither the
+quantisation nor the pool**: it was drawing the 100 episodes off one sequential generator instead of
+`make_rng(eval_seed, EPISODE_TAG, i)` per episode — the same distribution, a different sample, worth ten
+points at n = 100. **The episode set is part of the quantity**, so every figure here is measured on
+`make_pusht2_episodes(env, eval_seed, 100)` at eval seeds 0, 1 and 2, and the reference column
+reproduces across both instruments exactly (0.160 / 0.170 / 0.170), which is what identified the cause.
+The floors agree to the third decimal: **0.0217 over 9,300 proposals, CI [0.0188, 0.0247]** here against
+**0.0208 over 9,600, CI [0.0180, 0.0237]** there.
+
+**What still differs between the two passes is the proposal draws themselves**, and nothing reconciles
+that because both are valid samples of the same proposal distribution. So **the arm recomputes its own
+floor and ceiling on its own draws** rather than citing either figure; the numbers above fix the design,
+not the comparison.
+
+**A convention worth stating because the repository sets the opposite one:**
+`scripts/gen_pusht2_data.py:78` makes candidate 0 the *unperturbed* plan for the data generator, so a
+reader of that file will expect the same here. It is deliberately not the same — the ranking pool is the
+32 perturbed draws only.
 
 ## 3. The pass rule, fixed before any model is scored (D-89)
 
