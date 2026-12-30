@@ -81,9 +81,16 @@ objective rather than a borrowing from anyone's paper, which is why it is worth 
 
 **The design.** `info_lambda` in {0.001, 0.01, 1.0}, every other field fixed at the selected
 configuration, three model seeds per value, nine runs, GRN-500 at data seed 100 (the sweep's own data
-seed, and the only GRN-500 corpus on the machine), 20,000 steps — the pre-registered budget, and the
-budget the twenty records were written at, so the arm is comparable to the population the hypothesis
-came from. About 520 s a run, **≈1.3 Mac-hours**.
+seed, and the only GRN-500 corpus on the machine), **20,000 steps, which is the pre-registered budget
+and is NOT the budget the hypothesis-generating records ran at**. Corrected here before anything was
+built: the twenty `main1_tune` records carry `config.train.steps: 20000` and ran 10,000, which is
+F-17 exactly — `extra.tune.wm_steps` reads 10000 and the last step in `wm_history_tail` is 9999 in
+all twenty. The arm runs at the registered budget anyway rather than at the sweep's, because F-17 also
+measured that a half-budget probe understates both rank and the rollout read-out, so a result there
+could only ever say an arm does not clear a bar and never that a term does not work. **The cost of
+that choice is stated rather than hidden: the test is not at the population's budget, so a
+disagreement between the two can be the budget and not the term**, and that reading is available to
+the result in advance. About 490 s a run at the measured GRN-500 rate, **≈1.2 Mac-hours**.
 
 **`info_lambda = 0` is deliberately not in the ladder.** `WorldModel.loss` guards the term on
 `!= 0.0`, so zero removes it from the graph entirely; a zero arm would answer "is the term present"
