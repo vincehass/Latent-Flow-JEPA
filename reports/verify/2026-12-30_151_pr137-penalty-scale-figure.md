@@ -263,3 +263,32 @@ One caveat on my own measurement, stated because it would otherwise look like ev
 configuration spread above was read from each record's `planner` block, which is **not** where these
 arms' swept fields live, so that column distinguished nothing and is omitted here. The 20,000-step
 equality is the check the conclusion rests on.
+
+## Sixth addendum — correcting the previous one: splitting the median falsifies the headline
+
+The fifth addendum ended by saying the row's headline comparison "still holds at the tuning level for
+all three — 10.35 against 5.90 and 111.59". **That sentence is wrong, and it was wrong in the
+direction of keeping a claim alive.** Measured at the tuning level:
+
+| arm | median rank | median `val_decoder_r2` |
+|---|---|---|
+| `pldm` | **5.90** | **0.1293** |
+| `world_model` | 10.35 | 0.9646 |
+| SIGReg-WM | 111.59 | −0.0005 |
+
+**The lowest-rank arm is `pldm`, and it decodes badly.** "The arm with the lowest rank has by far the
+most informative latent" was true only of the pooled table it was written against, where `pldm` sat
+at 38.1 and `world_model`'s 10.35 was the minimum. **Splitting the pooled median removed the figure
+the sentence depended on, three clauses away from the number I was correcting.** I checked the
+medians and not the ordering they supported.
+
+What survives needs no ordering and is stronger: **the floor rejects the most informative arm (10.35,
+R² 0.9646) and passes the emptiest (111.59, R² −0.0005), and sitting below it predicts nothing
+either** — `pldm` is also below the floor and decodes at 0.1293. Across the three, **rank orders
+none of it.**
+
+**The lesson is about the repair, not the figure: fixing a pooled number can remove the support for a
+different sentence in the same row.** A split is worth running even when the conclusion looks safe,
+and the whole row gets re-read afterwards rather than the clause that was edited. My own suggestion —
+keep the headline so the row does not read as withdrawn — would have preserved a false sentence for
+the sake of appearing consistent, which is the worst reason to keep one.
