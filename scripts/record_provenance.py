@@ -9,8 +9,12 @@ Reproduces docs/FINDINGS.md F-30. Needs FULL git history and the remote branches
 remote-tracking ref behind, `git branch -r --contains` still names it, and a sha
 whose only branch is gone then reads as held by a branch that no longer exists --
 the exact question this script asks, answered backwards and in the reassuring
-direction. Measured: on an unpruned clone 0 of 12 shas read as depending on a
-single branch, against 11 of 12 pruned.
+direction.
+
+How wrong it goes is a property of the clone, not a fixed figure: a clone 189 refs
+stale read 0 of 12 shas as depending on a single branch, one 7 refs stale read 8,
+and both read 11 once pruned. So an unpruned clone reads anywhere up to the true
+count, and no single unpruned number is *the* unpruned result.
 
 Deliberately NOT a CI test: the workflow's checkout is shallow (`tests.yml` sets no
 `fetch-depth`), which would make every sha read as unreachable.
@@ -83,12 +87,15 @@ def containing_branches(sha: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip() and "->" not in line]
 
 
-def stale_ref_warning() -> str | None:
+def surplus_ref_warning() -> str | None:
     """Warn when remote-tracking refs outnumber the remote's heads.
 
-    A deleted branch's tracking ref survives a fetch without --prune and makes
-    `branch -r --contains` name it, so provenance reads as safer than it is. This
-    compares the two counts rather than trusting the clone.
+    Any surplus ref inflates `branch -r --contains`, so provenance reads as safer
+    than it is. Staleness is one cause and not the only one: a review alias
+    deliberately fetched under another name (`origin/p142`) counts the same, and
+    pruning removes it only until the next review re-creates it. The condition is
+    the surplus; the cause is for the reader to tell apart, so this reports the
+    count and names both possibilities rather than asserting a diagnosis.
     """
     local = subprocess.run(
         ["git", "for-each-ref", "refs/remotes/origin", "--format=%(refname)"],
@@ -100,17 +107,21 @@ def stale_ref_warning() -> str | None:
     heads = len(remote.stdout.splitlines())
     # one extra local ref is origin/HEAD, which is a symref and not a branch
     if len(local) > heads + 1:
+        surplus = len(local) - heads - 1
         return (
             f"{len(local)} remote-tracking refs against {heads} remote heads: "
-            f"{len(local) - heads - 1} are stale. Re-run after "
-            f"`git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'` -- "
-            f"until then every branch count below is too high."
+            f"{surplus} surplus. Every branch count below is too high by up to that "
+            f"much. A surplus ref is either stale (a branch deleted on the server, "
+            f"cleared by `git fetch --prune origin "
+            f"'+refs/heads/*:refs/remotes/origin/*'`) or an alias fetched under "
+            f"another name, which is legitimate and will come back -- check which "
+            f"before concluding the clone is wrong."
         )
     return None
 
 
 def main() -> int:
-    warning = stale_ref_warning()
+    warning = surplus_ref_warning()
     if warning:
         print(f"WARNING: {warning}\n")
     rows = collect()
