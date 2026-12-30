@@ -13,12 +13,14 @@ Both are stated as inequalities a future change would break, not as recorded val
 """
 from __future__ import annotations
 
+import inspect
 from itertools import pairwise
 
 import numpy as np
 import pytest
 import torch
 
+from latentflow.eval import metrics
 from latentflow.eval.metrics import (
     centered_effective_rank,
     effective_rank,
@@ -172,3 +174,28 @@ def test_the_new_columns_are_diagnostic_and_no_floor_reads_them():
     """
     assert LATENT_FLOOR_KEYS == ("val_effective_rank", "val_decoder_r2", "val_latent_dim",
                                  "val_target_effective_rank")
+
+
+def test_excitation_takes_no_energy_floor_argument_and_the_constant_reaches_only_the_flag():
+    """VERIFY report 153's required fix, pinned so the parameter cannot come back unread.
+
+    `excitation` had an `eps` argument that appeared in the signature and in a comment and nowhere
+    in the body, so a caller asking for the paper's floored form got the unfloored one with nothing
+    raised -- the shape where a guard is cheaper to satisfy than to earn. The floor constant is kept
+    and must reach exactly one place: the reported flag, which says whether the paper's
+    implementation would have floored the value, while ours is unchanged.
+    """
+    assert "eps" not in inspect.signature(metrics.excitation).parameters
+
+    # The flag fires at our own records' scale and the score is still the unfloored one, which is
+    # the whole reason the constant is recorded rather than applied.
+    rng = np.random.default_rng(5)
+    small = rng.normal(size=(600, 128)) * 3.3e-5
+    g = metrics.latent_geometry(small)
+    assert g["mean_energy"] < metrics.EPS_EXC
+    assert g["excitation_energy_floor_active"] is True
+    assert g["excitation"] == pytest.approx(metrics.excitation(small * 1e6), abs=1e-6)
+    assert g["excitation"] > 0.9
+
+    big = rng.normal(size=(600, 128))
+    assert metrics.latent_geometry(big)["excitation_energy_floor_active"] is False

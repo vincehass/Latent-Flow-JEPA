@@ -630,7 +630,7 @@ def centered_effective_rank(embeddings: np.ndarray) -> float:
     return effective_rank(x - x.mean(axis=0, keepdims=True))
 
 
-def excitation(embeddings: np.ndarray, gamma: float = GAMMA_EXC, eps: float = EPS_EXC) -> float:
+def excitation(embeddings: np.ndarray, gamma: float = GAMMA_EXC) -> float:
     """`F_exc` of SADL eq. (3): how much of a representation is sample variation, in [0, 1].
 
         F_exc(U) = log det(I + gamma * Sigma_U / e_U) / (m * log(1 + gamma * d / m))
@@ -643,7 +643,11 @@ def excitation(embeddings: np.ndarray, gamma: float = GAMMA_EXC, eps: float = EP
     establishes and the reason it is preferred here to reporting `var_fraction` alone.
 
     Scale and orthogonally invariant at every positive scale, because the energy floor of the
-    paper's implementation is not applied (see EPS_EXC). Both are asserted in
+    paper's implementation is not applied (see EPS_EXC). **There is deliberately no `eps`
+    parameter**: one was here and was never read, so a caller reaching for the paper's floored form
+    would have been handed the unfloored one with nothing raised. The constant reaches only
+    `excitation_energy_floor_active`, which reports whether their implementation would have floored
+    the value without changing ours. Both invariances are asserted in
     `tests/test_latent_geometry.py` rather than taken on trust, because the normalisation by `e_U`
     is what makes this a different quantity from an uncentered coding rate, whose value stays
     positive on a constant representation where this one is 0.
@@ -657,8 +661,8 @@ def excitation(embeddings: np.ndarray, gamma: float = GAMMA_EXC, eps: float = EP
     e = float((x ** 2).sum()) / (n * d)
     if e <= 0.0:
         # Exactly zero, where the ratio is undefined rather than small. 0.0 is the limit and the
-        # honest reading: there is no sample variation to measure. `eps` is deliberately NOT the
-        # test here -- see EPS_EXC.
+        # honest reading: there is no sample variation to measure. EPS_EXC is deliberately NOT
+        # the test here, and is not an argument of this function -- see EPS_EXC.
         return 0.0
     xc = x - x.mean(axis=0, keepdims=True)
     cov = (xc.T @ xc) / n
