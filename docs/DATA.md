@@ -67,6 +67,17 @@ coefficients drawn from [2,4], over 999 whole-system micro-steps:
 | per seed (30,000 train + 5,000 val plans) | **547 CPU-h** (22.8 core-days) |
 | seeds 0–9 (the graph is re-sampled per seed) | **5,469 CPU-h** (≈ 34 h wall on 160 cores) |
 
+**These two rows are SUPERSEDED as a budget figure and are kept only as a measurement of SERGIO.**
+They price SERGIO's own `simulate()`, which advances one gene at a time in Python and which the
+environment **cannot use** (D-13: it samples a stationary distribution and cannot express an
+intervention followed by 1,000 micro-steps). The corpus is rolled out by `latentflow.envs.grn`'s own
+vectorised integrator instead, and has now been measured three times: **3.258 CPU-s a plan** (M1.1
+pilot on Fir), **3.6054** (the 200-task Fir run) and **4.57** (the 240-task Roihu run, x86). So one
+seed's 42,000 plans is **≈ 53 CPU-h** and all ten are **≈ 533**, against the 547 and 5,469 below.
+`docs/BUDGET.md:295` has carried this correction since 2026-12-13; **this pointer exists because the
+correction was written there and not here, and on 2026-12-30 a session read this table, took 547 as
+the cost of regenerating one seed, and reported that three seeds would take eleven days** — see D-93.
+
 Two independent runs of the same command differ by 1.9%; the per-seed figures above use 11.25 s.
 The cost is SERGIO's per-gene Python loop, not the arithmetic. GRN-500-2A re-uses the same graphs
 and plans, and E10 re-uses the stored `(o_0, a, o_T)` triples, so neither adds generation cost.
