@@ -59,9 +59,26 @@ LF-GFN-$\otimes$, LF-Joint, LF-CEM and LF-Shoot. **If that is true here, run 2 r
 `wm_train_seconds` under a second and the fifty finals pay for ten phase-1 trainings between them.
 If it is false, they pay for fifty, and the campaign is five times the size below.**
 
-That is a factor of five hanging on an inference from code I have read and not run, so it is
-measured at run two rather than discovered at run fifty. **Stop and report if run 2's
-`wm_train_seconds` exceeds 60 s.** Do not work around a miss by editing the cache or the configs;
+**That factor of five does not have to hang on my reading of the code, and VERIFY found the
+instrument that settles it statically: `scripts/wm_cache_plan.py`.** Run on this task with `--final`
+it reports that the fifty final runs produce **exactly ten distinct cache keys, one per seed, with
+identical key sets across all five methods** — phase 1 trained ten times instead of fifty, forty
+trainings saved — because `model_class` returns `"lf"` for all five and the key sorts its fields.
+**So run 2 is a confirmation against a stated expected value, not a discovery**: report its
+`wm_train_seconds` beside that expectation. **Stop and report if run 2's `wm_train_seconds` exceeds
+60 s**, which would mean the static plan and the running code disagree — itself worth more than the
+campaign.
+
+**And the condition that makes the sharing survive TUNING was missing here while sitting in that
+script's own docstring.** The plan is computed at the default world-model settings, so it assumes
+every method ends up tuned to the same architecture, and the script says so. That assumption holds
+for these five and is checkable rather than hopeful: **no search space among them reaches
+`world_model.*`** — `lf_gfn`, `lf_gfn_product` and `lf_joint` vary `planner.logz_lr` and
+`planner.explore_eps`, `lf_cem` varies `method.iterations` and `method.elite_fraction`, and
+`lf_shoot` declares none, giving grids of 4, 4, 4, 4 and 1. Selection therefore cannot move the
+architecture, and the ten-key plan still holds after the sweep. **Re-run `wm_cache_plan.py
+--selected-root` once the tuning cells finish and report that number too**, because the argument
+above is mine and the script's own figure is the instrument. Do not work around a miss by editing the cache or the configs;
 a miss is a finding about the key and it changes what the requester is told about the schedule.
 
 **The fragility that follows from the same key, and it binds the whole campaign: `git` is in it.**
