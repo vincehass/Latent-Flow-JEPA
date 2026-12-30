@@ -74,3 +74,35 @@ the measured behaviour: `shipped_span_over_operating_band` is 0.862, so the ship
 14 % across the band and is not flat there. The earlier version claimed flatness through the band and
 failed, correctly. A test that was rewritten because the data refused it is the one kind of test
 whose passing means something.
+
+## Addendum, reviewed at `139ef7d46656ccd3f92642a682f60c81d33feb4e` — and §2 of this report was wrong
+
+**My own count was short and wrong in the direction that flattered my point.** §2 said five records and
+*"the next value above them is 0.0084"*. Re-measured over the whole 182: **34 sit below 0.01**, in
+three clusters, and 0.0084 is the next value **in `main3_tune/PushT-2/pldm/`** — the directory I had
+been listing — not in the population I was describing. Twenty-eight records lie between.
+
+| cluster | n | range | what it is |
+|---|---|---|---|
+| 1.08–1.94e-6 | 5 | `main3_tune` PLDM tuning | the group §2 named |
+| 2.97–3.66e-5 | **10** | **every SIGReg-WM final** | the arm ESC-022 is about |
+| 1.17–1.31e-4 | 18 | SIGReg-WM tuning | |
+
+Then one PLDM run at 0.0084 and nothing until 0.0187. **So the four-decade gap I claimed is not
+there**: above the PLDM cluster the next value is 2.97e-5, a factor of fifteen. The error is the one
+this report spent §1 on — a population read off a directory listing and then stated of the whole —
+committed in the paragraph correcting someone else's count of the same quantity, and it made my
+"regime, not an outlier" read better than the data supports.
+
+**The middle cluster is the finding and neither of us had it.** All ten SIGReg-WM **finals** sit at
+3.3e-5, so the figure no longer says *where a penalty would be inert*; it says **where this arm
+actually was**. At that scale the shipped penalty's gradient norm is **3.07e-9** against the repaired
+**8.05e-5**, both now stored in `figure.json` rather than read off a curve. That is a far stronger
+sentence than the one I was defending: the penalty built to prevent this collapse was, at the latent
+scale its own finals reached, four orders of magnitude from doing anything.
+
+**Verified on the new head:** 34 below 0.01 and all three clusters reproduce exactly here, each
+cluster's scale is on the sampled grid so none is interpolated, `collapsed_clusters` records all
+three with their gradients, and the tests pin the count, the ordering, that one cluster is the finals,
+and the finals-scale gradient — **7 passed**. The `float()` on a `requires_grad` tensor is gone and the
+run is warning-free.
