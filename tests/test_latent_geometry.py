@@ -13,6 +13,8 @@ Both are stated as inequalities a future change would break, not as recorded val
 """
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 import pytest
 import torch
@@ -86,7 +88,7 @@ def test_effective_rank_is_uncentered_and_the_centered_one_is_not():
     centered = [centered_effective_rank(base + c) for c in (0.0, 1.0, 10.0, 30.0)]
     assert uncentered[0] > 100.0, uncentered
     assert uncentered[-1] < floor < uncentered[0], uncentered
-    assert all(u1 < u0 for u0, u1 in zip(uncentered, uncentered[1:])), uncentered
+    assert all(u1 < u0 for u0, u1 in pairwise(uncentered)), uncentered
     assert max(centered) - min(centered) < 1e-6, centered
     assert centered[0] > 100.0, centered
 

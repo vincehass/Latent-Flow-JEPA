@@ -72,9 +72,9 @@ def test_columns_a_helper_contributes_are_recorded_too():
     (#107/#112: ask what the objective can be addressed with, not whether the suite still passes).
     So this one CALLS the producer and takes its keys, with the three prefixes the caller uses.
     """
-    from latentflow.eval.metrics import latent_geometry
-
     import numpy as np
+
+    from latentflow.eval.metrics import latent_geometry
 
     produced = set()
     for prefix in ("", "source_", "target_"):
