@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """Classify every record's `git_sha` by whether it resolves from the default branch.
 
-Reproduces docs/FINDINGS.md F-30. Needs FULL git history and the remote branches
-(`git fetch origin '+refs/heads/*:refs/remotes/origin/*'`), so it is deliberately
-NOT a CI test: the workflow's checkout is shallow and would make every sha read as
-unreachable, which is the false positive this script exists to avoid.
+Reproduces docs/FINDINGS.md F-30. Needs FULL git history and the remote branches:
+
+    git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+
+`--prune` is required, not tidiness. A branch deleted on the server leaves its
+remote-tracking ref behind, `git branch -r --contains` still names it, and a sha
+whose only branch is gone then reads as held by a branch that no longer exists --
+the exact question this script asks, answered backwards and in the reassuring
+direction. Measured: on an unpruned clone 0 of 12 shas read as depending on a
+single branch, against 11 of 12 pruned.
+
+Deliberately NOT a CI test: the workflow's checkout is shallow (`tests.yml` sets no
+`fetch-depth`), which would make every sha read as unreachable.
 
 Prints, for each experiment root, how many records cite a sha reachable from
 origin/main and how many do not, plus the surviving branches that still contain
@@ -74,7 +83,36 @@ def containing_branches(sha: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip() and "->" not in line]
 
 
+def stale_ref_warning() -> str | None:
+    """Warn when remote-tracking refs outnumber the remote's heads.
+
+    A deleted branch's tracking ref survives a fetch without --prune and makes
+    `branch -r --contains` name it, so provenance reads as safer than it is. This
+    compares the two counts rather than trusting the clone.
+    """
+    local = subprocess.run(
+        ["git", "for-each-ref", "refs/remotes/origin", "--format=%(refname)"],
+        capture_output=True, text=True,
+    ).stdout.split()
+    remote = subprocess.run(["git", "ls-remote", "--heads", "origin"], capture_output=True, text=True)
+    if remote.returncode:
+        return "could not reach the remote, so stale tracking refs cannot be ruled out"
+    heads = len(remote.stdout.splitlines())
+    # one extra local ref is origin/HEAD, which is a symref and not a branch
+    if len(local) > heads + 1:
+        return (
+            f"{len(local)} remote-tracking refs against {heads} remote heads: "
+            f"{len(local) - heads - 1} are stale. Re-run after "
+            f"`git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'` -- "
+            f"until then every branch count below is too high."
+        )
+    return None
+
+
 def main() -> int:
+    warning = stale_ref_warning()
+    if warning:
+        print(f"WARNING: {warning}\n")
     rows = collect()
     if not rows:
         print("no records carry a git_sha -- wrong directory, or results/ is absent")
