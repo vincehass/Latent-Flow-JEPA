@@ -31,7 +31,14 @@ def _collapse_mapping_keys() -> set[str]:
     src = _run_src()
     i = src.index("def _collapse_metrics")
     body = src[i:src.index("\nclass ", i)]
-    return set(re.findall(r'"(val_[a-z0-9_]+)":', body))
+    # Two spellings reach the record from this function: the `"val_x": health["x"]` pairs, and the
+    # `f"val_{k}"` comprehension over a tuple of producer keys. Reading only the first would make
+    # every test here blind to eighteen columns while still passing.
+    keys = set(re.findall(r'"(val_[a-z0-9_]+)":', body))
+    if 'f"val_{k}"' in body:
+        tup = body[body.index('f"val_{k}"'):]
+        keys |= {f"val_{name}" for name in re.findall(r'"([a-z0-9_]+)"', tup)}
+    return keys
 
 
 def test_every_column_latent_health_computes_is_recorded_under_a_val_name():
@@ -54,6 +61,30 @@ def test_every_column_latent_health_computes_is_recorded_under_a_val_name():
     assert not missing, (
         f"`latent_health` computes {missing} and no `val_` mapping records them: the measurement "
         f"runs on every run and reaches no record. Add each to `_collapse_metrics`.")
+
+
+def test_columns_a_helper_contributes_are_recorded_too():
+    """The source-reading test above cannot see them, and that is the point.
+
+    `latent_health` now returns eighteen of its columns through `**latent_geometry(...)`, so they
+    are literal strings in no function's body and the regex that reads `"name": ` out of the source
+    passes over them in silence -- vacuously, which is the most persuasive wrong answer available
+    (#107/#112: ask what the objective can be addressed with, not whether the suite still passes).
+    So this one CALLS the producer and takes its keys, with the three prefixes the caller uses.
+    """
+    from latentflow.eval.metrics import latent_geometry
+
+    import numpy as np
+
+    produced = set()
+    for prefix in ("", "source_", "target_"):
+        produced |= set(latent_geometry(np.linspace(0.0, 1.0, 256).reshape(32, 8), prefix))
+    recorded = {k[len("val_"):] for k in _collapse_mapping_keys()}
+    missing = sorted(produced - recorded)
+    assert not missing, (
+        f"`latent_geometry` produces {missing} and `_collapse_metrics` records none of them: the "
+        f"measurement runs on every run and reaches no record, which is report 075's fault with a "
+        f"helper in front of it.")
 
 
 def test_source_effective_rank_in_particular_is_recorded():

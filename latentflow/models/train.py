@@ -216,7 +216,7 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     """
     import numpy as np
 
-    from ..eval.metrics import effective_rank
+    from ..eval.metrics import effective_rank, latent_geometry
 
     device = device or next(model.parameters()).device
     was_training = model.training
@@ -263,6 +263,15 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
 
     std = z.std(axis=0)
     return {"effective_rank": effective_rank(z),
+            # SADL's shared-component diagnostics, on all three latents this function already
+            # materialises (2026-12-30). The prefixes mirror the rank names below: no prefix is
+            # the rollout, `source_` is `f(o_0)`, `target_` is `sg[f_target(o_T)]`. They are
+            # DIAGNOSTIC and no floor reads them -- `LATENT_FLOOR_KEYS` is unchanged, and
+            # `tests/test_latent_geometry.py` asserts that beside them, for the same reason
+            # `source_effective_rank` carried that assertion.
+            **latent_geometry(z),
+            **latent_geometry(z0_all, "source_"),
+            **latent_geometry(y, "target_"),
             "target_effective_rank": effective_rank(y),
             "source_effective_rank": effective_rank(z0_all),
             "decoder_r2": r2_of(x_target_hat),

@@ -364,7 +364,20 @@ def _collapse_metrics(health: dict | None) -> dict:
             "val_latent_dim": health["latent_dim"],
             "val_per_dim_std_min": health["per_dim_std_min"],
             "val_per_dim_std_median": health["per_dim_std_median"],
-            "val_per_dim_std_max": health["per_dim_std_max"]}
+            "val_per_dim_std_max": health["per_dim_std_max"],
+            # The shared-component columns (2026-12-30). Added HERE and nowhere else, which is
+            # what this function's docstring is about: `source_effective_rank` was added to
+            # `latent_health` and recorded by neither path, and these are seven names on three
+            # latents, so the same omission would be twenty-one.
+            **{f"val_{k}": health[k] for k in (
+                "mean_energy", "mean_norm", "var_fraction", "excitation",
+                "excitation_energy_floor_active", "centered_effective_rank", "mean_cosine",
+                "source_mean_energy", "source_mean_norm", "source_var_fraction",
+                "source_excitation", "source_excitation_energy_floor_active",
+                "source_centered_effective_rank", "source_mean_cosine",
+                "target_mean_energy", "target_mean_norm", "target_var_fraction",
+                "target_excitation", "target_excitation_energy_floor_active",
+                "target_centered_effective_rank", "target_mean_cosine")}}
 
 
 class _PixelPlannerEpisode:
