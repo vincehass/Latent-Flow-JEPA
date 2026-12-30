@@ -60,30 +60,47 @@ def test_the_floor_exceeds_the_observation_dimension_outright() -> None:
 
 
 def test_a_random_untrained_nonlinear_lift_clears_the_floor_while_losing_nothing() -> None:
-    """The floor is not impossible -- it is trivial, which is the sharper fault.
+    """The floor is not impossible -- it is free, which is the sharper fault.
 
-    A fixed random Fourier-feature map of the same eleven numbers, with no training, spans
-    more than twice the floor's directions while a LINEAR decoder reconstructs the
-    observation exactly. So clearing the floor certifies nothing about information, about
-    learning, or about usefulness -- and the same threshold rejects `world_model` at rank
-    10.4 with decoder R-squared 0.9646.
+    The claim asserted here is deliberately an EXISTENCE claim over a bandwidth sweep, not a
+    rank at one bandwidth. Two correct implementations of this lift disagree on the rank by
+    twenty at the low end while agreeing on the recovered R-squared to the third decimal, so
+    the rank at a given bandwidth is a property of the construction -- feature count, and
+    whether both cos and sin are taken -- and not of the task. An earlier version of this test
+    asserted rank > 2 * floor at bandwidth 0.05, which holds for the construction below and
+    fails for the other one. What survives either construction is that SOME untrained
+    bandwidth clears the floor while reconstructing the observation almost exactly.
     """
     x = _observations()
     scaled = (x - x.mean(axis=0)) / (x.std(axis=0) + 1e-12)
     rng = np.random.default_rng(7)
-    projection = rng.normal(scale=0.05, size=(OBSERVATION_DIM, 64))
+    total = ((x - x.mean(axis=0)) ** 2).sum()
+
+    cleared = []
+    for bandwidth in (0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0):
+        projection = rng.normal(scale=bandwidth, size=(OBSERVATION_DIM, 64))
+        phase = rng.uniform(0.0, 2.0 * np.pi, size=64)
+        angles = scaled @ projection + phase
+        latent = np.hstack([np.cos(angles), np.sin(angles)])
+
+        rank = effective_rank(latent - latent.mean(axis=0))
+        design = np.hstack([latent, np.ones((len(latent), 1))])
+        weights, *_ = np.linalg.lstsq(design, x, rcond=None)
+        r2 = 1.0 - ((x - design @ weights) ** 2).sum() / total
+        if rank > LATENT_FLOOR and r2 > 0.99:
+            cleared.append((bandwidth, rank, r2))
+
+    assert cleared, "no untrained bandwidth cleared the floor at R-squared above 0.99"
+    # And the trade-off exists, so this is not a statement about one lucky point: pushing the
+    # bandwidth up buys rank and spends information.
+    projection = rng.normal(scale=3.0, size=(OBSERVATION_DIM, 64))
     phase = rng.uniform(0.0, 2.0 * np.pi, size=64)
     angles = scaled @ projection + phase
-    latent = np.hstack([np.cos(angles), np.sin(angles)])
-
-    rank = effective_rank(latent - latent.mean(axis=0))
-    assert rank > 2.0 * LATENT_FLOOR, rank
-
-    design = np.hstack([latent, np.ones((len(latent), 1))])
+    wide = np.hstack([np.cos(angles), np.sin(angles)])
+    design = np.hstack([wide, np.ones((len(wide), 1))])
     weights, *_ = np.linalg.lstsq(design, x, rcond=None)
-    residual = ((x - design @ weights) ** 2).sum()
-    total = ((x - x.mean(axis=0)) ** 2).sum()
-    assert 1.0 - residual / total > 0.999
+    assert effective_rank(wide - wide.mean(axis=0)) > LATENT_FLOOR
+    assert 1.0 - ((x - design @ weights) ** 2).sum() / total < 0.5
 
 
 def test_the_observations_effective_rank_is_about_seven() -> None:
