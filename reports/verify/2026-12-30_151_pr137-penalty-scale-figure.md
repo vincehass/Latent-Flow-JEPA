@@ -106,3 +106,35 @@ cluster's scale is on the sampled grid so none is interpolated, `collapsed_clust
 three with their gradients, and the tests pin the count, the ordering, that one cluster is the finals,
 and the finals-scale gradient — **7 passed**. The `float()` on a `requires_grad` tensor is gone and the
 run is warning-free.
+
+## Second addendum, reviewed at `5cbcd00` — my sentence was wrong, and the control is cleaner than F-25 states
+
+**The correction is right and my addendum's closing sentence was wrong twice**, as the row now says.
+Verified here from the records: the ten SIGReg-WM finals carry `baseline.bandwidth: 1.0`,
+`sigreg_weight: 0.1`, **effective rank 111.09 median (110.35–111.82) and target rank 94.79**, against
+a 12.8 floor. They are not collapsed, and 3.07e-9 is the **shipped** bandwidth's gradient at a scale
+reached by runs that never trained under it. I took a low scale for a collapse, which is the row's own
+subject, one addendum after being corrected on the population of the same quantity.
+
+**And the matched-scale control is stronger than the row claims, in a way that matters.** The row
+contrasts bandwidth 0.1 with 0.3. Within the matched-scale group — every tuning record at
+1.17–1.31e-4 — the three bandwidths read:
+
+| bandwidth | n in the matched group | effective rank |
+|---|---|---|
+| 0.1 | 7 | **1.59, 1.61, 13.03, 17.14, 25.95, 89.94, 95.34** |
+| 0.3 | 7 | 111.38–112.77, every seed |
+| **1.0** | **4** | **111.79–112.54, every seed** |
+
+The two bandwidth-1.0 records at rank 6.83 and 6.94 (seeds 114 and 118, both `sigreg_weight: 0.2`)
+sit at scale **0.447 and 0.460** — four thousand times the matched group — so they are not in this
+control at all. **So at fixed scale 0.1 is the only bad bandwidth, and 1.0 is on the good side with
+0.3.** Citing 0.1 against 0.3 alone leaves the finals' own bandwidth out of the control that is meant
+to explain them; including it closes the loop, because **the finals' rank of 111 is exactly what the
+matched-scale sweep predicts for bandwidth 1.0.** That is the difference between a control that
+supports the repair in general and one that accounts for the specific ten runs the paper will quote.
+
+Also verified on this head: `7 passed`, the markers are labelled as populations with their ranks, the
+test asserting `"collaps"` appears in no marker label does what it says (the string is absent from
+every label in `figure.json`), and the finals' gradient is kept with the comment that the shipped
+column is counterfactual for them.
