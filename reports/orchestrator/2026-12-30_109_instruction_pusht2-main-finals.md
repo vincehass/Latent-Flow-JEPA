@@ -133,7 +133,12 @@ Measured components, each with the population it came from:
 
 **The E9 figures transfer because the two campaigns match where it matters and I checked rather than
 assumed: `episodes_per_seed` is 100 and `validation_episodes` is 50 in all seventy E9 records and all
-forty `main3` records, and both ran at 20,000 steps.** The only difference is `symmetric`, which
+**twenty** `main3` records, and both ran to step 19999, i.e. the full 20,000 — read from
+`wm_history_tail`, not from `config.train.steps`, which states the budget configured and not the budget run (F-17).**
+**The count here first said forty, which is wrong and made the check read broader than it was**: `main3` holds ten PLDM
+and ten SIGReg-WM records. The substance is unaffected, since every one of the twenty matches E9 on all three fields,
+but the sibling root `main3_tune` holds sixty records that ran **10,000** steps and must never be pooled into a cost
+figure with these. The only difference is `symmetric`, which
 changes the goal geometry and not the number of episodes or the planner's work per call. If the
 measured planner time on the main task departs from these by more than a factor of two, report it:
 that would mean the symmetry changes the planner's cost and not just its score, which is itself worth
