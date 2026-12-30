@@ -110,7 +110,7 @@ class SelectionRule:
 # configuration is eligible to be selected only if its latent is alive on the validation set. Two
 # floors, from instruction 018 section 4 and neither to be lowered:
 #
-#   effective rank of z_T  >=  LATENT_RANK_FRACTION * d   (>= 13 at d = 128)
+#   effective rank of z_T  >=  LATENT_RANK_FRACTION * d   (= 12.8 at d = 128; D-92)
 #   decoder gene-space R^2 >=  DECODER_R2_FLOOR
 #
 # They are floors on eligibility and not a second metric: among the eligible, the ranking is still
