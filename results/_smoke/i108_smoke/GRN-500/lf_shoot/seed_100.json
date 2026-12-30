@@ -1,0 +1,798 @@
+{
+  "config": {
+    "device": "auto",
+    "eval_seed": 12345,
+    "method": {
+      "n_shoots": 32,
+      "name": "lf_shoot"
+    },
+    "planner": {
+      "log_reward_per_gene": true
+    },
+    "protocol": {
+      "episodes_per_seed": 100,
+      "eval_seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "n_boot": 10000,
+      "tuning_budget_fraction": 0.5,
+      "tuning_configs": 20,
+      "validation_episodes": 50,
+      "validation_seed": 54321
+    },
+    "results_root": "results",
+    "seed": 100,
+    "task": {
+      "compositional_holdout_pairs": 1650,
+      "expert_fraction": 0.5,
+      "hill_range": [
+        2,
+        4
+      ],
+      "horizon": 5,
+      "mean_in_degree": 4,
+      "micro_steps": 1000,
+      "n_cells": 32,
+      "n_genes": 500,
+      "n_train_plans": 30000,
+      "n_val_plans": 5000,
+      "name": "grn500",
+      "split_file": "data/splits/grn500_compositional.npz"
+    },
+    "timing": {
+      "batch_episodes": 1,
+      "timed_calls": 1000,
+      "warmup_calls": 10
+    },
+    "train": {
+      "batch_size": 256,
+      "grad_clip": 1.0,
+      "lr": 0.0003,
+      "optimizer": "adam",
+      "schedule": "cosine",
+      "steps": 20000
+    },
+    "tune": {
+      "config_index": null,
+      "data_seed": 100
+    },
+    "world_model": {
+      "decode_online_eta": 0.0,
+      "decode_rollout_eta": 0.0,
+      "decoder_weight_eta": 1.0,
+      "dim_int": 64,
+      "dim_static": 64,
+      "ema": 0.996,
+      "encoder_frozen": false,
+      "info_k": 64,
+      "info_lambda": 0.1,
+      "info_sigma": 0.1,
+      "latent_reward": false,
+      "multistep_eta": 0.0,
+      "partition": true,
+      "predictor": {
+        "activation": "gelu",
+        "layers": 3,
+        "width": 256
+      },
+      "predictor_norm": false,
+      "predictor_residual": false,
+      "variance_head": false,
+      "vc_gamma": 1.0,
+      "vc_std_target": 1.0
+    }
+  },
+  "config_hash": "05698de81626",
+  "created": "2026-12-30T05:05:37+0200",
+  "device": "mps",
+  "experiment": "i108_smoke",
+  "extra": {
+    "aggregates": {
+      "fraction_beaten_i107-exec-a": {
+        "alpha": 0.05,
+        "ci_high": 0.9354838709677419,
+        "ci_low": 0.0,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.46774193548387094
+      },
+      "fraction_beaten_i107-exec-b": {
+        "alpha": 0.05,
+        "ci_high": 0.9032258064516129,
+        "ci_low": 0.03225806451612903,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.46774193548387094
+      },
+      "regret_fraction_of_spread_i107-exec-a": {
+        "alpha": 0.05,
+        "ci_high": 1.0,
+        "ci_low": 0.056151521498501514,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.5280757607492508
+      },
+      "regret_fraction_of_spread_i107-exec-b": {
+        "alpha": 0.05,
+        "ci_high": 0.9289076949058613,
+        "ci_low": 0.06164739822914782,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.49527754656750456
+      },
+      "regret_fraction_of_start_distance_i107-exec-a": {
+        "alpha": 0.05,
+        "ci_high": 0.26719786797953177,
+        "ci_low": 0.014956628739522585,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.14107724835952717
+      },
+      "regret_fraction_of_start_distance_i107-exec-b": {
+        "alpha": 0.05,
+        "ci_high": 0.2458643790172684,
+        "ci_low": 0.019065956304720445,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.13246516766099442
+      },
+      "rho_obs_i107-exec-a": {
+        "alpha": 0.05,
+        "ci_high": 0.11217008797653959,
+        "ci_low": 0.008797653958944282,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.06048387096774194
+      },
+      "rho_obs_i107-exec-b": {
+        "alpha": 0.05,
+        "ci_high": 0.23240469208211142,
+        "ci_low": -0.020894428152492667,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.10575513196480937
+      },
+      "rho_obs_mean_of_passes": {
+        "alpha": 0.05,
+        "ci_high": 0.1722873900293255,
+        "ci_low": -0.0060483870967741925,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.08311950146627566
+      },
+      "rho_xx": {
+        "alpha": 0.05,
+        "ci_high": 0.8804985337243402,
+        "ci_low": 0.8475073313782991,
+        "n": 2,
+        "n_boot": 10000,
+        "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+        "trimmed_mean": 0.8640029325513197
+      }
+    },
+    "case": {
+      "case": "near_zero_with_substantial_ceiling",
+      "ceiling": 0.9295175805498892,
+      "ci": [
+        -0.0060483870967741925,
+        0.1722873900293255
+      ],
+      "contains_ceiling": false,
+      "contains_zero": true,
+      "licenses_method_claim": false,
+      "why": "the interval contains zero and excludes the ceiling"
+    },
+    "ceiling": {
+      "ceiling_sqrt_rho_xx": 0.9295175805498892,
+      "ci_from_rho_xx_interval": {
+        "high": 0.9383488337096925,
+        "how": "sqrt of the rho_xx percentile interval, a monotone transform, not a new bootstrap",
+        "low": 0.9206016138256
+      },
+      "ratio_is_bounded_at_one": true,
+      "ratio_of_available_ordering": 0.08942219405587074,
+      "relation": "exact for additive noise, approximate for a rank correlation -- the raw rho_obs and rho_xx are printed so the reader can redo it",
+      "rho_obs": 0.08311950146627566,
+      "rho_xx": 0.8640029325513197
+    },
+    "claims": {
+      "a_success_here_is_not_the_result": true,
+      "attributed_to_the_control_run": false,
+      "licenses_method_claim": false,
+      "note": "instruction 107 section 6.1: the model is RETRAINED, so no sentence may attribute this number to the run that produced the published random-plan control. Same recipe at the same seed, not the same model. Instruction 108 section 2 supplies the control that CAN be attributed to this model, and adds two limits that travel with the number: this is ONE environment, and seed 100 is the graph every configuration was tuned on (D-37), so a failure here is the strongest negative evidence available and a success here is not the result. The asymmetry's own premise is unmeasured: selection pressure at seed 100 was applied on D-53's criterion and ranking fidelity was never part of it.",
+      "one_environment_only": true
+    },
+    "control_on_the_same_episodes": {
+      "lf_shoot": {
+        "aggregate_over_seeds": {
+          "median_of_ratios_all": {
+            "alpha": 0.05,
+            "ci_high": 1.2593898207321486,
+            "ci_low": 1.2293673325597425,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2377203838038742
+          },
+          "median_of_ratios_prefix": {
+            "alpha": 0.05,
+            "ci_high": 1.3039089140193323,
+            "ci_low": 1.2510370565103714,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2738797515359224
+          },
+          "ratio_of_means_all": {
+            "alpha": 0.05,
+            "ci_high": 1.2626168877010329,
+            "ci_low": 1.2264749378058237,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2361164681248271
+          },
+          "ratio_of_means_prefix": {
+            "alpha": 0.05,
+            "ci_high": 1.3027522937812033,
+            "ci_low": 1.250890325566087,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2732666338391792
+          }
+        },
+        "n_episodes_in_prefix": 2,
+        "per_seed": {
+          "0": {
+            "committed_metric": 1.2620597461685927,
+            "median_of_ratios_all": 1.2536107417773916,
+            "median_of_ratios_prefix": 1.2785594450130562,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2620597461685927,
+            "ratio_of_means_prefix": 1.279696730255802
+          },
+          "1": {
+            "committed_metric": 1.23370038293144,
+            "median_of_ratios_all": 1.233221176977051,
+            "median_of_ratios_prefix": 1.3219006561398758,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.23370038293144,
+            "ratio_of_means_prefix": 1.3210301213395408
+          },
+          "2": {
+            "committed_metric": 1.2156899526239957,
+            "median_of_ratios_all": 1.2287690382932586,
+            "median_of_ratios_prefix": 1.281832095815337,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2156899526239957,
+            "ratio_of_means_prefix": 1.2788998832429619
+          },
+          "3": {
+            "committed_metric": 1.237252210941421,
+            "median_of_ratios_all": 1.2449446384982803,
+            "median_of_ratios_prefix": 1.300632625670254,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.237252210941421,
+            "ratio_of_means_prefix": 1.2981303096668801
+          },
+          "4": {
+            "committed_metric": 1.2907447990515724,
+            "median_of_ratios_all": 1.2802426667769216,
+            "median_of_ratios_prefix": 1.351808706919018,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2907447990515724,
+            "ratio_of_means_prefix": 1.3507303371691015
+          },
+          "5": {
+            "committed_metric": 1.2267084555621792,
+            "median_of_ratios_all": 1.2286385612858848,
+            "median_of_ratios_prefix": 1.2455674717218623,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2267084555621792,
+            "ratio_of_means_prefix": 1.2461913025875861
+          },
+          "6": {
+            "committed_metric": 1.2262452760725833,
+            "median_of_ratios_all": 1.2283197122283693,
+            "median_of_ratios_prefix": 1.225858742439013,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2262452760725833,
+            "ratio_of_means_prefix": 1.2258189929888188
+          },
+          "7": {
+            "committed_metric": 1.2307327370727463,
+            "median_of_ratios_all": 1.2371381459913788,
+            "median_of_ratios_prefix": 1.238105425764724,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2307327370727463,
+            "ratio_of_means_prefix": 1.2377881208716262
+          },
+          "8": {
+            "committed_metric": 1.290151775175162,
+            "median_of_ratios_all": 1.2837116849555301,
+            "median_of_ratios_prefix": 1.274710644907635,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.290151775175162,
+            "ratio_of_means_prefix": 1.2763932057587561
+          },
+          "9": {
+            "committed_metric": 1.2255862944081197,
+            "median_of_ratios_all": 1.2240343295968397,
+            "median_of_ratios_prefix": 1.26197622608739,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2255862944081197,
+            "ratio_of_means_prefix": 1.2602883715230893
+          }
+        },
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      },
+      "random_plan": {
+        "aggregate_over_seeds": {
+          "median_of_ratios_all": {
+            "alpha": 0.05,
+            "ci_high": 1.2452552445431604,
+            "ci_low": 1.222991501406635,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2327193857358407
+          },
+          "median_of_ratios_prefix": {
+            "alpha": 0.05,
+            "ci_high": 1.297970190694553,
+            "ci_low": 1.2448719002024522,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2618412667326613
+          },
+          "ratio_of_means_all": {
+            "alpha": 0.05,
+            "ci_high": 1.2517214099795966,
+            "ci_low": 1.2247315749962318,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2373467365771857
+          },
+          "ratio_of_means_prefix": {
+            "alpha": 0.05,
+            "ci_high": 1.2983004668536582,
+            "ci_low": 1.2441273649566906,
+            "n": 10,
+            "n_boot": 10000,
+            "statistic": "iqm (25% trimmed mean), bootstrap over episodes",
+            "trimmed_mean": 1.2615431115823779
+          }
+        },
+        "n_episodes_in_prefix": 2,
+        "per_seed": {
+          "0": {
+            "committed_metric": 1.2479447215993669,
+            "median_of_ratios_all": 1.2397535925952095,
+            "median_of_ratios_prefix": 1.3205737754940436,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2479447215993669,
+            "ratio_of_means_prefix": 1.3214665737764553
+          },
+          "1": {
+            "committed_metric": 1.2483166712084133,
+            "median_of_ratios_all": 1.244666485688902,
+            "median_of_ratios_prefix": 1.2492304062937243,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.248316671208413,
+            "ratio_of_means_prefix": 1.2497771504291815
+          },
+          "2": {
+            "committed_metric": 1.2073754039811673,
+            "median_of_ratios_all": 1.2073585507988458,
+            "median_of_ratios_prefix": 1.2495845336313076,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2073754039811673,
+            "ratio_of_means_prefix": 1.247439808471103
+          },
+          "3": {
+            "committed_metric": 1.2479529007767463,
+            "median_of_ratios_all": 1.2374629036972415,
+            "median_of_ratios_prefix": 1.2421164304433967,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2479529007767463,
+            "ratio_of_means_prefix": 1.2405594181988466
+          },
+          "4": {
+            "committed_metric": 1.2937493893357628,
+            "median_of_ratios_all": 1.2850347864653797,
+            "median_of_ratios_prefix": 1.319119365583473,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2937493893357628,
+            "ratio_of_means_prefix": 1.319210811175179
+          },
+          "5": {
+            "committed_metric": 1.2331982748398151,
+            "median_of_ratios_all": 1.227297859735314,
+            "median_of_ratios_prefix": 1.3325451283557608,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2331982748398151,
+            "ratio_of_means_prefix": 1.3332811205847526
+          },
+          "6": {
+            "committed_metric": 1.2180156878578436,
+            "median_of_ratios_all": 1.2162133865015488,
+            "median_of_ratios_prefix": 1.2560407221314547,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2180156878578434,
+            "ratio_of_means_prefix": 1.255940715209965
+          },
+          "7": {
+            "committed_metric": 1.2323432538598802,
+            "median_of_ratios_all": 1.2335228784487193,
+            "median_of_ratios_prefix": 1.2304970056090156,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2323432538598802,
+            "ratio_of_means_prefix": 1.230452517560508
+          },
+          "8": {
+            "committed_metric": 1.2391665021174756,
+            "median_of_ratios_all": 1.2288001314655417,
+            "median_of_ratios_prefix": 1.2523941398808316,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2391665021174756,
+            "ratio_of_means_prefix": 1.2525073160087168
+          },
+          "9": {
+            "committed_metric": 1.2234747662698302,
+            "median_of_ratios_all": 1.229478948473018,
+            "median_of_ratios_prefix": 1.2446784328751765,
+            "n_committed": 100,
+            "ratio_of_means_all": 1.2234747662698302,
+            "ratio_of_means_prefix": 1.2443828682001221
+          }
+        },
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ]
+      }
+    },
+    "execution": {
+      "eval_seed": 12345,
+      "generator": "make_rng(eval_seed, label, episode_index, candidate)",
+      "labels": [
+        "i107-exec-a",
+        "i107-exec-b"
+      ],
+      "n_passes": 2
+    },
+    "live_control": {
+      "comparable_with_the_published_control": false,
+      "episode_indices": [
+        0,
+        1
+      ],
+      "i107-exec-a": {
+        "arms": {
+          "planner": {
+            "mean_distance": 32.10697883078982,
+            "median_of_ratios": {
+              "ci_high": 1.4055351394918056,
+              "ci_low": 1.069476482053801,
+              "point": 1.2375058107728032,
+              "statistic": "median(d/d_start), bootstrap over episodes"
+            },
+            "ratio_of_means": {
+              "ci_high": 1.4055351394918056,
+              "ci_low": 1.069476482053801,
+              "point": 1.2333207707757299,
+              "statistic": "mean(d)/mean(d_start), bootstrap over episodes"
+            }
+          },
+          "random_plan": {
+            "mean_distance": 31.347342187874663,
+            "median_of_ratios": {
+              "ci_high": 1.2254824755043265,
+              "ci_low": 1.1838366943119516,
+              "point": 1.2046595849081392,
+              "statistic": "median(d/d_start), bootstrap over episodes"
+            },
+            "ratio_of_means": {
+              "ci_high": 1.2254824755043265,
+              "ci_low": 1.1838366943119516,
+              "point": 1.2041409574121889,
+              "statistic": "mean(d)/mean(d_start), bootstrap over episodes"
+            }
+          }
+        },
+        "episodes_where_the_random_plan_is_better": 1,
+        "paired_difference_of_per_episode_ratios": {
+          "ci_high": 0.1800526639874791,
+          "ci_low": -0.11436021225815063,
+          "point": 0.032846225864664236,
+          "sign": "negative means the planner ends closer to the target than one uniform plan"
+        }
+      },
+      "i107-exec-b": {
+        "arms": {
+          "planner": {
+            "mean_distance": 31.915845008942618,
+            "median_of_ratios": {
+              "ci_high": 1.3735577672763284,
+              "ci_low": 1.0855725168004997,
+              "point": 1.229565142038414,
+              "statistic": "median(d/d_start), bootstrap over episodes"
+            },
+            "ratio_of_means": {
+              "ci_high": 1.3735577672763284,
+              "ci_low": 1.0855725168004997,
+              "point": 1.2259787747030304,
+              "statistic": "mean(d)/mean(d_start), bootstrap over episodes"
+            }
+          },
+          "random_plan": {
+            "mean_distance": 32.083059994595786,
+            "median_of_ratios": {
+              "ci_high": 1.2898752028615297,
+              "ci_low": 1.1777221097530657,
+              "point": 1.2337986563072976,
+              "statistic": "median(d/d_start), bootstrap over episodes"
+            },
+            "ratio_of_means": {
+              "ci_high": 1.2898752028615297,
+              "ci_low": 1.1777221097530657,
+              "point": 1.2324019799531378,
+              "statistic": "mean(d)/mean(d_start), bootstrap over episodes"
+            }
+          }
+        },
+        "episodes_where_the_random_plan_is_better": 1,
+        "paired_difference_of_per_episode_ratios": {
+          "ci_high": 0.08368256441479871,
+          "ci_low": -0.09214959295256597,
+          "point": -0.004233514268883631,
+          "sign": "negative means the planner ends closer to the target than one uniform plan"
+        }
+      },
+      "n_control_plans_per_episode": 1,
+      "n_episodes": 2,
+      "plan_stream": "make_rng(eval_seed, \"oracle-plans\", episode_index)",
+      "why_not": "instruction 108 \u00a72: the published random-plan number is ten LF-Shoot models over 100 episodes on graphs 0-9. This is one model on one graph over 50 episodes. It is a control FOR this measurement and never a confirmation of that one."
+    },
+    "per_episode": {
+      "0": {
+        "chosen": 24,
+        "n_candidates": 32,
+        "rho_obs": 0.1722873900293255,
+        "rho_obs_per_pass": {
+          "i107-exec-a": 0.11217008797653959,
+          "i107-exec-b": 0.23240469208211142
+        },
+        "rho_xx": 0.8475073313782991,
+        "top1_i107-exec-a": {
+          "fraction_beaten": 0.9354838709677419,
+          "regret_distance": 0.39906294313475854,
+          "regret_fraction_of_spread": 0.056151521498501514,
+          "regret_fraction_of_start_distance": 0.014956628739522585,
+          "true_rank": 2
+        },
+        "top1_i107-exec-b": {
+          "fraction_beaten": 0.9032258064516129,
+          "regret_distance": 0.5087053218440261,
+          "regret_fraction_of_spread": 0.06164739822914782,
+          "regret_fraction_of_start_distance": 0.019065956304720445,
+          "true_rank": 3
+        }
+      },
+      "1": {
+        "chosen": 9,
+        "n_candidates": 32,
+        "rho_obs": -0.0060483870967741925,
+        "rho_obs_per_pass": {
+          "i107-exec-a": 0.008797653958944282,
+          "i107-exec-b": -0.020894428152492667
+        },
+        "rho_xx": 0.8804985337243402,
+        "top1_i107-exec-a": {
+          "fraction_beaten": 0.0,
+          "regret_distance": 6.78269985870832,
+          "regret_fraction_of_spread": 1.0,
+          "regret_fraction_of_start_distance": 0.26719786797953177,
+          "true_rank": 31
+        },
+        "top1_i107-exec-b": {
+          "fraction_beaten": 0.03225806451612903,
+          "regret_distance": 6.241158664295856,
+          "regret_fraction_of_spread": 0.9289076949058613,
+          "regret_fraction_of_start_distance": 0.2458643790172684,
+          "true_rank": 30
+        }
+      }
+    },
+    "source_run_record": "results/_smoke/i108_smoke/GRN-500/lf_shoot/seed_100.json",
+    "substitution_check": {
+      "fields_the_instruction_first_named_and_no_record_carries": [
+        "val_decoder_r2_rollout",
+        "val_decoder_r2",
+        "val_effective_rank"
+      ],
+      "here": {
+        "distance_ratio_to_start": 1.2285518346886481,
+        "tail_decoder": 9360.80078125,
+        "tail_end_point": 6.406733512878418,
+        "tail_grad_norm": 2716.379150390625,
+        "tail_info_nce": 0.008798784576356411,
+        "tail_step": 199,
+        "tail_total": 9368.1259765625,
+        "tail_vc": 0.9201499223709106,
+        "train_end_point": 6.558564943487573,
+        "val_end_point": 6.543372395854399,
+        "val_end_point_relative": 2.9507393894208445
+      },
+      "inside_the_seed_spread": {
+        "distance_ratio_to_start": true,
+        "tail_decoder": false
+      },
+      "passed": false,
+      "reference_seed_spread": {
+        "distance_ratio_to_start": {
+          "max": 1.2907447990515724,
+          "max_over_min": 1.0617384772043028,
+          "median": 1.2322165600020931,
+          "min": 1.2156899526239957,
+          "n_seeds": 10
+        },
+        "tail_decoder": {
+          "max": 534.1383056640625,
+          "max_over_min": 1.0861932307741191,
+          "median": 507.7847137451172,
+          "min": 491.7525634765625,
+          "n_seeds": 10
+        },
+        "tail_end_point": {
+          "max": 7.130279064178467,
+          "max_over_min": 3.9164319778182124,
+          "median": 3.2660224437713623,
+          "min": 1.8206058740615845,
+          "n_seeds": 10
+        },
+        "tail_grad_norm": {
+          "max": 1624.5650634765625,
+          "max_over_min": 6.76885369084131,
+          "median": 385.55723571777344,
+          "min": 240.0059356689453,
+          "n_seeds": 10
+        },
+        "tail_info_nce": {
+          "max": 4.0909318923950195,
+          "max_over_min": 1.024547786182748,
+          "median": 4.0790114402771,
+          "min": 3.9929146766662598,
+          "n_seeds": 10
+        },
+        "tail_total": {
+          "max": 532.1084594726562,
+          "max_over_min": 1.079898984737777,
+          "median": 506.4007110595703,
+          "min": 492.7391052246094,
+          "n_seeds": 10
+        },
+        "tail_vc": {
+          "max": 0.9219062328338623,
+          "max_over_min": 1.060231737142933,
+          "median": 0.8938701152801514,
+          "min": 0.8695327639579773,
+          "n_seeds": 10
+        },
+        "train_end_point": {
+          "max": 7.606508374214172,
+          "max_over_min": 4.141716132617121,
+          "median": 3.749658769369125,
+          "min": 1.8365595638751984,
+          "n_seeds": 10
+        },
+        "val_end_point": {
+          "max": 7.55978720703125,
+          "max_over_min": 3.7221238066622515,
+          "median": 3.9120755889892576,
+          "min": 2.03104130859375,
+          "n_seeds": 10
+        },
+        "val_end_point_relative": {
+          "max": 0.0007797537115522613,
+          "max_over_min": 39.71601687936078,
+          "median": 0.0002738108416375109,
+          "min": 1.9633230440021187e-05,
+          "n_seeds": 10
+        }
+      },
+      "reported_without_a_bar": [
+        "val_end_point",
+        "train_end_point",
+        "val_end_point_relative",
+        "tail_end_point",
+        "tail_info_nce",
+        "tail_vc",
+        "tail_total",
+        "tail_grad_norm"
+      ],
+      "ruled_on": [
+        "distance_ratio_to_start",
+        "tail_decoder"
+      ],
+      "what_a_failure_would_mean": "not a broken measurement: it would mean this recipe does not reproduce at a fixed seed on this machine, which is itself worth reporting and is reported instead of a substitution"
+    },
+    "walls": {
+      "control_rollouts_s": 11.069898843765259,
+      "phase1_retraining_s": 5.436921119689941,
+      "reported_apart_because": "instruction 107 section 6.3",
+      "true_rollouts_s": 330.58471608161926,
+      "whole_run_s": 77.33107399940491
+    }
+  },
+  "git_dirty": false,
+  "git_sha": "915ab86c42409fa884431d06662792c300b05ce0",
+  "host": "dyn36-74",
+  "index_kind": "seed",
+  "method": "lf_shoot",
+  "metrics": {
+    "ceiling_sqrt_rho_xx": 0.9295175805498892,
+    "control_rollout_seconds": 11.069898843765259,
+    "n_candidates": 32,
+    "n_control_rollouts": 4,
+    "n_episodes": 2,
+    "n_execution_passes": 2,
+    "n_true_rollouts": 128,
+    "ratio_of_available_ordering": 0.08942219405587074,
+    "rho_obs": 0.08311950146627566,
+    "rho_obs_ci_high": 0.1722873900293255,
+    "rho_obs_ci_low": -0.0060483870967741925,
+    "rho_xx": 0.8640029325513197,
+    "rho_xx_ci_high": 0.8804985337243402,
+    "rho_xx_ci_low": 0.8475073313782991,
+    "rollout_seconds": 330.58471608161926,
+    "run_seconds": 77.33107399940491,
+    "seconds_per_rollout": 2.5826930943876505,
+    "wm_train_seconds": 5.436921119689941
+  },
+  "seed": 100,
+  "slurm_array_task_id": null,
+  "slurm_job_id": null,
+  "task": "GRN-500",
+  "wall_time_s": 435.6667990684509
+}
