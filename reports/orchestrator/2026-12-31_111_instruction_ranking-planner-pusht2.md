@@ -1,135 +1,114 @@
-# Instruction 111 — the Push-T-2 evaluation that can separate world models
+# Instruction 111 — give Push-T-2 the planner the literature uses
 
-Supersedes instruction 109's queue position, on the requester's decision card of 2026-12-30 23:25 UTC
-("Fold 109 into 111"). 109's six variants still run; they are scored under two planners instead of one.
+**Supersedes this instruction's own first version**, which fixed the *proposal distribution* by seeding
+it from the demonstration device. That was the right response to the evidence of 30 December and is the
+wrong one now. The requester pushed back on the zeros and said to find what published pipelines do and
+transfer it. **They were right, and the fix is the planner.**
 
-## 0. Why 109 is not run as written
+## 1. What we do that nobody else does
 
-Instruction 109 trains six variants on the main Push-T-2 task and scores them with the blind planner.
-**That evaluation cannot separate a perfect world model from a collapsed one.** Measured by ORCHESTRATOR
-on 2026-12-30 in its own container, which runs the simulator:
+**Our Push-T-2 protocol commits to one 16-step plan and executes it blind.** `evaluate_pusht2` calls
+`plan_fn(ep)` once and runs the whole plan (`latentflow/eval/pusht2.py:326`); nothing in the repository
+replans on this task. Every published pipeline replans — JEPath §3.1 (arXiv:2612.29746): *"The planner
+executes the first `T_e ≤ T_h` actions, observes again and replans until the budget is spent or the goal
+reached."* arXiv:2611.41001 runs model-predictive control with up to three replanning rounds throughout.
 
-| search regime | model | success |
-|---|---|---|
-| blind uniform plans, best of 1000 | **true simulator** | **0.0000** |
-| blind uniform plans, best of 128–500 | LF-CEM, LF-GFN, PLDM, SIGReg-WM (130 records) | **0.0000** |
-| no-op | — | 0.0000 |
+## 2. The measurements that establish it, all with the TRUE simulator and BLIND uniform proposals
 
-The mechanism is arithmetic: **the block must travel 0.100 arena widths to succeed, and the best of 200
-uniform plans moves it 0.023** (max observed 0.064, in any direction). A blind search over joint
-velocity commands essentially never produces reach-then-push, so the zeros measure the search space and
-not the model. Any number of further blind-planner runs would add records and no information.
+| planner, true simulator scoring | success |
+|---|---|
+| open-loop, random best-of-128 | 0.000 |
+| open-loop, random best-of-1000 | 0.000 |
+| **open-loop CEM — what LF-CEM already does** | **0.000** (3 seeds, through `evaluate_pusht2`) |
+| receding horizon, random scorer, no CEM | 0.020 |
+| receding horizon + CEM, light settings | 0.187 |
+| **receding horizon + CEM, §3's settings** | **0.650** (0.667 / 0.633) |
 
-**The checkpoint cache key carries the git sha** (`latentflow/utils/wm_cache.py:124`), so models trained
-under 109 cannot be served to a run on this instruction's commit. Running both trains the same six
-variants twice, which is why they are folded.
+**Replanning is the missing ingredient, not CEM.** We already have CEM — LF-CEM is an arm with 60
+records at zero — and **open-loop CEM scores 0.000 with a perfect model**, which clears those 60 zeros
+completely. CEM only pays once you replan.
 
-## 1. What changes, and what deliberately does not
+**The gain is the algorithm, not the budget.** The light setting spent **6,912** imagined sub-steps an
+episode against best-of-1000's **16,000**, and scored 0.187 against 0.000.
 
-**The metric does not change.** Success remains "block within 0.05 of the goal", exactly as
-`app:metrics` defines it. **What changes is the planner's proposal distribution**, from uniform samples
-to perturbations of the analytic reference plan already in the repository
-(`latentflow/envs/pusht.py:452`, `reference_plan`, epsilon 0.35 — the device the task's own calibration
-uses). Every method gets the same proposal and the same budget; **only the scorer differs.**
+## 3. The planner, fixed here on the true simulator before any learned model is scored (RULES R5)
 
-**Every proposal is quantised before it is scored, and this is not a detail.** `evaluate_pusht2`
-contracts for integer grid indices (`latentflow/eval/pusht2.py:316` checks the shape, `:322` the range)
-and `reference_plan` returns a continuous `(T, n_pushers, 2)` plan, so a planner that hands it over
-unquantised **stops the run on episode 0**. Beyond the crash, `scripts/gen_pusht2_data.py:70-78`
-already settles which space the score lives in: the shard stores `quantise(cont)` and
-`median_quantisation_block_gap` is **0.0579 against a success radius of 0.050**, so a search that
-optimises the continuous plan hands its winner to a quantiser able to push it back out of the goal.
-**Both the proposal and the executed plan are `quantise(reference_plan(...))`.** This is a
-change to the planner, applied identically to our arms and to the baselines, not a change to what counts
-as success.
+Receding-horizon planning with discrete CEM, the form JEPath describes (per-step categorical logits
+refit on the elites, de Boer et al.). **These settings are frozen and identical for every method:**
 
-**The blind-planner column is still produced and still reported.** Dropping it would be choosing which
-evaluation to show after seeing the result. It is expected to read 0.0000 for every arm.
+- horizon 16, **execute `E = 2`** sub-actions per replan, lookahead = all remaining sub-actions
+- **6 CEM iterations**, **64 candidates**, **16 elites**, smoothing `0.3·old + 0.7·elite-empirical`
+- proposals initialised **uniform** over the 25-cell grid — **no demonstration device anywhere**
+- every candidate quantised to grid indices by construction, executed with `rollout_discrete`
 
-## 2. The measurement
+## 4. The ladder, measured under exactly those settings
 
-For each trained world model, for each evaluation episode: draw **K = 32** proposals, score each by the
-model's own predicted log-reward, execute the single argmax in the true simulator, record success. The
-model never generates a plan; **its entire contribution is the ordering.**
+- **Floor — scorer carrying no information** (same planner, candidate chosen at random): **0.000**
+  at both eval seeds, 30 episodes each.
+- **Ceiling — the true simulator as scorer**: **0.650** (0.667 at eval seed 0, 0.633 at eval seed 1).
 
-Two controls, run on the same episodes and the same proposals:
+**So the measurement has 65 points of range, on blind proposals.** The superseded design had 2 to 38
+and required near-expert proposals, which forced the caveat that we were only ordering near-expert
+plans. **That caveat is now gone: with uniform proposals this is planning.**
 
-- **Floor — no ranking at all:** the expected success of a single proposal. Estimated over **all 9,300
-  perturbed proposals** of the ceiling pass rather than from first draws alone, which is a free ×32 in
-  precision on rollouts already paid for: **0.0217, CI [0.0188, 0.0247]**. First draws alone give 0.017
-  over 300 episodes, inside that interval.
-- **Ceiling — the true simulator as scorer:** **0.150** (K=8) and **0.380** (K=32), over three eval seeds
-  × 100 episodes (K=32 per seed: 0.330 / 0.440 / 0.370). The unperturbed reference alone reads **0.167**
-  (0.160 / 0.170 / 0.170).
+## 5. What BUILD runs
 
-**The pool is the 32 perturbed draws and excludes the unperturbed reference**, deliberately: with the
-reference in the pool a model could score 0.167 by always choosing candidate 0, which is not ranking.
-The reference is reported beside the ladder, not inside it.
+Train the six variants **once** and score each under **both** planners:
 
-So at K = 32 the measurement has **about 36 points of range between 0.022 and 0.380**, and ranking
-quality is the only thing that moves a model within it.
+1. **The old open-loop column**, exactly as today. Expected 0.000 throughout. **It is reported, not
+   dropped** (RULES R7) — it is the evidence that the new protocol was needed.
+2. **The new closed-loop column** under §3's frozen settings, with the arm's own world model as the
+   scorer, plus the floor and ceiling above as reference rows.
 
-**The ceiling was measured twice, independently, and the earlier disagreement is settled.** VERIFY's
-first quantised pass read 0.303; re-measured on the same episode construction it reads **0.360** pooled
-(0.350 / 0.390 / 0.340) against this instruction's **0.380** (0.330 / 0.440 / 0.370), each over 300
-episodes, which is inside the sampling error of either. The cause of the original gap was **neither the
-quantisation nor the pool**: it was drawing the 100 episodes off one sequential generator instead of
-`make_rng(eval_seed, EPISODE_TAG, i)` per episode — the same distribution, a different sample, worth ten
-points at n = 100. **The episode set is part of the quantity**, so every figure here is measured on
-`make_pusht2_episodes(env, eval_seed, 100)` at eval seeds 0, 1 and 2, and the reference column
-reproduces across both instruments exactly (0.160 / 0.170 / 0.170), which is what identified the cause.
-The floors agree to the third decimal: **0.0217 over 9,300 proposals, CI [0.0188, 0.0247]** here against
-**0.0208 over 9,600, CI [0.0180, 0.0237]** there.
+**One harness change is required and it is the only code in this instruction.** `evaluate_pusht2`'s
+`plan_fn(ep) -> (horizon, n_pushers)` contract **cannot express a closed-loop planner** — it asks for a
+whole plan up front. Add a closed-loop entry point that takes `act_fn(state, goal, remaining)` and
+drives the replanning loop, leaving the existing open-loop path untouched so column 1 is unaffected.
 
-**What still differs between the two passes is the proposal draws themselves**, and nothing reconciles
-that because both are valid samples of the same proposal distribution. So **the arm recomputes its own
-floor and ceiling on its own draws** rather than citing either figure; the numbers above fix the design,
-not the comparison.
+**Cost is small and must not be estimated from the oracle's.** The ceiling is expensive because the
+*true simulator* rolls out 27,648 times an episode. A learned model's rollouts are **latent and
+batched**: 64 candidates are one batched forward, so an episode is ~48 batched forwards of at most
+64 × 16 steps. Measure it on the first arm and report it (RULES R8) rather than projecting.
 
-**A convention worth stating because the repository sets the opposite one:**
-`scripts/gen_pusht2_data.py:78` makes candidate 0 the *unperturbed* plan for the data generator, so a
-reader of that file will expect the same here. It is deliberately not the same — the ranking pool is the
-32 perturbed draws only.
+## 6. Pass rule, fixed before any model is scored (D-89, RULES R6)
 
-## 3. The pass rule, fixed before any model is scored (D-89)
+- **A model ranks usefully** only if its closed-loop success exceeds the **floor at every seed**,
+  paired on episode, with differences and intervals reported and no magnitude threshold.
+- **A model beats a baseline** only if it exceeds it **at every seed**, paired on episode.
+- **Ranking usefully is not eligibility**: D-53(b), D-56 and D-64 are untouched.
+- **The ceiling is a bound, not a target**; 0.650 is what a *perfect* model achieves under this planner.
 
-Primary quantity: **success rate under reference-proposal ranking at K = 32**, per seed, against the two
-controls computed on that seed's own episodes and proposals.
+## 7. What each outcome means, written before the run
 
-- **A model ranks usefully** if its success exceeds the **floor control at every seed**. No magnitude
-  threshold; report the paired differences and their interval.
-- **A model beats a baseline** if its success exceeds that baseline's **at every seed, paired on
-  episode**. Report the per-seed differences, never a pooled rate alone.
-- **Ranking usefully is not eligibility.** D-53(b), D-56 and D-64 are untouched and nothing here grants
-  selection.
-- **A result at or below the floor is reported as a failure to rank**, not as a planner failure, because
-  the proposal is shared and the planner is fixed.
-- **The ceiling is a bound, not a target.** A model at the ceiling has matched the true simulator *on
-  this proposal*, which is not the same as having learned the dynamics.
-- **No sentence may say that a model plans.** `reference_plan` is the device that generated the
-  behaviour data, so the proposals are near-expert by construction and every claim here is about
-  **ordering near-expert plans**, nothing more. A table or caption that implies otherwise is wrong even
-  if its number is right.
-- **Both columns come from one commit.** `latentflow/utils/wm_cache.py:124` puts the git sha in the
-  checkpoint key, so a blind-planner column and a ranking column written at different commits are not
-  the same model and may not share a row.
+- **Every arm at 0.000 again:** the predictors carry no usable information for control, and the paper's
+  claim is the evaluation result plus the diagnosis — now much better evidenced, because the task is
+  demonstrably solvable at 0.650 under the same planner.
+- **Arms above the floor, ours above the baselines:** the predicted advantage, on a protocol the
+  literature recognises and with blind proposals.
+- **Baselines above ours:** the diagnosis is wrong in its ordering, and that goes in the paper.
 
-## 4. What each outcome means, written before the run
+**Stated explicitly because it is the easiest thing to forget: no learned model has yet been run under
+this planner.** 0.650 is the perfect-model figure. **It does not show that ours, or any baseline, rises
+above zero**, and no draft may imply that it does.
 
-- **Every arm at the floor:** the predictor's ordering carries no usable information on this task, which
-  would make F-14's localisation a result about planning rather than only about decodability.
-- **Our arms above the floor and above both baselines:** the predicted advantage, and the first
-  comparison in this project with room to move. It supports the diagnosis directly: the baselines are
-  encoder-side regularisers and do not charge the predictor for discarding decoder-relevant directions.
-- **Baselines above our arms:** the diagnosis is wrong in its ordering, and that goes in the paper.
-- **Everything at the ceiling:** the proposal is too easy and K must fall; check against the 0.190 that
-  the unperturbed reference alone achieves.
+## 8. Scope note for GRN-500, to settle before the LUMI runs are written
 
-## 5. Deviation
+The same lesson probably applies there and **the evidence is already in our own records**: the greedy
+oracle decides **gene by gene, re-deciding at each step** (501 candidates per step, ~500 rollouts an
+episode) and reaches **0.6276**, while blind search over whole plans reaches **1.0898 at best-of-32 and
+never beats its own starting point in 8 of 8 episodes**. That is the same open-loop/closed-loop gap.
+**Decide whether GRN-500's planner becomes receding-horizon before that compute is committed**, not
+after.
 
-This changes the planner that `app:design` implies for Push-T-2 and therefore needs a `docs/DEVIATIONS.md`
-entry with its route. The route is the requester's own words of 2026-12-30 23:08 UTC — "is it a problem
-from experiments if so lets change the experiments and define experiments that likely will work ... you
-choose as long as we backed them with strong theory and good performance" — together with their decision
-card of 23:25 UTC. **The pass rule above was written before any model was scored under the new planner,
-and the floor and ceiling were measured without reference to which method wins.**
+## 9. Prior art, named so the paper can cite it
+
+- **arXiv:2612.29746** (JEPath) — §3.1 receding horizon with CEM; the two planning conditions.
+- **arXiv:2611.41001**, *Measuring the Planner in Latent World Model Evaluation* — **makes much of our
+  evaluation argument already**: reported success mixes model error with search error, and a better
+  planner places **55 %** of reported failures on the search, reaching **94.7 %** on Push-T. **Do not
+  claim that argument as novel.** What it does *not* do is run an oracle: its planner class **excludes
+  simulators and environment-consulting planners by construction**, which is exactly our instrument.
+- **arXiv:2411.04983** (DINO-WM) — planning on pre-trained visual features with CEM.
+
+**That 94.7 % against our 0.650 is a standing warning that §3's settings are still modest.** They are
+frozen for this instruction so that every method is compared fairly; they are not claimed to be strong.

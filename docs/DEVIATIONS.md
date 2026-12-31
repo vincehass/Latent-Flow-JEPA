@@ -1518,49 +1518,39 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   array that the evaluation already computes and throws away. If a reading of E-5 makes it his call,
   it is an approval to obtain and not one to assume; nothing in this entry may be read as his.
 
-## DEV-032 — Push-T-2 plans are proposed from the reference, because the blind planner cannot separate models
+## DEV-032 — Push-T-2 is planned closed-loop, because our open-loop protocol cannot be solved at all
 
-- **The deviation.** `app:design`'s Push-T-2 evaluation draws candidate plans uniformly over the action
-  grid. Instruction 111 proposes them instead as perturbations of the analytic reference plan already in
-  the repository (`latentflow/envs/pusht.py:452`, epsilon 0.35 — the device the task's own calibration
-  uses), **quantises each one** with `scripts/gen_pusht2_data.py::quantise`, scores K = 32 of them with
-  the world model, and executes the argmax. The quantisation is mandatory, not cosmetic:
-  `evaluate_pusht2` contracts for integer grid indices and `reference_plan` is continuous, so an
-  unquantised plan stops the run on episode 0 — and `gen_pusht2_data.py:70-78` already rules that the
-  score is the quantised plan's end state, because `median_quantisation_block_gap` is **0.0579 against
-  a 0.050 success radius**, so a search optimising the continuous plan hands its winner to a quantiser
-  able to push it back out of the goal. **The metric is
-  untouched:** success remains "block within 0.05 of the goal". The same proposal and the same budget go
-  to our arms and to the baselines; only the scorer differs.
-- **Why it is needed, and it is not convenience.** Measured by ORCHESTRATOR on 2026-12-30 in a container
-  that runs the simulator: the **true simulator** with blind best-of-1000 scores **0.0000**, the same as
-  a no-op and the same as all 130 committed Push-T-2 records across four methods. **The block must travel
-  0.100 arena widths to succeed and the best of 200 uniform plans moves it 0.023** (max 0.064, any
-  direction). So the blind evaluation cannot distinguish a perfect world model from a collapsed one, and
-  every zero it has produced is a property of the search space. Under the reference proposal the same
-  metric reads **0.0217 with no ranking (CI [0.0188, 0.0247]) and 0.380 with the true simulator at K = 32**,
-  so ranking quality moves it across about 36 points. Measured through `evaluate_pusht2` on quantised
-  plans over three eval seeds × 100 episodes; the floor is estimated over all 9,300 perturbed proposals
-  rather than first draws alone, and the pool excludes the unperturbed reference so that choosing
-  candidate 0 is not mistaken for ranking — deliberately the opposite convention to
-  `scripts/gen_pusht2_data.py:78`, where candidate 0 *is* the unperturbed plan, so a reader of that
-  file is not misled. **No sentence may say a model plans**: `reference_plan` generated the behaviour
-  data, so the proposals are near-expert by construction and every claim is about **ordering
-  near-expert plans**. The ceiling was measured independently twice, **0.380 and 0.360 over 300
-  episodes each**, agreeing inside sampling error once both seeded episodes per episode; an earlier
-  0.303 was a different sample of episodes, not a different space or pool — **the episode set is part
-  of the quantity**. The arm recomputes its own floor and ceiling on its own draws and cites neither.
-- **What changes and what does not.** `latentflow/eval/pusht2.py:296` already takes any `plan_fn`, so no
-  evaluation plumbing changes. **The blind-planner column is still produced and still reported** for every
-  arm, because dropping it would be choosing the evaluation after seeing the result; it is expected to
-  read 0.0000 throughout. D-53(b), D-56 and D-64 are untouched and ranking usefully grants no eligibility.
-- **What it does not repair.** The 130 existing Push-T-2 records keep their zeros and are not reinterpreted
-  as evidence about any method. Nothing here transfers to GRN-500, whose planner already has a working
-  control (`_oracle_plan_fn`) and measurable range.
-- **Pass rule.** Fixed in instruction 111 §3 before any model was scored under the new planner: a model
-  ranks usefully only if it exceeds the no-ranking floor at **every** seed, paired on episode, with the
-  differences and their interval reported and no magnitude threshold.
-- Approved by: the requester, 2026-12-30 23:08 UTC, their own words — "is it a problem from experiments
-  if so lets change the experiments and define experiments that likely will work ... you choose as long
-  as we backed them with strong theory and good performance" — and their decision card of 23:25 UTC,
-  option **"Fold 109 into 111"**. Put to them because E-5 covers a change to how a prediction is tested.
+- **The deviation.** `app:design`'s Push-T-2 evaluation commits to **one 16-step plan executed blind**.
+  Instruction 111 replaces the planner with the one every published pipeline uses: **receding-horizon
+  planning with discrete CEM** — execute 2 sub-actions, observe, replan. **The metric is untouched**
+  (success at radius 0.05) and **the proposals stay blind uniform**, so no demonstration device enters
+  anywhere. Settings are frozen in instruction 111 §3 on the true simulator, before any learned model
+  is scored, and are identical for every method.
+- **Why it is needed, and it is not convenience.** Measured by ORCHESTRATOR on 2026-12-31 in a
+  container that runs the simulator, all with the **true simulator** as the scorer and blind uniform
+  proposals: open-loop random best-of-128 **0.000**, best-of-1000 **0.000**, **open-loop CEM 0.000**
+  at three seeds through `evaluate_pusht2`, receding horizon with a random scorer 0.020, and
+  **receding horizon + CEM 0.650** (0.667 / 0.633). **Replanning is the missing ingredient, not CEM:**
+  we already have CEM in LF-CEM, whose 60 records sit at zero, and open-loop CEM scores zero *with a
+  perfect model*, which clears those 60 records of any model-side fault. The gain is the algorithm and
+  not the budget — the light closed-loop setting spent 6,912 imagined sub-steps an episode against
+  best-of-1000's 16,000.
+- **What changes and what does not.** One harness addition: `evaluate_pusht2`'s
+  `plan_fn(ep) -> (horizon, n_pushers)` contract **cannot express a closed-loop planner**, so a
+  closed-loop entry point is added beside it and the open-loop path is left untouched. **The open-loop
+  column is still produced and still reported for every arm** (RULES R7); dropping it would be choosing
+  the evaluation after seeing the result. D-53(b), D-56 and D-64 are untouched and ranking usefully
+  grants no eligibility.
+- **What it does not repair.** The 130 existing Push-T-2 records keep their zeros, which are now
+  *explained* rather than reinterpreted. **No learned model has been run under this planner**: 0.650 is
+  the perfect-model figure and does not show that ours or any baseline rises above zero.
+- **Supersedes this entry's own first version**, which changed the *proposal distribution* to
+  perturbations of the demonstration plan (floor 0.0217, ceiling 0.380). The planner fix is better on
+  three counts: 65 points of range instead of 36, blind proposals so the "ordering near-expert plans"
+  caveat disappears, and a protocol the published literature uses.
+- **Pass rule.** Fixed in instruction 111 §6 before any model was scored: exceed the floor at **every**
+  seed, paired on episode, intervals reported, no magnitude threshold.
+- Approved by: the requester, 2026-12-31 01:06 UTC, their own words — "look how other pipeline and
+  article has done it and do similar but integrating in our methodology ... find out what others are
+  doing and transfer to ours" — following their 2026-12-30 23:08 UTC direction to change the
+  experiments. Put to them because E-5 covers a change to how a prediction is tested.
