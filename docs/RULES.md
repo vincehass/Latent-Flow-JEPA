@@ -23,8 +23,13 @@ zeros were unattributable until a true simulator scored zero on the same protoco
 `1.232` was unattributable until a true-model ladder showed blind search never beats its start.
 A ceiling is cheap next to the training it interprets and it is never optional.
 
-**R4 — Name the baselines and run them ourselves on the same protocol, budget and seeds.** The set is
-**PLDM, SIGReg-WM, VICReg-WM, HWM, LatDiff, LF-CEM**, plus the trivial floor of R2. **Never write that
+**R4 — Name the baselines and run them ourselves on the same protocol, budget and seeds.**
+**The set is not restated here. It is whatever `docs/DECISIONS.md` D-94 says**, decided by the
+requester on a card: *"PLDM, SIGReg-WM, HWM and LatDiff on both tasks, plus each task's trivial
+floor"* — and D-94 also rules DINO-WM out on state observations. Quote that row, never a second copy
+of it; a restated list ages silently, and the first draft of this rule already proved it by inventing a
+**VICReg-WM** that does not exist here (VICReg appears only as a term *inside* PLDM and HWM, with no
+config of its own) and by listing **LF-CEM**, which is one of ours, as a baseline. **Never write that
 a published method fails on our tasks** — our SIGReg penalty was numerically inert below its bandwidth
 (ESC-022/F-20), so our numbers bound *our implementation* and nothing else.
 
@@ -48,11 +53,22 @@ measured at. Two readings of one field are not two instruments.
 
 ## Part B — the proposed backup experiment: inverse combinatorial perturbation planning
 
-**Why this one.** Our methodology is *planning a set of interventions to reach a target state*. The
-single-cell perturbation literature benchmarks the **forward** problem — given a perturbation, predict
-the expression. **PerturBench** ([arXiv:2408.10609](https://arxiv.org/abs/2408.10609)) defines
-**inverse combinatorial splits in its Appendix A.3 and does not report them.** That inverse problem
-*is* our methodology, on real data, with the field's own baselines already implemented.
+**Why this one.** Our methodology is *planning a set of interventions to reach a target state*: the
+map runs from a desired expression profile **to** a choice of perturbations. The single-cell literature
+benchmarks the **forward** map — given a perturbation, predict the expression.
+
+**A correction worth keeping, because the first draft of this section rested on it.** I wrote that
+**PerturBench** ([arXiv:2408.10609](https://arxiv.org/abs/2408.10609)) defines "inverse combinatorial
+splits" in Appendix A.3 that are our problem. **They are not.** A.3 predicts the effect of a *single*
+perturbation having seen the dual and the other single — **still the forward map, with the holdout
+reversed.** Same words, different problem. Verified against the paper.
+
+**The real gap is simpler and survives checking.** PerturBench motivates itself with in-silico screens
+that *rank perturbations by a desired effect* and with *selecting top perturbations for experimental
+validation*, and then **reports no target-matching result at all**: every metric it defines —
+cosine LogFC, RMSE, the rank metrics, MMD, DEG recall — scores a **predicted expression profile against
+an observed one**. None scores a **chosen perturbation against a target**. So the inverse map is the
+benchmark's stated motivation and its unmeasured quantity.
 
 **Task.** On **Norman19** (Norman et al., combinatorial Perturb-seq: 155 single and **131 dual**
 perturbations in K562, 91,168 cells; PerturBench Table 1), hold out dual perturbations as
@@ -64,15 +80,19 @@ which pair of genes to perturb, from the ~11,900 pairs that 155 singles admit.
 had to be rebuilt to provide, and supplies them from measured data:
 
 - **A real ceiling.** The 131 duals were *measured*, so ranking candidates by their measured outcome
-  is the true-model scorer. **arXiv:2611.41001 excludes oracle planners from its class by
-  construction**, so this control is not in that literature.
+  is the true-model scorer — RULES R3 satisfied from data rather than from a simulator.
+  **arXiv:2611.41001's planner class is model-only, so an oracle is outside it by definition and the
+  paper never discusses one**; state it that way rather than as a deliberate exclusion.
 - **A real floor.** Random choice among candidate pairs, which PerturBench's **rank metric** already
-  calibrates: 0.5 is random, 0 is perfect, and their null predictor scored **0.4988**.
-- **A published competitive-baseline result to test against.** On Norman19, **Latent Additive reaches
-  cosine 0.79 and Decoder 0.73 against Linear's 0.60**, and PerturBench concludes most dual effects
-  are close to linear and that simple baselines are competitive at a fraction of the cost. **That is
-  the forward-problem twin of our random-plan control**, and whether it survives inversion is an open
-  question we would be first to answer.
+  calibrates: 0.5 is random and 0 is perfect. Their calibration check is **Appendix C.7.5**, where a
+  *randomly initialised Latent Additive* null scored **0.4988** on the **RMSE** rank metric over ten
+  experiments — one member of the Eq. 2 family, not the family.
+- **A published competitive-baseline result to test against, and it is sharper than I first wrote.**
+  On Norman19 combo prediction, **Latent Additive reaches cosine 0.79 and Decoder 0.73 against
+  Linear's 0.60** — and **GEARS scores 0.44 and Biolord 0.41, both *below* the linear baseline**.
+  PerturBench concludes most dual effects are close to linear and that simple baselines are
+  competitive at a fraction of the cost. **That is the forward-problem twin of our random-plan
+  control**, and whether it survives inversion is open.
 
 **Baselines, all on the same protocol (R4).** **GEARS** (Norman19 is its own benchmark), **CPA**,
 **Biolord**, **SAMS-VAE**, **Latent Additive**, **Decoder-only**, **Linear** — PerturBench implements
@@ -89,8 +109,13 @@ published code on this exact dataset. **The inverse evaluation itself is nearly 
 ~11,900 candidate pairs per target is a matrix operation, not a simulation, which is the opposite of
 our GRN-500 situation where the ceiling costs 3.6 minutes an episode.
 
-**Risks, stated before anyone commits to it.** The data must be fetched and the baselines reproduced,
-and neither has been attempted here; PerturBench's inverse splits are defined but unreported, so there
-is no published number to check ours against; and if dual effects really are close to additive, a
-linear inverse may be hard to beat — **which is a result worth reporting under R7, not a reason to
-avoid the experiment.**
+**Risks, corrected downward after checking what we already hold.** The first draft said the data must
+be fetched; it is already here. `docs/DATA.md` records **GSE133344** with per-file checksums, the
+filtered barcode matrix GEARS takes, and D-68 settled the `gene2go` licence question. **Only the
+baselines remain to reproduce.** One count to carry: **91,168 cells in PerturBench's Table 1 against
+111,668 as downloaded** — different filtering, and any comparison must say which.
+
+What does remain: **there is no published target-matching number to check ours against**, precisely
+because the quantity is unmeasured; and if dual effects really are close to additive, a linear inverse
+may be hard to beat — **which is a result worth reporting under R7, not a reason to avoid the
+experiment**, and the GEARS and Biolord rows above suggest the deep models have no head start.
