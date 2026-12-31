@@ -4,10 +4,10 @@ Written after instruction 111 landed. **This instruction is not the gene-task co
 tasks fail for different reasons, and assuming otherwise would have spent cluster time on the wrong
 change. What follows says what was measured, what it rules out, and what to run.
 
-**STATUS: AWAITING THE REQUESTER'S DECISION. Nothing in this instruction runs until they have
-answered.** Their 2026-12-31 01:06 and 01:27 UTC approvals covered instruction 111's Push-T
-planner change; section 1 shows this is a different change on a different cause, so those words
-do not carry. DEV-033 is filed unapproved for the same reason.
+**STATUS: APPROVED by the requester, 2026-12-31 02:40 UTC, on a decision card.** DEV-033 carries the
+route and the option's exact wording. It was put to them **separately from DEV-032**: their 01:06 and
+01:27 UTC messages approved instruction 111's Push-T planner change, and section 1 shows this is a
+different change on a different cause, so those words did not carry.
 
 ## 1. Push-T's fix does not transfer, and this was measured rather than assumed
 

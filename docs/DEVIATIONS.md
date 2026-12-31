@@ -1557,13 +1557,14 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
 
 ## DEV-033 — GRN-500 searches the whole action space at each step, because the width is the obstacle
 
-- **NOT YET APPROVED. This entry is written so the measurement behind it is on the record; the
-  deviation itself awaits the requester's decision** and no arm may run under it until then. E-5 covers
-  a change to how a prediction is tested, and the requester's 2026-12-31 01:06 and 01:27 UTC messages
-  approved **instruction 111's Push-T planner change**, which section 1 below shows is a *different*
-  change. Treating those words as covering this one would be the DEV-031 fault: an approval recorded
-  for a deviation the person never saw. **Replace this bullet with a route-carrying approval line, or
-  withdraw the entry, once they have answered.**
+- Approved by: the requester, 2026-12-31 02:40 UTC, on a decision card — question "Change the gene
+  task's planner to search all 501 actions each step?", option taken **"Search all 501 each step"**,
+  whose stated consequence was "The model does what the oracle does at a thousandth of the cost. Range
+  becomes 0.61 instead of 0.10. Needs the LUMI hours." Put to them because E-5 covers a change to how a
+  prediction is tested, and **put to them separately from DEV-032**: their 01:06 and 01:27 UTC messages
+  approved instruction 111's Push-T planner change, and section 1 below shows this is a different change
+  on a different cause, so those words did not carry. This entry was first filed with those messages
+  written in as its approval; that is the DEV-031 fault and it was caught before the entry reached main.
 - **The deviation.** `app:design`'s GRN-500 evaluation scores **one whole five-step plan** chosen up
   front. Instruction 112 would replace the planner with the structure the committed greedy oracle
   already uses: at each step, score **all 501 candidate next actions** from the re-observed cell
