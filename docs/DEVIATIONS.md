@@ -1596,6 +1596,9 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
 - **What it would not repair.** The existing gene-task records keep their numbers, now explained rather
   than reinterpreted. **No learned model has been run under this planner.** 0.6276 is the oracle's
   figure and does not show that any arm of ours or any baseline beats the floor.
-- **Pass rule.** Fixed in instruction 112 section 5 before any model was scored: median below the floor
-  with the interval excluding it, every arm recomputing the floor itself and reporting it beside its
-  result.
+- **Pass rule, TIGHTENED 2026-12-31 before any arm ran (F-31, instruction 112 section 2a).** The
+  original rule was "median below the floor of 1.2362". **A constant five-gene plan consulting no state
+  scores 0.5977 through the committed harness, inside the greedy oracle's 0.5285–0.7133 range at a
+  five-hundredth of its cost**, so clearing 1.2362 means nothing. **An arm now passes only below
+  0.5977**, with the constant policy a required column recomputed per arm. Changed before any arm was
+  built, which is the only time a pass rule may be touched (D-89), and it makes the rule harder.

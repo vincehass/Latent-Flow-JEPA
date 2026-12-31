@@ -67,6 +67,44 @@ also appear a second time in the corpus, as the `lf_shoot_distance_ratio_to_star
 arms of its own pairing, so a pooled count over that root double-counts nothing and still mixes our
 method with the floor.**
 
+## 2a. AMENDMENT, and it changes the bar this instruction sets
+
+Written after sections 1 to 2 and before any arm has run. **A constant, state-independent plan reaches
+the greedy oracle's own level on this task**, so the ladder in section 2 sets the bar far too low and
+the experiment as first written could not have distinguished a world model from a memorised gene list.
+
+Measured through the committed harness — the real task config, `graph_spec`/`load_or_build` at data
+seed 2, `make_grn_target(graph, pool, 12345, horizon=5, split=None)`,
+`make_grn_episodes(pool, 12345, 20)`, scored by `evaluate_grn`, which executes in the true environment:
+
+| arm, same 20 episodes | integrations an episode | `distance_ratio_to_start` |
+|---|---|---|
+| one uniform plan | 5 | 1.2854 |
+| committed `random_plan` median (n=10) | 5 | 1.2362 |
+| **constant 5-gene plan, no state consulted** | **5** | **0.5977**, below 1.0 in **20/20** |
+| committed greedy oracle (n=1000) | 2,505 | 0.6276, range 0.5285–0.7133 |
+
+The constant plan is `[35, 438, 181, 281, 495]`, the five best non-no-op actions from a 501-action scan
+at **episode 0 alone**, applied blindly to every episode thereafter. Nineteen of the twenty are
+out-of-sample and all twenty beat doing nothing.
+
+**State it as a match, not a win.** 0.5977 sits inside the oracle's range and rests on twenty episodes
+against a thousand. And the genes were chosen with the true simulator, so this is an oracle-informed
+**control** in exactly the sense the random-plan control is. Its point is not that a constant policy is
+good; it is that **the oracle's advantage is reproducible with no state and no planning, and therefore
+is not evidence that either matters on this task.**
+
+**Why the task is like this.** Doing nothing ranks **9 of 501** here — 492 of 501 knockouts leave the
+cells *further* from the target than inaction — and 4 of 501 at both episodes of a second construction,
+where 497 of 501 are worse. Two episodes' full 501-action score vectors agree at **Spearman 0.9792**,
+the same gene is best at both, and taking one episode's best action at the other captures **100 %** of
+the available one-step gain. The ranking a planner must learn is very nearly a constant.
+
+**What this does not say.** It does not say the task is worthless: ranking 501 actions when 492 of them
+hurt is a real problem, and a model that cannot do it is genuinely failing. It says the task cannot be
+used on its own to argue that a world model plans, because a lookup table scores the same. It also does
+not transfer to Push-T-2, whose dynamics are deterministic and whose action space is 25 wide.
+
 ## 3. What to build, and the settings are frozen here
 
 One planner, beside the existing one, not replacing it.
@@ -100,9 +138,17 @@ is measured rather than asserted.
 
 ## 5. Pass rule, fixed before anything is scored
 
-An arm passes if its median lands below the floor of 1.2362 with its interval excluding the floor.
-An arm is interesting if it lands between the floor and the ceiling, since that is the only band where
-ranking moves anything.
+**An arm passes if its median lands below 0.5977 — the constant-policy control of section 2a — with
+its interval excluding it. Beating the 1.2362 floor is necessary and means nothing on its own**, since
+a fixed five-gene list with no state does that by 0.64. The floor stays in the table as the lower
+bracket; it is no longer the bar.
+
+This tightening is written before any arm has run, which is the only time a pass rule may be touched
+(D-89). It makes the rule harder, not easier, and the measurement that forced it is in section 2a with
+its own controls.
+
+**The constant policy is a required column for every arm**, recomputed on that arm's own episodes
+rather than cited from here, and reported beside its result.
 
 **A clean failure here is also a result**, and a stronger one than the existing records: it would say
 the model cannot rank five hundred and one one-step consequences in a fully observed setting with an
