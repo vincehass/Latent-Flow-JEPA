@@ -1517,3 +1517,40 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   it adds no arm, changes no pre-registered quantity and moves no measured number — it records one
   array that the evaluation already computes and throws away. If a reading of E-5 makes it his call,
   it is an approval to obtain and not one to assume; nothing in this entry may be read as his.
+
+## DEV-032 — Push-T-2 is planned closed-loop, because our open-loop protocol cannot be solved at all
+
+- **The deviation.** `app:design`'s Push-T-2 evaluation commits to **one 16-step plan executed blind**.
+  Instruction 111 replaces the planner with the one every published pipeline uses: **receding-horizon
+  planning with discrete CEM** — execute 2 sub-actions, observe, replan. **The metric is untouched**
+  (success at radius 0.05) and **the proposals stay blind uniform**, so no demonstration device enters
+  anywhere. Settings are frozen in instruction 111 §3 on the true simulator, before any learned model
+  is scored, and are identical for every method.
+- **Why it is needed, and it is not convenience.** Measured by ORCHESTRATOR on 2026-12-31 in a
+  container that runs the simulator, all with the **true simulator** as the scorer and blind uniform
+  proposals: open-loop random best-of-128 **0.000**, best-of-1000 **0.000**, **open-loop CEM 0.000**
+  at three seeds through `evaluate_pusht2`, receding horizon with a random scorer 0.020, and
+  **receding horizon + CEM 0.650** (0.667 / 0.633). **Replanning is the missing ingredient, not CEM:**
+  we already have CEM in LF-CEM, whose 60 records sit at zero, and open-loop CEM scores zero *with a
+  perfect model*, which clears those 60 records of any model-side fault. The gain is the algorithm and
+  not the budget — the light closed-loop setting spent 6,912 imagined sub-steps an episode against
+  best-of-1000's 16,000.
+- **What changes and what does not.** One harness addition: `evaluate_pusht2`'s
+  `plan_fn(ep) -> (horizon, n_pushers)` contract **cannot express a closed-loop planner**, so a
+  closed-loop entry point is added beside it and the open-loop path is left untouched. **The open-loop
+  column is still produced and still reported for every arm** (RULES R7); dropping it would be choosing
+  the evaluation after seeing the result. D-53(b), D-56 and D-64 are untouched and ranking usefully
+  grants no eligibility.
+- **What it does not repair.** The 130 existing Push-T-2 records keep their zeros, which are now
+  *explained* rather than reinterpreted. **No learned model has been run under this planner**: 0.650 is
+  the perfect-model figure and does not show that ours or any baseline rises above zero.
+- **Supersedes this entry's own first version**, which changed the *proposal distribution* to
+  perturbations of the demonstration plan (floor 0.0217, ceiling 0.380). The planner fix is better on
+  three counts: 65 points of range instead of 36, blind proposals so the "ordering near-expert plans"
+  caveat disappears, and a protocol the published literature uses.
+- **Pass rule.** Fixed in instruction 111 §6 before any model was scored: exceed the floor at **every**
+  seed, paired on episode, intervals reported, no magnitude threshold.
+- Approved by: the requester, 2026-12-31 01:06 UTC, their own words — "look how other pipeline and
+  article has done it and do similar but integrating in our methodology ... find out what others are
+  doing and transfer to ours" — following their 2026-12-30 23:08 UTC direction to change the
+  experiments. Put to them because E-5 covers a change to how a prediction is tested.
