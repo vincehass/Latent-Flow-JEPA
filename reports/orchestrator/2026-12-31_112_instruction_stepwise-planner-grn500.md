@@ -1,0 +1,125 @@
+# Instruction 112: give GRN-500 the search the oracle uses, over the whole action space
+
+Written after instruction 111 landed. **This instruction is not the gene-task copy of 111.** The two
+tasks fail for different reasons, and assuming otherwise would have spent cluster time on the wrong
+change. What follows says what was measured, what it rules out, and what to run.
+
+**STATUS: APPROVED by the requester, 2026-12-31 02:40 UTC, on a decision card.** DEV-033 carries the
+route and the option's exact wording. It was put to them **separately from DEV-032**: their 01:06 and
+01:27 UTC messages approved instruction 111's Push-T planner change, and section 1 shows this is a
+different change on a different cause, so those words did not carry.
+
+## 1. Push-T's fix does not transfer, and this was measured rather than assumed
+
+Instruction 111 changed Push-T-2 from one blind sixteen-step plan to receding-horizon replanning,
+because with the true simulator the blind protocol scores zero at any budget and the closed-loop one
+reaches 0.650. The natural next step was the same change here. **It is the wrong change here.**
+
+Paired control, eight episodes, one graph, one target, the same start states, **96 one-step
+integrations an arm** so the budget is identical and only the search structure differs:
+
+| arm, 96 integrations each | ratio-of-means | mean-of-ratios | below 1.0 |
+|---|---|---|---|
+| blind whole-plan, best of 1 | 1.1933 | 1.1942 | 0/8 |
+| blind whole-plan, best of 32 | 1.0898 | 1.0906 | 0/8 |
+| step-by-step, 32 candidates a step, state re-observed | 1.0450 | 1.0469 | 2/8 |
+| oracle, all 501 a step, 2,505 integrations (**26×**) | 0.6276 | — | (committed, n=1000) |
+
+**Replanning at matched budget buys 0.045 and gets two of eight episodes below doing nothing.** The
+oracle's 0.6276 does not come from re-observing; it comes from searching **all 501 actions at every
+step**. Sampling thirty-two of five hundred and one, you rarely see the right gene. On Push-T the
+obstacle was the horizon; here it is the width of the action space.
+
+**Provenance, and it is a real limit on these four rows.** The first three are this session's own
+probe in its own container (`/tmp/grn_stepwise.py`, checkpoint `/tmp/grn_stepwise_ckpt.json`;
+the blind rows from `/tmp/grn_ladder.py`), **at horizon 3**, with a target built from a held-out
+profile rather than the committed harness's. The fourth is a committed median over a thousand records
+**at horizon 5**. So **the three probe rows are paired with each other and their levels do not
+transfer to the committed ones.** What the probe establishes is the *ordering and the attribution*
+under a fixed budget, which is what this instruction turns on. It does not establish a level, and no
+section may quote 1.0469 beside 0.6276 as though one instrument produced both.
+
+## 2. The ladder, from committed records only
+
+Every committed gene-task figure is at horizon 5, selector `metrics.distance_ratio_to_start`,
+non-smoke roots, deduplicated by real path, grouped by `method`:
+
+| arm | n | median |
+|---|---|---|
+| **floor — one uniform plan, no model** (`random_plan`) | 10 | **1.2362** |
+| LF-Shoot (ours, open-loop whole-plan search) | 10 | 1.2322 |
+| LF-CEM / LF-GFN / LF-GFN-product / LF-Joint (ours) | 4 each | 1.2868 / 1.2508 / 1.2484 / 1.2492 |
+| **ceiling — greedy oracle, all 501 a step** | 1000 | **0.6276** |
+
+**The range is 0.61.** The blind whole-plan ladder spans 0.10 at thirty-two times the budget and never
+once gets below doing nothing. So this ladder has about six times the dynamic range, and both of its
+ends are already on main rather than being measured for the occasion.
+
+**`random_plan` alone is the floor, n=10, median 1.2362. Do not pool LF-Shoot into it.** Pooling the
+two gives 1.2337 over 21 records, which is close enough to look harmless and is our own method sitting
+inside the median our method is compared against.
+
+**The LF-Shoot row is `main1`'s ten final runs.** An eleventh `lf_shoot` record exists in
+`main1_tune` at 1.2438, and pooling it in moves the median to 1.2337 — it is a tuning record that ran
+half the budget it configured (F-17), so it is excluded here rather than counted. Those same ten runs
+also appear a second time in the corpus, as the `lf_shoot_distance_ratio_to_start` column of the
+`grn500-random-plan-control` records, identical to twelve decimals: **the control root carries both
+arms of its own pairing, so a pooled count over that root double-counts nothing and still mixes our
+method with the floor.**
+
+## 3. What to build, and the settings are frozen here
+
+One planner, beside the existing one, not replacing it.
+
+At each of the five steps: take the re-observed cell population, score **all 501 candidate next
+actions** with the learned model from that state, take the argmax, apply it, integrate, re-observe.
+Knockouts persist, as `rollout_plan` documents, so the plan is a set applied in order and a step's
+candidate set is every action including the no-op.
+
+Common random numbers within a step, one stream for every candidate, and a separate draw for the
+committed transition, exactly as `greedy_oracle_plan` does at `latentflow/eval/greedy_oracle.py:82`
+and `:94`. Without that the argmax is partly a draw.
+
+Horizon 5, as the committed task defines it. Not 3, which is what the probe above used.
+
+The existing open-loop entry point is untouched, so every number already in the tables stays
+reproducible from the same commit.
+
+## 4. Why this is the experiment rather than a convenience
+
+**A learned model can afford exhaustiveness where the simulator cannot.** Five hundred and one forward
+passes at a step is nothing for a network. Five hundred and one simulations at a step is 2,505
+integrations, about forty-eight minutes an episode in this session's container at 1.142 s an
+integration. The oracle buys its 0.6276 at a price no deployment would pay, and replacing that price
+is the only thing a world model is actually for here.
+
+So the comparison this instruction sets up is the honest one: the model and the oracle search the same
+space exhaustively, the model pays a thousandth of the cost, and the question is purely whether it
+ranks the five hundred and one candidates the way the simulator does. That is condition (II), and it
+is measured rather than asserted.
+
+## 5. Pass rule, fixed before anything is scored
+
+An arm passes if its median lands below the floor of 1.2362 with its interval excluding the floor.
+An arm is interesting if it lands between the floor and the ceiling, since that is the only band where
+ranking moves anything.
+
+**A clean failure here is also a result**, and a stronger one than the existing records: it would say
+the model cannot rank five hundred and one one-step consequences in a fully observed setting with an
+analytic reward, where the same search on the true simulator halves the distance. The existing records
+cannot say that, because none of them searched this space.
+
+Every arm recomputes the floor itself rather than citing this section's number, and reports it beside
+its result.
+
+## 6. What this instruction does not do
+
+It does not change the metric, which stays `distance_ratio_to_start`. It does not change the reward,
+the graph, the targets or the episode construction. It does not tune the planner per arm. It does not
+claim the gene task and Push-T share a cause, because the control in section 1 says they do not.
+
+## 7. Scope note
+
+GRN-500-2A is out of scope. The joint greedy search over two agents is
+`(n_genes/2 + 1)^2` candidates a step, a different expert and a different budget line, and
+`greedy_oracle_plan` raises rather than inventing one. That reasoning stands and is not reopened here.
