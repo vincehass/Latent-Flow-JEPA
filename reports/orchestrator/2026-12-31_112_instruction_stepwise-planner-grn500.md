@@ -107,6 +107,27 @@ against a thousand. And the genes were chosen with the true simulator, so this i
 good; it is that **the oracle's advantage is reproducible with no state and no planning, and therefore
 is not evidence that either matters on this task.**
 
+**Confirmed on the validation construction, which is the one the arms will use.** Rebuilt as the
+oracle builds it — `validation_seed` 54321, the configured compositional split, graph seed 2, 100
+episodes — the constant five-gene policy scores **0.6536, CI [0.6484, 0.6587], below 1.0 in 100 of 100**,
+and 0.6535 with the selection episode dropped. **That graph seed's own oracle records score 0.6548, CI
+[0.6507, 0.6590], over 200 episodes on the same construction** — a match to **0.0012**. Unpaired still,
+but now within one construction rather than across three, and it needed no sixteen-hour run because the
+oracle's records for that seed already exist on the validation construction.
+
+**Two corrections this forces on the figures above.** The oracle's 0.5285–0.7133 is a range over
+**two-episode means**, since each record holds two episodes; pooled per episode it is **0.6221 over
+2,000 episodes, below 1.0 in 2,000 of 2,000**, and per graph seed it runs 0.5742 to 0.6588 — a spread of
+0.085 across ten environments where each seed's own interval is about ±0.004, which is the ten-seeds-are-
+ten-environments point again. And the five winning genes are **target-specific**: the validation
+construction's list is `[156, 259, 33, 329, 172]`, with **no overlap** at all with the `eval_seed` 12345
+list quoted in the table.
+
+**That last fact narrows the claim, and it should.** The constant policy needs **no state and no
+dynamics**, but it does need the target: a method still has to infer which five genes from `x*`. So the
+honest statement is that this task can be solved without modelling the dynamics at all, not that it can
+be solved knowing nothing.
+
 **Why the task is like this.** Doing nothing ranks **9 of 501** here — 492 of 501 knockouts leave the
 cells *further* from the target than inaction — and 4 of 501 at both episodes of a second construction,
 where 497 of 501 are worse. Two episodes' full 501-action score vectors agree at **Spearman 0.9792**,
@@ -151,17 +172,29 @@ is measured rather than asserted.
 
 ## 5. Pass rule, fixed before anything is scored
 
-**An arm passes if its median lands below 0.5977 — the constant-policy control of section 2a — with
-its interval excluding it. Beating the 1.2362 floor is necessary and means nothing on its own**, since
-a fixed five-gene list with no state does that by 0.64. The floor stays in the table as the lower
-bracket; it is no longer the bar.
+**An arm passes if its median lands below the constant-policy control measured on that arm's own
+construction, with its interval excluding it.** Beating the 1.2362 floor is necessary and means nothing
+on its own, since a fixed five-gene list beats it by 0.64. The floor stays as the lower bracket; it is
+not the bar.
 
-This tightening is written before any arm has run, which is the only time a pass rule may be touched
-(D-89). It makes the rule harder, not easier, and the measurement that forced it is in section 2a with
-its own controls.
+**The bar is a recomputed quantity, not a number carried from section 2a, and the earlier draft of this
+section was wrong to name 0.5977 as both.** Those are different constructions: 0.5977 was measured at
+`eval_seed` 12345 with `split=None`, while the arms run on the validation construction (`validation_seed`
+54321 with the configured compositional split), where the same control scores **0.6536**. The two differ
+by 0.056, which is wide enough to matter: **an arm scoring 0.62 on the validation construction would beat
+that construction's oracle and its constant policy, and still fail a hard 0.5977 bar.** A rule that can
+fail an arm for beating every comparator on its own construction is a broken rule.
 
-**The constant policy is a required column for every arm**, recomputed on that arm's own episodes
-rather than cited from here, and reported beside its result.
+**This change can let an arm pass that the stray 0.5977 would have failed, and that is the point rather
+than a concession**, so it is stated plainly: 0.5977 was never the right bar for an arm on the validation
+construction, because it was never measured there. The rule is still strictly harder than the floor it
+replaced, it is written before any arm has run, which is the only window D-89 allows, and the comparator
+it names is the strongest one available on the arm's own construction rather than the lowest number
+lying around.
+
+**So the constant policy is a required column for every arm**, recomputed on that arm's episodes, target
+and split, and reported beside its result. Where an arm's own construction already has oracle records —
+as graph seed 2 does, 200 episodes on the validation construction — those are reported in the same row.
 
 **A clean failure here is also a result**, and a stronger one than the existing records: it would say
 the model cannot rank five hundred and one one-step consequences in a fully observed setting with an

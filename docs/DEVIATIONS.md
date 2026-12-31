@@ -1599,6 +1599,6 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
 - **Pass rule, TIGHTENED 2026-12-31 before any arm ran (F-31, instruction 112 section 2a).** The
   original rule was "median below the floor of 1.2362". **A constant five-gene plan consulting no state
   scores 0.5977 through the committed harness, inside the greedy oracle's 0.5285–0.7133 range at a
-  five-hundredth of its cost**, so clearing 1.2362 means nothing. **An arm now passes only below
-  0.5977**, with the constant policy a required column recomputed per arm. Changed before any arm was
+  five-hundredth of its cost**, so clearing 1.2362 means nothing. **An arm now passes only below the constant policy recomputed on its
+  OWN construction**, never a number carried across constructions: 0.5977 (`eval_seed` 12345, `split=None`) against **0.6536** on the validation construction, where that seed's own oracle scores 0.6548 — a 0.056 gap, enough that an arm at 0.62 would beat every comparator on its own construction and fail a hard 0.5977 bar. Changed before any arm was
   built, which is the only time a pass rule may be touched (D-89), and it makes the rule harder.
