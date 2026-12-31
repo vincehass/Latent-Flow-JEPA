@@ -1554,3 +1554,46 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   article has done it and do similar but integrating in our methodology ... find out what others are
   doing and transfer to ours" — following their 2026-12-30 23:08 UTC direction to change the
   experiments. Put to them because E-5 covers a change to how a prediction is tested.
+
+## DEV-033 — GRN-500 searches the whole action space at each step, because the width is the obstacle
+
+- **NOT YET APPROVED. This entry is written so the measurement behind it is on the record; the
+  deviation itself awaits the requester's decision** and no arm may run under it until then. E-5 covers
+  a change to how a prediction is tested, and the requester's 2026-12-31 01:06 and 01:27 UTC messages
+  approved **instruction 111's Push-T planner change**, which section 1 below shows is a *different*
+  change. Treating those words as covering this one would be the DEV-031 fault: an approval recorded
+  for a deviation the person never saw. **Replace this bullet with a route-carrying approval line, or
+  withdraw the entry, once they have answered.**
+- **The deviation.** `app:design`'s GRN-500 evaluation scores **one whole five-step plan** chosen up
+  front. Instruction 112 would replace the planner with the structure the committed greedy oracle
+  already uses: at each step, score **all 501 candidate next actions** from the re-observed cell
+  population, take the argmax, apply it, integrate. **The metric, reward, graph, targets and episode
+  construction are untouched**, settings are frozen in instruction 112 section 3, and the open-loop
+  entry point stays.
+- **Why it would be needed, and why it is NOT instruction 111 repeated.** The obvious move was to copy
+  Push-T's receding-horizon fix. A paired budget-matched control measured by ORCHESTRATOR on
+  2026-12-31 rules that out: eight episodes, one graph, one target, the same start states, **96
+  one-step integrations an arm**, blind whole-plan best-of-32 gives a ratio of **1.0906** with 0 of 8
+  episodes below doing nothing, while **step-by-step with 32 candidates a step gives 1.0469** with 2 of
+  8 — a gain of 0.045. The oracle's **0.6276** comes instead from searching **all 501 actions at every
+  step**, at 2,505 integrations, **26 times the budget**. **So the two tasks fail for different
+  reasons: Push-T's obstacle is the horizon and GRN-500's is the width of the action space.** Had this
+  not been measured, cluster time would have gone to the wrong change.
+- **Provenance, stated because it bounds those rows.** The three probe rows are this session's own, in
+  its own container, **at horizon 3** with a held-out-profile target; the oracle figure is a committed
+  median over 1,000 records **at horizon 5**. **The probe rows are paired with each other and their
+  levels do not transfer**, so they establish the ordering and the attribution under a fixed budget and
+  nothing about a level. Instruction 112 section 1 forbids quoting 1.0469 beside 0.6276 as though one
+  instrument produced both.
+- **The ladder is committed, not made for the occasion.** Floor **1.2362** (`random_plan`, n=10) and
+  ceiling **0.6276** (`greedy_oracle`, n=1000), both at horizon 5, selector
+  `metrics.distance_ratio_to_start` over non-smoke roots deduplicated by real path. **Range 0.61,
+  against the blind ladder's 0.10 at 32 times the budget.** LF-Shoot is ours and is **not** pooled into
+  the floor; pooling gives 1.2337 over 21 records and puts our own method inside the median it is
+  judged against.
+- **What it would not repair.** The existing gene-task records keep their numbers, now explained rather
+  than reinterpreted. **No learned model has been run under this planner.** 0.6276 is the oracle's
+  figure and does not show that any arm of ours or any baseline beats the floor.
+- **Pass rule.** Fixed in instruction 112 section 5 before any model was scored: median below the floor
+  with the interval excluding it, every arm recomputing the floor itself and reporting it beside its
+  result.
