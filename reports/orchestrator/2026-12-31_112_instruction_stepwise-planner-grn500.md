@@ -88,6 +88,19 @@ The constant plan is `[35, 438, 181, 281, 495]`, the five best non-no-op actions
 at **episode 0 alone**, applied blindly to every episode thereafter. Nineteen of the twenty are
 out-of-sample and all twenty beat doing nothing.
 
+**Out-of-sample, and an interval.** Dropping episode 0 — the one the genes were chosen on — leaves
+**0.5975 over the remaining 19, below 1.0 in 19 of 19**, against 0.5977 over all twenty. So the
+selection contributes nothing: the constant list transfers. The mean-of-ratios over those 19 is 0.5977
+with a **95 % bootstrap CI of [0.5853, 0.6109]**, which excludes both 1.2362 and the oracle's 0.6276.
+
+**That interval still does not license "beats the oracle", and the reason is the one this project keeps
+relearning.** The comparison is unpaired: 0.6276 is a *median* over 1,000 records on a *different*
+episode set, and ours is a mean-of-ratios over 19. An interval that excludes another population's point
+estimate says nothing about a difference between them. Running the oracle on these same episodes would
+settle it and costs about sixteen hours here, which is not worth spending to upgrade a claim we do not
+need. **The claim that matters is unchanged and is already enough: a state-free constant policy scores
+in the oracle's territory at a five-hundredth of its cost.**
+
 **State it as a match, not a win.** 0.5977 sits inside the oracle's range and rests on twenty episodes
 against a thousand. And the genes were chosen with the true simulator, so this is an oracle-informed
 **control** in exactly the sense the random-plan control is. Its point is not that a constant policy is
