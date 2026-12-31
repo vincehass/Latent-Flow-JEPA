@@ -47,7 +47,7 @@ non-smoke roots, deduplicated by real path, grouped by `method`:
 | arm | n | median |
 |---|---|---|
 | **floor — one uniform plan, no model** (`random_plan`) | 10 | **1.2362** |
-| LF-Shoot (ours, open-loop whole-plan search) | 11 | 1.2322 |
+| LF-Shoot (ours, open-loop whole-plan search) | 10 | 1.2322 |
 | LF-CEM / LF-GFN / LF-GFN-product / LF-Joint (ours) | 4 each | 1.2868 / 1.2508 / 1.2484 / 1.2492 |
 | **ceiling — greedy oracle, all 501 a step** | 1000 | **0.6276** |
 
@@ -58,6 +58,14 @@ ends are already on main rather than being measured for the occasion.
 **`random_plan` alone is the floor, n=10, median 1.2362. Do not pool LF-Shoot into it.** Pooling the
 two gives 1.2337 over 21 records, which is close enough to look harmless and is our own method sitting
 inside the median our method is compared against.
+
+**The LF-Shoot row is `main1`'s ten final runs.** An eleventh `lf_shoot` record exists in
+`main1_tune` at 1.2438, and pooling it in moves the median to 1.2337 — it is a tuning record that ran
+half the budget it configured (F-17), so it is excluded here rather than counted. Those same ten runs
+also appear a second time in the corpus, as the `lf_shoot_distance_ratio_to_start` column of the
+`grn500-random-plan-control` records, identical to twelve decimals: **the control root carries both
+arms of its own pairing, so a pooled count over that root double-counts nothing and still mixes our
+method with the floor.**
 
 ## 3. What to build, and the settings are frozen here
 

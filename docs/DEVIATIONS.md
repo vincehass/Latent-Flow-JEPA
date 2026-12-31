@@ -1563,8 +1563,9 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   becomes 0.61 instead of 0.10. Needs the LUMI hours." Put to them because E-5 covers a change to how a
   prediction is tested, and **put to them separately from DEV-032**: their 01:06 and 01:27 UTC messages
   approved instruction 111's Push-T planner change, and section 1 below shows this is a different change
-  on a different cause, so those words did not carry. This entry was first filed with those messages
-  written in as its approval; that is the DEV-031 fault and it was caught before the entry reached main.
+  on a different cause, so those words did not carry. This entry was first filed carrying an explicit
+  **NOT YET APPROVED** bullet naming those messages as the words that did *not* carry (commit
+  `eb5339f`), so the DEV-031 fault was avoided here rather than committed and caught.
 - **The deviation.** `app:design`'s GRN-500 evaluation scores **one whole five-step plan** chosen up
   front. Instruction 112 would replace the planner with the structure the committed greedy oracle
   already uses: at each step, score **all 501 candidate next actions** from the re-observed cell
