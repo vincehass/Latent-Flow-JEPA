@@ -41,16 +41,16 @@
     }
   },
   "config_hash": "6cd53db5e1b1",
-  "created": "2027-01-01T22:09:47+0000",
+  "created": "2027-01-01T22:20:17+0000",
   "device": "cpu",
   "experiment": "roihu-graph-identity",
-  "git_dirty": true,
-  "git_sha": "a5e024937224402d1028670383c8f1fdd56d5b13",
+  "git_dirty": false,
+  "git_sha": "a475703d9818fb91d1b6cc73378d8ff8b469ecb0",
   "host": "vm",
   "index_kind": "seed",
   "method": "graph_identity",
   "metrics": {
-    "build_seconds": 65.53362560272217,
+    "build_seconds": 64.42680215835571,
     "differing_fields": [],
     "fields_compared": 9,
     "fields_matching": 9,
@@ -60,5 +60,5 @@
   "slurm_array_task_id": null,
   "slurm_job_id": null,
   "task": "GRN-500",
-  "wall_time_s": 65.53362560272217
+  "wall_time_s": 64.42680215835571
 }
