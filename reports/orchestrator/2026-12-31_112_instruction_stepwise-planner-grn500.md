@@ -67,6 +67,78 @@ also appear a second time in the corpus, as the `lf_shoot_distance_ratio_to_star
 arms of its own pairing, so a pooled count over that root double-counts nothing and still mixes our
 method with the floor.**
 
+## 2a. AMENDMENT, and it changes the bar this instruction sets
+
+Written after sections 1 to 2 and before any arm has run. **A constant, state-independent plan reaches
+the greedy oracle's own level on this task**, so the ladder in section 2 sets the bar far too low and
+the experiment as first written could not have distinguished a world model from a memorised gene list.
+
+Measured through the committed harness — the real task config, `graph_spec`/`load_or_build` at data
+seed 2, `make_grn_target(graph, pool, 12345, horizon=5, split=None)`,
+`make_grn_episodes(pool, 12345, 20)`, scored by `evaluate_grn`, which executes in the true environment:
+
+| arm, same 20 episodes | integrations an episode | `distance_ratio_to_start` |
+|---|---|---|
+| one uniform plan | 5 | 1.2854 |
+| committed `random_plan` median (n=10) | 5 | 1.2362 |
+| **constant 5-gene plan, no state consulted** | **5** | **0.5977**, below 1.0 in **20/20** |
+| committed greedy oracle (n=1000) | 2,505 | 0.6276, range 0.5285–0.7133 |
+
+The constant plan is `[35, 438, 181, 281, 495]`, the five best non-no-op actions from a 501-action scan
+at **episode 0 alone**, applied blindly to every episode thereafter. Nineteen of the twenty are
+out-of-sample and all twenty beat doing nothing.
+
+**Out-of-sample, and an interval.** Dropping episode 0 — the one the genes were chosen on — leaves
+**0.5975 over the remaining 19, below 1.0 in 19 of 19**, against 0.5977 over all twenty. So the
+selection contributes nothing: the constant list transfers. The mean-of-ratios over those 19 is 0.5977
+with a **95 % bootstrap CI of [0.5853, 0.6109]**, which excludes both 1.2362 and the oracle's 0.6276.
+
+**That interval still does not license "beats the oracle", and the reason is the one this project keeps
+relearning.** The comparison is unpaired: 0.6276 is a *median* over 1,000 records on a *different*
+episode set, and ours is a mean-of-ratios over 19. An interval that excludes another population's point
+estimate says nothing about a difference between them. Running the oracle on these same episodes would
+settle it and costs about sixteen hours here, which is not worth spending to upgrade a claim we do not
+need. **The claim that matters is unchanged and is already enough: a state-free constant policy scores
+in the oracle's territory at a five-hundredth of its cost.**
+
+**State it as a match, not a win.** 0.5977 sits inside the oracle's range and rests on twenty episodes
+against a thousand. And the genes were chosen with the true simulator, so this is an oracle-informed
+**control** in exactly the sense the random-plan control is. Its point is not that a constant policy is
+good; it is that **the oracle's advantage is reproducible with no state and no planning, and therefore
+is not evidence that either matters on this task.**
+
+**Confirmed on the validation construction, which is the one the arms will use.** Rebuilt as the
+oracle builds it — `validation_seed` 54321, the configured compositional split, graph seed 2, 100
+episodes — the constant five-gene policy scores **0.6536, CI [0.6484, 0.6587], below 1.0 in 100 of 100**,
+and 0.6535 with the selection episode dropped. **That graph seed's own oracle records score 0.6548, CI
+[0.6507, 0.6590], over 200 episodes on the same construction** — a match to **0.0012**. Unpaired still,
+but now within one construction rather than across three, and it needed no sixteen-hour run because the
+oracle's records for that seed already exist on the validation construction.
+
+**Two corrections this forces on the figures above.** The oracle's 0.5285–0.7133 is a range over
+**two-episode means**, since each record holds two episodes; pooled per episode it is **0.6221 over
+2,000 episodes, below 1.0 in 2,000 of 2,000**, and per graph seed it runs 0.5742 to 0.6588 — a spread of
+0.085 across ten environments where each seed's own interval is about ±0.004, which is the ten-seeds-are-
+ten-environments point again. And the five winning genes are **target-specific**: the validation
+construction's list is `[156, 259, 33, 329, 172]`, with **no overlap** at all with the `eval_seed` 12345
+list quoted in the table.
+
+**That last fact narrows the claim, and it should.** The constant policy needs **no state and no
+dynamics**, but it does need the target: a method still has to infer which five genes from `x*`. So the
+honest statement is that this task can be solved without modelling the dynamics at all, not that it can
+be solved knowing nothing.
+
+**Why the task is like this.** Doing nothing ranks **9 of 501** here — 492 of 501 knockouts leave the
+cells *further* from the target than inaction — and 4 of 501 at both episodes of a second construction,
+where 497 of 501 are worse. Two episodes' full 501-action score vectors agree at **Spearman 0.9792**,
+the same gene is best at both, and taking one episode's best action at the other captures **100 %** of
+the available one-step gain. The ranking a planner must learn is very nearly a constant.
+
+**What this does not say.** It does not say the task is worthless: ranking 501 actions when 492 of them
+hurt is a real problem, and a model that cannot do it is genuinely failing. It says the task cannot be
+used on its own to argue that a world model plans, because a lookup table scores the same. It also does
+not transfer to Push-T-2, whose dynamics are deterministic and whose action space is 25 wide.
+
 ## 3. What to build, and the settings are frozen here
 
 One planner, beside the existing one, not replacing it.
@@ -100,9 +172,29 @@ is measured rather than asserted.
 
 ## 5. Pass rule, fixed before anything is scored
 
-An arm passes if its median lands below the floor of 1.2362 with its interval excluding the floor.
-An arm is interesting if it lands between the floor and the ceiling, since that is the only band where
-ranking moves anything.
+**An arm passes if its median lands below the constant-policy control measured on that arm's own
+construction, with its interval excluding it.** Beating the 1.2362 floor is necessary and means nothing
+on its own, since a fixed five-gene list beats it by 0.64. The floor stays as the lower bracket; it is
+not the bar.
+
+**The bar is a recomputed quantity, not a number carried from section 2a, and the earlier draft of this
+section was wrong to name 0.5977 as both.** Those are different constructions: 0.5977 was measured at
+`eval_seed` 12345 with `split=None`, while the arms run on the validation construction (`validation_seed`
+54321 with the configured compositional split), where the same control scores **0.6536**. The two differ
+by 0.056, which is wide enough to matter: **an arm scoring 0.62 on the validation construction would beat
+that construction's oracle and its constant policy, and still fail a hard 0.5977 bar.** A rule that can
+fail an arm for beating every comparator on its own construction is a broken rule.
+
+**This change can let an arm pass that the stray 0.5977 would have failed, and that is the point rather
+than a concession**, so it is stated plainly: 0.5977 was never the right bar for an arm on the validation
+construction, because it was never measured there. The rule is still strictly harder than the floor it
+replaced, it is written before any arm has run, which is the only window D-89 allows, and the comparator
+it names is the strongest one available on the arm's own construction rather than the lowest number
+lying around.
+
+**So the constant policy is a required column for every arm**, recomputed on that arm's episodes, target
+and split, and reported beside its result. Where an arm's own construction already has oracle records —
+as graph seed 2 does, 200 episodes on the validation construction — those are reported in the same row.
 
 **A clean failure here is also a result**, and a stronger one than the existing records: it would say
 the model cannot rank five hundred and one one-step consequences in a fully observed setting with an

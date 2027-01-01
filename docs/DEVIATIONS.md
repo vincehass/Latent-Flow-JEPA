@@ -1596,6 +1596,19 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
 - **What it would not repair.** The existing gene-task records keep their numbers, now explained rather
   than reinterpreted. **No learned model has been run under this planner.** 0.6276 is the oracle's
   figure and does not show that any arm of ours or any baseline beats the floor.
-- **Pass rule.** Fixed in instruction 112 section 5 before any model was scored: median below the floor
-  with the interval excluding it, every arm recomputing the floor itself and reporting it beside its
-  result.
+- **Pass rule, TIGHTENED 2026-12-31 before any arm ran (F-31, instruction 112 section 2a).** The
+  original rule was "median below the floor of 1.2362". **A constant five-gene plan consulting no state
+  reaches the greedy oracle's own level at a five-hundredth of its cost** — 0.5977 at `eval_seed`
+  12345 with `split=None`, and **0.6536 on the validation construction against that graph seed's own
+  oracle figure of 0.6548** — so clearing 1.2362 means nothing. **An arm now passes only below the
+  constant policy recomputed on its OWN construction**, never a number carried across constructions:
+  those two differ by 0.056, enough that an arm at 0.62 would beat every comparator on its own
+  construction and fail a hard 0.5977 bar. Changed before any arm was built, which is the only time a
+  pass rule may be touched (D-89). **It is strictly harder than the 1.2362 it replaces, and section 5
+  states plainly that it can let an arm pass that the stray 0.5977 would have failed** — those are not
+  the same comparison and the entry should not read as though they were.
+- **Do not quote the oracle's 0.5285–0.7133 as its uncertainty.** Each oracle record holds **two**
+  episodes and the 1,000 records span **ten graph seeds**, 100 each, so that range is mostly
+  between-environment spread over two-episode means. Per seed the figure runs 0.5742 to 0.6588 with
+  each seed's own interval about ±0.004; pooled per episode it is **0.6221 over 2,000 episodes, below
+  1.0 in 2,000 of 2,000** (F-31, VERIFY report 161).
