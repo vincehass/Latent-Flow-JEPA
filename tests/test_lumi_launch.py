@@ -201,3 +201,59 @@ def test_a_failing_venv_build_is_reported_and_not_swallowed(stubbed_path: str) -
     out = r.stdout + r.stderr
     assert r.returncode != 0, f"a failed build must not exit 0:\n{out}"
     assert "venv build failed" in out, f"the failure was not reported:\n{out}"
+
+
+def test_the_container_is_invoked_the_way_every_working_lumi_job_invokes_it() -> None:
+    """No `bash -lc`, and the venv paths expanded inside the container, not outside.
+
+    This is a textual check and deliberately so: the `singularity` stub the tests above use
+    ignores its arguments, so every behavioural test here passed both before and after the
+    invocation was wrong -- the fault reached LUMI and failed there with `ModuleNotFoundError:
+    No module named 'numpy'`, because a login shell with $VENV expanded outside did not activate
+    the environment and Python came from somewhere without it. `slurm/submit.sh`'s `lf_python`
+    and every `slurm/lumi_*.sbatch` use `bash -c` with a single-quoted body and `set -eu`; a
+    working invocation existed three files away and a new one was hand-written instead.
+    """
+    text = SCRIPT.read_text()
+    # Match the INVOCATION, not any mention: the comment in the script explaining this fault names
+    # the broken form, and a bare substring check fails on the script's own prose -- the same rule
+    # as "what is searched for must not be what is being hidden", one level up. First written that
+    # way, and it reddened on the fixed file.
+    bad = [ln for ln in text.splitlines() if "singularity exec" in ln and "bash -lc" in ln]
+    assert not bad, (
+        "a login shell re-initialises the environment; use `bash -c` as submit.sh does: " + str(bad))
+    # Every singularity call must carry set -eu, so a failed `source` stops instead of running
+    # python from outside the venv -- which is precisely how the failure presented.
+    calls = text.count('singularity exec "$LUMI_SIF"')
+    assert calls >= 2, f"expected the venv build and the identity gate, found {calls}"
+    assert text.count("set -eu") >= calls, (
+        f"{calls} singularity calls but only {text.count('set -eu')} `set -eu`: a failed source "
+        "would fall through to an interpreter outside the venv")
+    # And the body must be single-quoted, so $VENV and $PWD are the container's own.
+    assert 'source "$VENV/bin/activate"' in text, (
+        "expand $VENV inside the container, as the sbatch templates do")
+
+
+def test_every_submission_names_the_cluster() -> None:
+    """`slurm/submit.sh` defaults to fir, so a call without `--cluster lumi` dies on LUMI.
+
+    Textual, and for a specific reason: the faulty call sat on the corpus-ABSENT branch, and a
+    behavioural test of that branch would run section 7, which invokes `submit.sh tune`, which
+    runs `git pull --ff-only` against this working tree. The cheap check is the safe one here.
+    """
+    bad = [ln.strip() for ln in SCRIPT.read_text().splitlines()
+           if "slurm/submit.sh" in ln and "--cluster lumi" not in ln and not ln.strip().startswith("#")]
+    assert not bad, f"submit.sh defaults to fir; these calls do not name the cluster: {bad}"
+
+
+def test_training_waits_on_the_identity_gate_and_not_on_generation() -> None:
+    """A corpus this script builds must be gated before a GPU sees it.
+
+    The login-node gate only guards a corpus that already exists. On the branch that GENERATES
+    one -- a rebuild on a new machine, which is the single case instruction 102 section 0 wrote
+    the gate for -- training was chained straight off generation with no gate anywhere.
+    """
+    text = SCRIPT.read_text()
+    assert "afterok:$GATE_JOB" in text, "training must depend on the gate job where there is one"
+    assert 'slurm/submit.sh --cluster lumi cpu1' in text and "check_graph_identity" in text, (
+        "the generation branch must submit the identity gate as a job between generation and training")

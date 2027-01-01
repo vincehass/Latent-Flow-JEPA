@@ -162,10 +162,11 @@ if [ ! -x "$VENV/bin/python" ]; then
     # group BEFORE the status line is written, so the status never reaches the reader and the
     # failure message never prints -- the script exited 1 from pipefail alone, with the plumbing
     # below dead code. Caught by re-running the same stub after the masking fix.
-    { if singularity exec "$LUMI_SIF" bash -lc "
-      python -m venv --system-site-packages '$VENV' &&
-      source '$VENV/bin/activate' &&
-      pip install -q -e '$PROJECT_DIR'" 2>&1
+    { if singularity exec "$LUMI_SIF" bash -c '
+      set -eu
+      python -m venv --system-site-packages "$VENV"
+      source "$VENV/bin/activate"
+      pip install -q -e "$PROJECT_DIR"' 2>&1
       then printf '__status:0\n'; else printf '__status:%s\n' "$?"; fi; } \
       | mask | { status=0
                  while IFS= read -r line; do
@@ -205,9 +206,16 @@ if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
     say "   (dry run: not running the identity gate)"
   else
     say "   running the identity gate over all ten seeds (about nine minutes)"
-    if { if singularity exec "$LUMI_SIF" bash -lc "
-           source '$VENV/bin/activate' && PYTHONPATH='$PROJECT_DIR' \
-           python scripts/check_graph_identity.py --all-seeds" 2>&1
+    # `bash -c` with the paths expanded INSIDE the container, and `set -eu`, exactly as
+    # submit.sh's lf_python and every *.sbatch here do it. An earlier version used `bash -lc` with
+    # $VENV and $PWD expanded outside: the activation did not take, python was one without numpy,
+    # and the gate would have failed for the interpreter while reporting a corpus problem. A
+    # working invocation existed three files away and I hand-wrote a new one.
+    if { if singularity exec "$LUMI_SIF" bash -c '
+           set -eu
+           source "$VENV/bin/activate"
+           export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+           exec python scripts/check_graph_identity.py --all-seeds' 2>&1
          then printf '__gate:0\n'; else printf '__gate:%s\n' "$?"; fi; } | mask |
        { st=1
          while IFS= read -r line; do
@@ -226,11 +234,29 @@ if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
 else
   say "   corpus incomplete ($have of $CORPUS_FILES_EXPECTED shards); submitting generation"
   if [ "$DRY_RUN" -eq 0 ]; then
-    out=$(slurm/submit.sh cpu "python scripts/gen_grn_data.py --graph-seed" 0-9 2>&1) || {
+    # `--cluster lumi` is NOT optional and must come first: submit.sh defaults to fir, so without
+    # it this dies with "fir.env.local is missing or unfilled" on a machine that has no Fir
+    # account -- and only on the branch where the corpus is ABSENT, which no run had taken. The
+    # sibling call below always carried it. Two faults in one `if`, one per branch, and the first
+    # real run took the other one. (VERIFY report 165.)
+    out=$(slurm/submit.sh --cluster lumi cpu "python scripts/gen_grn_data.py --graph-seed" 0-9 2>&1) || {
       printf '%s\n' "$out" | mask >&2; die "corpus generation would not submit"; }
     CORPUS_JOB=$(printf '%s\n' "$out" | grep -oE 'Submitted batch job [0-9]+' | grep -oE '[0-9]+$' | tail -1)
     [ -n "$CORPUS_JOB" ] || { printf '%s\n' "$out" | mask >&2; die "no job id from generation"; }
     say "   generation job $CORPUS_JOB"
+    # The gate above runs on the login node for a corpus that already exists. A corpus this script
+    # GENERATES cannot be gated there, because it does not exist yet -- and chaining training
+    # straight off generation would train on a freshly built corpus that nothing had checked, on a
+    # new machine, which is the single case instruction 102 section 0 wrote the gate for. So the
+    # gate goes in as a job between the two, and training waits on the GATE rather than on
+    # generation: `afterok` means a failed gate leaves the training queued-and-cancelled rather
+    # than running. (VERIFY report 165.)
+    out=$(SBATCH_EXTRA="--dependency=afterok:$CORPUS_JOB" slurm/submit.sh --cluster lumi cpu1 \
+            "python scripts/check_graph_identity.py --all-seeds" 2>&1) || {
+      printf '%s\n' "$out" | mask >&2; die "the identity gate would not submit"; }
+    GATE_JOB=$(printf '%s\n' "$out" | grep -oE 'Submitted batch job [0-9]+' | grep -oE '[0-9]+$' | tail -1)
+    [ -n "$GATE_JOB" ] || { printf '%s\n' "$out" | mask >&2; die "no job id from the identity gate"; }
+    say "   identity gate job $GATE_JOB, after generation; training waits on the GATE"
   fi
 fi
 
@@ -240,7 +266,9 @@ say "== 7. the world-model training =="
 # question is settled. Our five variants share one world model; each baseline trains its own.
 METHODS="world_model pldm sigreg_wm hwm latdiff"
 DEP=""
-[ -n "$CORPUS_JOB" ] && DEP="--dependency=afterok:$CORPUS_JOB"
+# On the gate where there is one, so a corpus that fails its identity check never reaches a GPU.
+[ -n "${GATE_JOB:-}" ] && DEP="--dependency=afterok:$GATE_JOB"
+[ -z "${GATE_JOB:-}" ] && [ -n "$CORPUS_JOB" ] && DEP="--dependency=afterok:$CORPUS_JOB"
 JOBS=""
 for m in $METHODS; do
   if [ "$DRY_RUN" -eq 1 ]; then say "   (dry run) would submit phase-1 sweep for $m"; continue; fi
