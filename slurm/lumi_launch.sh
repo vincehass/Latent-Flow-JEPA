@@ -225,12 +225,15 @@ if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
   if [ "$SHARD_CHECK" -eq 1 ]; then
     # Reads the bytes already on disk and never integrates anything, so this cluster's own
     # arithmetic never enters -- which is the whole reason it can answer here where
-    # `check_graph_identity.py` cannot. Shard 0 of seed 0 only; see scripts/shard_digest.py.
+    # `check_graph_identity.py` cannot. Shard 0 of EVERY seed: one seed says nothing about the other
+    # nine and training reads them all, which is why the first version checking seed 0 alone was
+    # reported as the narrow answer it was. Exit 2 means everything present matched but seeds were
+    # missing, and it is treated as a failure here: an incomplete corpus is not a verified one.
     { if singularity exec "$LUMI_SIF" bash -c '
         set -eu
         source "$VENV/bin/activate"
         export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
-        exec python scripts/shard_digest.py --shard "$1"' _ "$CORPUS/seed_0/shard_0.npz" 2>&1
+        exec python scripts/shard_digest.py --data-root "$1"' _ "$CORPUS" 2>&1
       then printf '__status:0\n'; else printf '__status:%s\n' "$?"; fi; } \
       | mask | { status=0
                  while IFS= read -r line; do
@@ -239,7 +242,7 @@ if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
                  done
                  [ "$status" -eq 0 ] || die "the shard does not match the preparing machine (status
    $status); the lines above say which fields moved. Nothing was submitted."; }
-    say "   shard 0 matches the preparing machine; submitting nothing else in this mode"
+    say "   every seed present matches the preparing machine; submitting nothing else"
     exit 0
   fi
   say "   NOT verified by this script: shard count only, and a count is not a verification."

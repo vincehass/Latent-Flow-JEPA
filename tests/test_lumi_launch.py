@@ -160,12 +160,29 @@ def test_the_repository_carries_no_real_project_id() -> None:
 # carries either. Found by VERIFY (report 164) and reproduced here before the fix.
 # --------------------------------------------------------------------------------------------
 
-PROJECT_PATH = f"/project/{FAKE_ID}/{FAKE_USER}/Latent-Flow-JEPA"
+def _project_path(stubbed_path: str) -> str:
+    """The tiers must be CREATABLE by whoever runs the suite, and still carry both secrets.
+
+    The first version used the real `/project/{id}/{user}/...`. `mkdir -p` on that succeeds only as
+    root, so section 3 killed the run two sections before the code these tests exercise -- red on
+    CI, green here, and green for VERIFY, because both containers run as uid 0. The tests that
+    "verified the repair" never reached the venv build on any normal account (VERIFY report 167,
+    against their own report 165). Nothing about the script changes: `slurm/lumi.env` already honours
+    a pre-set `PROJECT_DIR`, so the redirection is entirely the fixture's.
+
+    The path keeps the project id and the username inside it, because that is what gives the
+    masking something to do: a temp path with the secrets stripped out would make every leak
+    assertion pass over an empty condition.
+    """
+    return str(Path(stubbed_path.split(":")[0]).parent / "project" / FAKE_ID / FAKE_USER
+               / "Latent-Flow-JEPA")
 
 
 def _live_env(stubbed_path: str) -> dict:
-    return dict(os.environ, PATH=stubbed_path, USER=FAKE_USER, PROJECT_DIR=PROJECT_PATH,
-                SCRATCH_DIR="/tmp/lfj-test-scratch", FLASH_DIR="/tmp/lfj-test-flash",
+    root = Path(stubbed_path.split(":")[0]).parent
+    return dict(os.environ, PATH=stubbed_path, USER=FAKE_USER,
+                PROJECT_DIR=_project_path(stubbed_path),
+                SCRATCH_DIR=str(root / "scratch"), FLASH_DIR=str(root / "flash"),
                 LUMI_SIF=str(Path(stubbed_path.split(":")[0]) / "module"))
 
 
@@ -180,8 +197,8 @@ def test_a_failing_venv_build_leaks_neither_secret(stubbed_path: str) -> None:
     d = Path(stubbed_path.split(":")[0])
     _stub(d, "module", 'echo "module: loading Local-LAIF"')
     _stub(d, "singularity",
-          f'echo "ERROR: could not create venv at {PROJECT_PATH}/.venv-lumi"\n'
-          f'echo "pip: failed installing {PROJECT_PATH}"\n'
+          f'echo "ERROR: could not create venv at {_project_path(stubbed_path)}/.venv-lumi"\n'
+          f'echo "pip: failed installing {_project_path(stubbed_path)}"\n'
           "exit 1")
     r = _run_live(stubbed_path)
     out = r.stdout + r.stderr

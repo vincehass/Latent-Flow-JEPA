@@ -39,12 +39,12 @@ def _shard(path: Path, *, rows: int = ROWS, first_index: int = 0, **override) ->
 
 def _run(shard: Path, reference: dict[str, str]) -> subprocess.CompletedProcess[str]:
     """Run the real script with its reference replaced, so the comparison is what is under test."""
-    stub = (f"import json, runpy, sys\n"
+    stub = (f"import sys\n"
             f"import importlib.util\n"
             f"spec = importlib.util.spec_from_file_location('sd', {str(SCRIPT)!r})\n"
             f"sd = importlib.util.module_from_spec(spec); spec.loader.exec_module(sd)\n"
-            f"sd.REFERENCE = {reference!r}\n"
-            f"sys.argv = ['sd', '--shard', {str(shard)!r}]\n"
+            f"sd.REFERENCE = {{0: {reference!r}}}\n"
+            f"sys.argv = ['sd', '--shard', {str(shard)!r}, '--seed', '0']\n"
             f"sys.exit(sd.main())\n")
     return subprocess.run([sys.executable, "-c", stub], capture_output=True, text=True)
 
@@ -52,9 +52,9 @@ def _run(shard: Path, reference: dict[str, str]) -> subprocess.CompletedProcess[
 def _digests(shard: Path) -> dict[str, str]:
     out = subprocess.run([sys.executable, str(SCRIPT), "--shard", str(shard),
                           "--emit-reference"], capture_output=True, text=True, check=True).stdout
-    return dict(
-        (line.split(":")[0].strip().strip('"'), line.split(":")[1].strip().strip(' ",'))
-        for line in out.strip().splitlines())
+    return dict(part.split(":", 1)[0].strip().strip('"') and
+                (part.split(":", 1)[0].strip().strip('"'), part.split(":", 1)[1].strip().strip(' "'))
+                for part in out.strip().split(", "))
 
 
 def test_a_matching_shard_passes(tmp_path: Path) -> None:
@@ -81,9 +81,9 @@ def test_one_ulp_in_the_simulated_output_is_caught(tmp_path: Path) -> None:
 
     r = _run(shard, reference)
     assert r.returncode == 1
-    assert "DIFF o_T" in r.stdout
-    assert "OK   plans" in r.stdout, "one ULP of simulation must not disturb the plans"
-    assert "OK   o_0" in r.stdout
+    assert "DIFF seed 0 o_T" in r.stdout
+    assert "OK   seed 0 plans" in r.stdout, "one ULP of simulation must not disturb the plans"
+    assert "OK   seed 0 o_0" in r.stdout
 
 
 def test_the_wrong_shard_is_named_as_such_and_not_as_a_corpus_fault(tmp_path: Path) -> None:
@@ -98,7 +98,7 @@ def test_the_wrong_shard_is_named_as_such_and_not_as_a_corpus_fault(tmp_path: Pa
 
     r = _run(wrong, reference)
     assert r.returncode == 1
-    assert "not seed 0 shard 0" in r.stdout
+    assert "not shard 0" in r.stdout
     assert "DIFF" not in r.stdout, "it must not report field differences it cannot attribute"
 
 
@@ -126,3 +126,62 @@ def test_the_path_is_never_echoed(tmp_path: Path) -> None:
     r = _run(shard, _digests(shard))
     assert "project_12345" not in r.stdout + r.stderr
     assert "someuser" not in r.stdout + r.stderr
+
+
+def test_an_incomplete_corpus_exits_2_rather_than_0(tmp_path: Path) -> None:
+    """Everything present matched, but eight seeds were never looked at.
+
+    Exit 0 there would let a caller that reads only the status treat an incomplete corpus as a
+    verified one, and training reads every seed it finds -- so the unchecked seeds are exactly the
+    ones that could be wrong. Three states, because "all ten matched" and "the two present matched"
+    are different answers.
+    """
+    root = tmp_path / "corpus"
+    for seed in (0, 3):
+        (root / f"seed_{seed}").mkdir(parents=True)
+        _shard(root / f"seed_{seed}" / "shard_0.npz")
+    ref = _digests(root / "seed_0" / "shard_0.npz")
+
+    stub = (f"import sys, importlib.util\n"
+            f"spec = importlib.util.spec_from_file_location('sd', {str(SCRIPT)!r})\n"
+            f"sd = importlib.util.module_from_spec(spec); spec.loader.exec_module(sd)\n"
+            f"sd.REFERENCE = {{s: {ref!r} for s in range(10)}}\n"
+            f"sys.argv = ['sd', '--data-root', {str(root)!r}]\n"
+            f"sys.exit(sd.main())\n")
+    r = subprocess.run([sys.executable, "-c", stub], capture_output=True, text=True)
+    assert r.returncode == 2, f"incomplete must not exit 0 or 1; got {r.returncode}\n{r.stdout}"
+    assert "INCOMPLETE" in r.stdout
+    assert "SHARD-PROVENANCE-OK" in r.stdout, "what was present did match; say so as well"
+
+
+def test_an_empty_root_is_refused_rather_than_called_ok(tmp_path: Path) -> None:
+    """Nothing checked is not the same as nothing wrong -- the zero-that-means-the-instrument."""
+    r = subprocess.run([sys.executable, str(SCRIPT), "--data-root", str(tmp_path)],
+                       capture_output=True, text=True)
+    assert r.returncode != 0
+    assert "nothing was checked" in (r.stdout + r.stderr)
+
+
+def test_a_shard_without_its_seed_is_refused(tmp_path: Path) -> None:
+    """The reference is per seed, so comparing against another seed's digests fails wrongly."""
+    shard = _shard(tmp_path / "s.npz")
+    r = subprocess.run([sys.executable, str(SCRIPT), "--shard", str(shard)],
+                       capture_output=True, text=True)
+    assert r.returncode != 0
+    assert "needs --seed" in (r.stdout + r.stderr)
+
+
+def test_the_ten_references_are_all_distinct() -> None:
+    """If two seeds shared digests the table would describe one graph ten times.
+
+    This is the check that the reference itself honours the seed -- a property of the reference
+    data, not of the comparison, and nothing else would catch a copy-paste between rows.
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sd", SCRIPT)
+    sd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sd)
+    assert len(sd.REFERENCE) == 10
+    for field in sd.FIELDS:
+        vals = [sd.REFERENCE[s][field] for s in sorted(sd.REFERENCE)]
+        assert len(set(vals)) == 10, f"{field} repeats across seeds: {vals}"
