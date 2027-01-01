@@ -65,9 +65,18 @@ the random-plan control is.
 **The measurement that forced this rule (F-31).** On GRN-500 a **constant five-gene plan consulting no
 state**, picked by one 501-action scan at a single episode, scores **0.6536** on the validation
 construction against that graph seed's **own greedy oracle at 0.6548** — a match to **0.0012 at a
-five-hundredth of the cost**. The task's floor is 1.2362 and its ceiling 0.6548, so an arm could clear
-R2 and sit respectably inside the R2–R3 band while being beaten outright by a lookup table. **R2 and R3
-were both satisfied and both blind to it.**
+five-hundredth of the cost**. **So on that construction every score between 0.6536 and 0.6548 is beaten
+outright by a lookup table**, and an arm landing there clears R2 and sits respectably below R3's ceiling
+while having shown nothing. **R2 and R3 were both satisfied and both blind to it.**
+
+**No floor figure appears in that sentence, and its absence is the rule working.** An earlier draft wrote
+"the task's floor is 1.2362 and its ceiling 0.6548", which **pairs a floor measured at `eval_seed` 12345
+with no split against a ceiling measured on the validation construction** — exactly what the next
+paragraph forbids, two paragraphs before it forbids it. **There is no committed random-plan figure on the
+validation construction**, every such record carrying `eval_seed` 12345 and no `split_file`, so the honest
+move is to make the argument without a floor rather than to borrow the nearest one. The argument does not
+need it: the oracle and the lookup table are both on the validation construction and bracket the claim by
+themselves.
 
 **Two conditions on how the comparator is quoted, each earned the same day.** It is **recomputed on the
 arm's own construction, target and split**, never carried across: the same control reads 0.5977 at one
