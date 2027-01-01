@@ -133,8 +133,24 @@ def guide_identity_census(identities: dict) -> dict:
 
 
 def read_raw(raw_dir: Path, verbose: bool = True):
-    """The filtered barcode matrix, as (cells x genes) CSR, plus gene names and barcodes."""
-    import scipy.io as sio
+    """The filtered barcode matrix, as (cells x genes) CSR, plus gene names and barcodes.
+
+    **Not `scipy.io.mmread`, and the reason is a hard one.** mmread builds a COO triplet in
+    int32/int32/float64 over all 362,199,631 non-zeros -- about 5.8 GB -- and then a second copy
+    for the CSR conversion, which a 15 GB machine cannot hold; the kernel kills it. The file is
+    genes x cells with its entries grouped by column in ascending order, which is what `writeMM`
+    emits, and a CSC of (genes x cells) is bit-for-bit a CSR of (cells x genes) -- so the column
+    pointers come from counting and neither a sort nor a COO stage is needed. Peak is then the
+    indices and the data alone, int32 and float32, about 2.9 GB.
+
+    The ordering is **checked, not assumed**. Matrix Market does not require one, and a row-major
+    file is legal; it just cannot be counted into place, so it gets one stable sort by column and
+    nothing else changes. GEO's file is already column-major and never pays it.
+    `tests/test_preprocess_norman.py` pins the reader against `scipy.io.mmread` on a small matrix,
+    and the rebuilt Norman provenance agrees with the committed record field for field across two
+    machines and two scanpy versions.
+    """
+    import pandas as pd
     import scipy.sparse as sp
 
     require_raw_files(raw_dir)
@@ -142,14 +158,49 @@ def read_raw(raw_dir: Path, verbose: bool = True):
     genes_f = raw_dir / "GSE133344_filtered_genes.tsv.gz"
     barcodes_f = raw_dir / "GSE133344_filtered_barcodes.tsv.gz"
     t0 = time.time()
-    with gzip.open(matrix, "rb") as fh:
-        m = sio.mmread(fh)
+    with gzip.open(matrix, "rt") as fh:
+        header = fh.readline()
+        if not header.startswith("%%MatrixMarket"):
+            raise SystemExit(f"{matrix.name} is not a Matrix Market file: {header!r}")
+        line = fh.readline()
+        while line.startswith("%"):
+            line = fh.readline()
+        n_rows, n_cols, nnz = (int(t) for t in line.split())
+        indices = np.empty(nnz, dtype=np.int32)
+        cols = np.empty(nnz, dtype=np.int32)
+        data = np.empty(nnz, dtype=np.float32)
+        col_counts = np.zeros(n_cols, dtype=np.int64)
+        pos, prev_last_col, column_major = 0, -1, True
+        for chunk in pd.read_csv(fh, sep=r"\s+", header=None, chunksize=40_000_000,
+                                 dtype={0: np.int32, 1: np.int32, 2: np.float32}, engine="c"):
+            r = chunk[0].to_numpy(); c = chunk[1].to_numpy(); v = chunk[2].to_numpy()
+            if c.size and (c[0] < prev_last_col or np.any(np.diff(c) < 0)):
+                column_major = False
+            if c.size:
+                prev_last_col = int(c[-1])
+            k = r.shape[0]
+            indices[pos:pos + k] = r - 1
+            cols[pos:pos + k] = c - 1
+            data[pos:pos + k] = v
+            col_counts += np.bincount(c - 1, minlength=n_cols)
+            pos += k
+            del chunk, r, c, v
+        if pos != nnz:
+            raise SystemExit(f"{matrix.name}'s header says {nnz} non-zeros, read {pos}")
+    if not column_major:
+        # Matrix Market does not require an ordering, and a file written row-major is perfectly
+        # legal; the counting construction just does not apply to it. One stable sort by column
+        # puts it right, paid only by the files that need it -- GEO's is already column-major.
+        order = np.argsort(cols, kind="stable")
+        indices, data = indices[order], data[order]
+        del order
+    del cols
+    indptr = np.zeros(n_cols + 1, dtype=np.int64)
+    np.cumsum(col_counts, out=indptr[1:])
+    x = sp.csr_matrix((data, indices, indptr), shape=(n_cols, n_rows))
     if verbose:
-        print(f"[norman] read {matrix.name} in {time.time() - t0:.1f}s: {m.shape}, "
-              f"{m.nnz} non-zeros", flush=True)
-    # Market-matrix is genes x cells here; every step below is per cell, so transpose once to CSR
-    # rows-are-cells and never think about it again.
-    x = sp.csr_matrix(m.T)
+        print(f"[norman] read {matrix.name} in {time.time() - t0:.1f}s: ({n_rows}, {n_cols}), "
+              f"{nnz} non-zeros", flush=True)
     with gzip.open(genes_f, "rt") as fh:
         genes = [ln.split("\t")[0].strip() for ln in fh if ln.strip()]
     with gzip.open(barcodes_f, "rt") as fh:
