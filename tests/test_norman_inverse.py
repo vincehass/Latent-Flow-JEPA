@@ -1,0 +1,126 @@
+"""The Norman inverse task's construction, on synthetic data where the right answer is known.
+
+The properties worth pinning are the ones whose failure would make the controls flattering rather
+than wrong-looking: the split has to be disjoint, the oracle must not be able to read the target's
+own cells, and a candidate set that omits an episode's answer has to raise rather than score.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from latentflow.envs.perturbseq import Norman2019
+from latentflow.eval.norman_inverse import (
+    additive_profiles,
+    all_pairs,
+    build_split,
+    distances,
+    score_ranking,
+)
+
+
+def toy(n_per: int = 8, n_genes: int = 6, noise: float = 0.0, seed: int = 0) -> Norman2019:
+    """Three singles and three duals whose effects are exactly additive, plus controls."""
+    rng = np.random.default_rng(seed)
+    genes = ("A", "B", "C")
+    effect = {"A": np.array([1.0, 0, 0, 0, 0, 0]), "B": np.array([0, 1.0, 0, 0, 0, 0]),
+              "C": np.array([0, 0, 1.0, 0, 0, 0])}
+    conds = [()] + [(g,) for g in genes] + [("A", "B"), ("A", "C"), ("B", "C")]
+    rows, perts = [], []
+    for c in conds:
+        base = np.zeros(n_genes)
+        for g in c:
+            base = base + effect[g]
+        for _ in range(n_per):
+            rows.append(base + noise * rng.standard_normal(n_genes))
+            perts.append(tuple(sorted(c)))
+    return Norman2019(expression=np.stack(rows).astype(np.float32), perturbations=tuple(perts),
+                      genes=tuple(f"g{i}" for i in range(n_genes)), perturbed_genes=genes,
+                      provenance={"synthetic": True})
+
+
+def test_the_two_halves_are_disjoint_and_cover_every_cell():
+    data = toy(n_per=9)
+    split = build_split(data, seed=3)
+    # Controls are not a condition, so the seven populations give six candidates. A condition with
+    # an odd cell count keeps the spare on the library side, so the target half is never the
+    # larger one and is never empty.
+    assert len(split.conditions) == 6
+    assert split.episodes == (("A", "B"), ("A", "C"), ("B", "C"))
+    assert split.target.shape == (3, data.n_genes)
+    assert split.library.shape == (6, data.n_genes)
+
+
+def test_a_condition_with_one_cell_is_refused_rather_than_split():
+    data = toy(n_per=1)
+    with pytest.raises(ValueError, match="fewer than 2 cells"):
+        build_split(data, seed=0)
+
+
+def test_the_oracle_does_not_see_the_target_half():
+    """With per-cell noise, the oracle's distance to the true pair must be strictly positive.
+
+    This is the test the whole construction exists for. If the library half ever included the
+    target's own cells, the distance would collapse towards zero and the R3 ceiling would be an
+    artefact of reading the answer key rather than a measurement of how identifiable a
+    perturbation is.
+    """
+    data = toy(n_per=40, noise=0.5, seed=11)
+    split = build_split(data, seed=5)
+    d = distances(split.target, split.library)
+    own = split.own_indices()
+    assert np.all(d[np.arange(len(own)), own] > 1e-6)
+
+
+def test_the_split_is_reproducible_from_its_seed_and_moves_with_it():
+    data = toy(n_per=20, noise=0.3, seed=2)
+    a = build_split(data, seed=7)
+    b = build_split(data, seed=7)
+    c = build_split(data, seed=8)
+    assert np.allclose(a.target, b.target)
+    assert not np.allclose(a.target, c.target)
+
+
+def test_additive_recovers_the_true_pair_when_effects_are_exactly_additive():
+    data = toy(n_per=30, noise=0.0)
+    split = build_split(data, seed=1)
+    plans = list(split.conditions)
+    scores = distances(split.target, additive_profiles(split, data, plans))
+    s = score_ranking(scores, split, plans, achieved_against=distances(split.target, split.library))
+    assert s["top1"].mean() == 1.0
+    assert np.allclose(s["normalised_rank"], 0.0)
+
+
+def test_a_candidate_set_missing_an_episodes_answer_raises():
+    data = toy(n_per=10)
+    split = build_split(data, seed=1)
+    plans = [p for p in split.conditions if p != ("A", "B")]
+    scores = np.zeros((len(split.episodes), len(plans)))
+    with pytest.raises(ValueError, match="own pair is not among the plans"):
+        score_ranking(scores, split, plans)
+
+
+def test_the_full_action_space_is_every_pair_of_genes_with_a_measured_single():
+    data = toy(n_per=4)
+    split = build_split(data, seed=0)
+    assert all_pairs(split) == [("A", "B"), ("A", "C"), ("B", "C")]
+
+
+def test_additive_refuses_a_gene_with_no_measured_single():
+    data = toy(n_per=4)
+    split = build_split(data, seed=0)
+    with pytest.raises(KeyError, match="no measured single"):
+        additive_profiles(split, data, [("A", "Z")])
+
+
+def test_distances_match_the_direct_computation():
+    """The expanded form is used to avoid a 26.6 GiB intermediate, so it has to agree with the
+    obvious one it replaces."""
+    rng = np.random.default_rng(0)
+    a, b = rng.standard_normal((5, 9)), rng.standard_normal((7, 9))
+    direct = np.linalg.norm(a[:, None, :] - b[None, :, :], axis=2)
+    assert np.allclose(distances(a, b), direct, atol=1e-9)
+    # A row against itself is zero to within the cancellation the expanded form costs -- never a
+    # NaN from a negative under the square root, which is what the `maximum(..., 0)` is for.
+    self_d = distances(a, a).diagonal()
+    assert np.all(np.isfinite(self_d)) and np.all(self_d >= 0.0) and np.all(self_d < 1e-6)
