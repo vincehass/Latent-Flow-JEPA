@@ -441,3 +441,69 @@ def test_the_action_space_is_the_control_plus_singles_plus_pairs(processed):
     assert prov["n_perturbed_genes"] == 3
     assert prov["action_space_size"] == 7
     assert prov["n_measured_conditions"] == 4          # 3 conditions + the control
+
+
+def test_the_lean_reader_agrees_with_scipy_mmread(tmp_path):
+    """`read_raw` builds CSR by counting instead of going through COO, to fit 15 GB.
+
+    The saving is only safe because the file is column-major, so the reader is pinned against the
+    implementation it replaced on a matrix small enough for both.
+    """
+    import gzip
+    import numpy as np
+    import scipy.io as sio
+    import scipy.sparse as sp
+
+    from scripts.preprocess_norman import read_raw
+
+    rng = np.random.default_rng(0)
+    n_genes, n_cells = 7, 5
+    dense = (rng.random((n_genes, n_cells)) < 0.4) * rng.integers(1, 9, (n_genes, n_cells))
+    raw = tmp_path / "data"
+    raw.mkdir()
+    # writeMM's layout: one header, then entries grouped by column in ascending order.
+    with gzip.open(raw / "GSE133344_filtered_matrix.mtx.gz", "wt") as fh:
+        fh.write("%%MatrixMarket matrix coordinate integer general\n")
+        nz = [(r + 1, c + 1, int(dense[r, c]))
+              for c in range(n_cells) for r in range(n_genes) if dense[r, c]]
+        fh.write(f"{n_genes} {n_cells} {len(nz)}\n")
+        for r, c, v in nz:
+            fh.write(f"{r} {c} {v}\n")
+    with gzip.open(raw / "GSE133344_filtered_genes.tsv.gz", "wt") as fh:
+        fh.write("".join(f"G{i}\tG{i}\n" for i in range(n_genes)))
+    with gzip.open(raw / "GSE133344_filtered_barcodes.tsv.gz", "wt") as fh:
+        fh.write("".join(f"BC{i}\n" for i in range(n_cells)))
+    (raw / "GSE133344_filtered_cell_identities.csv.gz").write_bytes(gzip.compress(b"x\n"))
+
+    x, genes, barcodes = read_raw(raw, verbose=False)
+    with gzip.open(raw / "GSE133344_filtered_matrix.mtx.gz", "rb") as fh:
+        reference = sp.csr_matrix(sio.mmread(fh).T)
+    assert x.shape == reference.shape == (n_cells, n_genes)
+    assert np.array_equal(x.toarray(), reference.toarray())
+    assert genes == [f"G{i}" for i in range(n_genes)]
+    assert barcodes == [f"BC{i}" for i in range(n_cells)]
+
+
+def test_a_row_major_matrix_is_sorted_rather_than_misread(tmp_path):
+    """Matrix Market fixes no ordering, so a row-major file must come back right, not transposed.
+
+    The counting construction is only valid column-major; this is the file shape that would make
+    it build the wrong matrix silently, and the repository's own fixtures are written this way.
+    """
+    import gzip
+    import numpy as np
+
+    from scripts.preprocess_norman import read_raw
+
+    raw = tmp_path / "data"
+    raw.mkdir()
+    with gzip.open(raw / "GSE133344_filtered_matrix.mtx.gz", "wt") as fh:
+        fh.write("%%MatrixMarket matrix coordinate integer general\n2 2 3\n")
+        fh.write("1 1 5\n1 2 7\n2 1 9\n")   # row-major: the column index goes 1, 2, 1
+    for name, body in (("genes", "G0\tG0\nG1\tG1\n"), ("barcodes", "BC0\nBC1\n")):
+        with gzip.open(raw / f"GSE133344_filtered_{name}.tsv.gz", "wt") as fh:
+            fh.write(body)
+    (raw / "GSE133344_filtered_cell_identities.csv.gz").write_bytes(gzip.compress(b"x\n"))
+    x, _, _ = read_raw(raw, verbose=False)
+    # The file is genes x cells; the reader returns cells x genes.
+    assert np.array_equal(x.toarray(), np.array([[5.0, 9.0], [7.0, 0.0]]))

@@ -646,6 +646,46 @@ raised rather than to a tuned baseline. The presence count is stated beside the 
 because **a distinct-value count over a field absent in part of the population reads as a claim about
 the whole population**.
 
+## Instruction 107/108's ranking measurement, and the per-rollout rate it corrects (BUILD report 096)
+
+Instruction 108 §4.4 asks for this row because **§3's estimate of the rollout cost is now known to
+have been wrong, and nobody greps an instruction for a cost.** It was wrong in both directions at
+once: §3 called 9,600 true rollouts "small", and BUILD's correction of that -- 9.2 CPU-s a rollout,
+24.5 core-hours -- was itself high.
+
+Measured on the requester's M1, `device=mps` for the model and six `spawn` workers for the rollouts,
+GRN-500 at `micro_steps` 1000, `n_cells` 32, horizon 5, one model seed at the tuning graph:
+
+| part | count | wall clock | core-time |
+|---|---|---|---|
+| phase 1 retraining, 20,000 steps | 1 seed | **419.8 s** (7.00 min) | not a CPU rate: this half runs on `mps` |
+| the whole `run.py` call, retraining and the run's own 50-episode evaluation | 1 | 786.2 s | |
+| true rollouts, 50 episodes x 32 candidates x 2 passes | **3,200** | **3,107.5 s** (0.863 h) | **5.18 core-h** |
+| the random-plan control, 50 episodes x 1 plan x 2 passes | **100** | **97.3 s** | 0.162 core-h |
+| **the whole measurement** | 3,300 rollouts | **4,007.6 s** (1.113 h) | **5.34 core-h** |
+
+**The per-rollout rate is 5.8265 core-seconds**, and the control's 100 rollouts give 5.8353
+independently, which is what makes the second decimal worth printing. **Not 9.2.** The 9.2 came from
+`eval_seconds / n_episodes` in the committed LF-Shoot records, which prices **an episode's whole
+evaluation** -- its rollout plus planning plus metrics -- **on LUMI's MI250X nodes**, and it was then
+quoted as the price of **one rollout on this Mac**: two qualifiers dropped at once, the level the
+value was read at and the machine. The estimate was high by **1.579x per rollout**, so the
+9,600-rollout figure is **15.54 core-h and not 24.5**.
+
+That is an eighth of D-93's 12.3x and the same shape of error in the same direction -- the direction
+that discourages work. D-93's own lesson applies to this row and is why the row exists: a correction
+written in the file where the budget lives reaches the next reader, and one written only in a report
+does not.
+
+**§6.3's "the retraining is the larger share" does not hold on this machine.** The rollouts are
+**7.40x** the retraining (3,107.5 s against 419.8 s), 7.63x with the control added. §6.3's estimate of
+the retraining itself -- roughly 25 minutes for three seeds, so about 8 a seed -- agrees closely with
+the measured 7.00; the half that moved is the other one, and it moved down.
+
+**What a three-seed version would cost, if §3's transfer brings the seeds:** 3 x 1.113 h of wall at
+this worker count, or **16.0 core-h**, against the 24.5 BUILD first quoted and the "small" §3 first
+quoted. Neither bound was right.
+
 ## Instruction 111's closed-loop planner on PushT-2, and the per-episode rates both columns run at (BUILD report 097)
 
 Measured on this Mac, from the two records the report cites, never projected. Every row is wall clock
