@@ -47,15 +47,34 @@ class InverseSplit:
 
     `target[c]` and `library[c]` are disjoint halves of condition `c`'s cells, as pseudobulk.
     `episodes` are the measured duals, each of which is a target exactly once.
+
+    **Two library arrays, because two jobs want opposite things, and conflating them biased us
+    twice in a row.** `library` is half-cell for EVERY condition: it is what the oracle ranks and
+    what a policy's pick is scored against, and those want every candidate carrying the SAME
+    noise — an episode's own entry half-cell while its competitors are whole-cell puts the noise
+    on exactly the right answer and depresses the ceiling. `whole` is every cell of a condition:
+    it is what the additive baseline builds its prediction from, and that wants as little noise as
+    possible, since a single is never an episode and so leaks nothing. **`whole` must never be
+    read for an episode** — `whole_for` refuses it.
     """
 
     seed: int
     conditions: tuple[tuple[str, ...], ...]
     episodes: tuple[tuple[str, ...], ...]
     target: np.ndarray                 # (n_episodes, n_genes)
-    library: np.ndarray                # (n_conditions, n_genes)
+    library: np.ndarray                # (n_conditions, n_genes), HALF-cell, noise-matched
+    whole: np.ndarray                  # (n_conditions, n_genes), ALL cells; never for an episode
     control_mean: np.ndarray           # (n_genes,)
     n_cells: tuple[int, ...]           # cells per condition, in `conditions` order
+
+    def whole_for(self, condition) -> np.ndarray:
+        """Every cell of a condition that is NOT an episode. Refuses an episode."""
+        key = tuple(sorted(condition))
+        if key in set(self.episodes):
+            raise ValueError(
+                f"{key} is an episode, so its whole-cell profile contains the cells that made its "
+                f"own target; nothing but the oracle's half-cell library entry may see them")
+        return self.whole[self.index_of(key)]
 
     def index_of(self, condition) -> int:
         return self.conditions.index(tuple(sorted(condition)))
@@ -108,17 +127,12 @@ def build_split(data: Norman2019, seed: int, held_out_fraction: float = 1.0) -> 
             f"{len(thin)} episodes have fewer than 2 cells, so they cannot be split in half; the "
             f"construction would hand the oracle its own answer key for those episodes")
 
-    held = set(episodes)
-    target, library = [], []
+    thin_all = [c for c in conditions if len(rows[c]) < 2]
+    if thin_all:
+        raise ValueError(f"{len(thin_all)} conditions have fewer than 2 cells and cannot be split")
+    target, library, whole = [], [], []
     for c in conditions:
-        if c not in held:
-            whole = data.expression[rows[c]].mean(axis=0).astype(np.float64)
-            # Never read for a non-episode -- `target` is indexed by episode below -- but kept
-            # aligned with `conditions` so the two arrays are never indexed by different schemes.
-            target.append(whole)
-            library.append(whole)
-            continue
-        # One rng per episode, keyed by the condition's own name rather than by its position, so
+        # One rng per condition, keyed by the condition's own name rather than by its position, so
         # that adding a condition cannot move which cells an unrelated one drew.
         rng = make_rng(int(seed), "norman-inverse-split", "+".join(c))
         idx = rows[c].copy()
@@ -126,12 +140,14 @@ def build_split(data: Norman2019, seed: int, held_out_fraction: float = 1.0) -> 
         half = len(idx) // 2
         target.append(data.expression[idx[:half]].mean(axis=0).astype(np.float64))
         library.append(data.expression[idx[half:]].mean(axis=0).astype(np.float64))
+        whole.append(data.expression[rows[c]].mean(axis=0).astype(np.float64))
     target = np.stack(target)
     library = np.stack(library)
+    whole = np.stack(whole)
     ep_rows = np.array([conditions.index(c) for c in episodes], dtype=np.int64)
     return InverseSplit(
         seed=int(seed), conditions=conditions, episodes=episodes,
-        target=target[ep_rows], library=library,
+        target=target[ep_rows], library=library, whole=whole,
         control_mean=data.expression[data.control_mask()].mean(axis=0).astype(np.float64),
         n_cells=tuple(len(rows[c]) for c in conditions))
 
@@ -153,14 +169,16 @@ def distances(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 def additive_profiles(split: InverseSplit, data: Norman2019, plans) -> np.ndarray:
     """Predict each plan additively from its genes' single-perturbation effects.
 
-    `control + sum_g (single_g - control)`, with every single read off the LIBRARY half, so the
-    baseline never touches a dual's measurement and is available on all 5,460 pairs rather than the
-    131 that were run. This is the inverse twin of PerturBench's finding that most dual effects on
+    `control + sum_g (single_g - control)`, with every single read off **all** of that single's
+    cells. A single is never an episode, so its whole-cell mean contains nobody's target and leaks
+    nothing; halving it only made the bar noisier, and a noisier bar is a lower one. The baseline
+    never touches a dual's measurement and is available on all 5,460 pairs rather than the 131
+    that were run. This is the inverse twin of PerturBench's finding that most dual effects on
     this dataset are close to linear and that simple baselines are competitive with GEARS and
     Biolord on the forward map.
     """
-    single_row = {c[0]: split.index_of(c) for c in split.conditions if len(c) == 1}
-    delta = {g: split.library[i] - split.control_mean for g, i in single_row.items()}
+    delta = {c[0]: split.whole_for(c) - split.control_mean
+             for c in split.conditions if len(c) == 1}
     out = []
     for plan in plans:
         p = split.control_mean.copy()
