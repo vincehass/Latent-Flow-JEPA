@@ -314,6 +314,14 @@ def main() -> int:
         "n_cells": int(adata.n_obs), "n_genes": int(adata.n_vars),
         "min_counts": int(args.min_counts), "normalise_total": float(args.normalise_total),
         "n_hvg_requested": int(args.n_hvg),
+        # WHICH genes were selected, not just how many. The count is fixed by `--n-hvg` and so
+        # agrees with any rebuild by construction; the selection runs through scanpy's dispersion
+        # binning on floats, which is the one step here that could in principle land differently
+        # on another machine. Every pseudobulk, every distance and every metric downstream is
+        # defined on this gene set, so a rebuild that silently changed it would move every number
+        # while every count still matched. Hashed in column order, which is part of the identity.
+        "hvg_sha256": hashlib.sha256(
+            "\n".join(str(g) for g in adata.var_names).encode()).hexdigest(),
         "n_control_cells": int(n_control),
         "n_conditions": len(conditions),
         "n_singles": sum(1 for c in conditions if len(c) == 1),

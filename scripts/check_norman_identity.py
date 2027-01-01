@@ -18,6 +18,18 @@ properties of the run rather than of the data -- `created`, `host`, `git_sha`, `
 the scanpy version -- are excluded by name, and the exclusion list is spelled out here rather than
 inferred, so a new provenance field is compared by default and a rebuild cannot pass by adding one.
 
+**Every compared field is read or counted, never simulated.** That distinction is why this gate is
+safe on LUMI where `check_graph_identity.py` is not: SERGIO reproduces simulated output there only
+to about 5 ULP (ESC-012, D-50, D-51), so a gate over simulated arrays fails on the cluster for
+reasons that have nothing to do with the data. Here the source digests are sha256 of the raw bytes;
+the cell, gene, condition and census counts are integer reductions; `min_total_counts_observed` is
+a minimum of sums of integer counts, exact in float64 at this magnitude; and the parameters are
+echoes of the command line. **The one step that is float-sensitive is the HVG selection**, so the
+selected gene names are hashed into `hvg_sha256` and compared by name rather than being left to the
+count `n_genes`, which `--n-hvg` fixes and which would agree with a rebuild that picked 5,000
+different genes. A record written before that field existed reports it as uncomparable rather than
+failing.
+
 **Why it re-runs rather than hashing the .npz.** `np.savez_compressed` is not byte-reproducible
 across zlib builds (D-75), so a digest of the processed file would fail on every machine for a
 reason that has nothing to do with the data. The counts are what the splits and the metrics are
@@ -75,20 +87,27 @@ def main() -> int:
             rebuilt = json.loads(str(z["provenance"]))
 
     keys = (set(reference) | set(rebuilt)) - RUN_FIELDS
-    bad = []
+    bad, uncomparable = [], []
     for k in sorted(keys):
         if k not in reference:
-            bad.append(f"  {k}: absent from the committed record, rebuilt gives {rebuilt[k]!r}")
+            # A field the reference predates cannot be compared, and failing on it would block a
+            # submission over the record's age rather than over the data. Printed so the next
+            # record carries it and the comparison becomes real.
+            uncomparable.append(f"  {k}: not in the reference, rebuilt gives {rebuilt[k]!r}")
         elif k not in rebuilt:
             bad.append(f"  {k}: committed {reference[k]!r}, absent from the rebuild")
         elif reference[k] != rebuilt[k]:
             bad.append(f"  {k}: committed {reference[k]!r}, rebuilt {rebuilt[k]!r}")
+    if uncomparable:
+        print(f"\n[gate] {len(uncomparable)} field(s) the reference predates, not compared:")
+        print("\n".join(uncomparable))
     if bad:
         print(f"\n[gate] {len(bad)} field(s) disagree with {args.reference}:")
         print("\n".join(bad))
         print("[gate] NORMAN-IDENTITY-FAILED: do NOT submit against these bytes")
         return 1
-    print(f"\n[gate] {len(keys)} fields agree with the committed record, digests included")
+    print(f"\n[gate] {len(keys) - len(uncomparable)} fields agree with the committed record, "
+          f"digests included")
     print("NORMAN-IDENTITY-OK")
     return 0
 

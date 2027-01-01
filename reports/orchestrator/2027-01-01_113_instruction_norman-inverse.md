@@ -26,7 +26,17 @@ measured field came back identical — 111,668 cells raw, 223 unlabelled dropped
 count filter, 11,855 controls, 236 conditions, 105/131 singles/duals, and the same guide-identity
 census. Only `created`, `host`, `git_sha`, `wall_time_s` and the scanpy version moved, so the
 committed record is left as it was written. Two scanpy minor versions apart is the sort of thing
-that silently moves an HVG set, and here it did not.
+that silently moves an HVG set, and the 25 counts agreeing is strong evidence it did not — but it
+is not proof, because **`n_genes` is fixed at 5,000 by `--n-hvg` and would agree with a rebuild
+that picked five thousand different genes.** So the selection is now hashed by name:
+
+> `hvg_sha256` = `0510c4a9220e559b4af4d2faca6ae3867f462e2433c0f4d5fb3bdefe9de14b55`
+
+on Linux / scanpy 1.13.1. The committed macOS record predates the field, so `check_norman_identity.py`
+reports it as uncomparable rather than failing; **the first LUMI rebuild is compared against the
+digest above**, and from then on by the gate itself. This matters because the HVG selection runs
+through scanpy's dispersion binning on floats and is the only step in the preprocessing that is
+not an integer reduction or a hash of raw bytes.
 
 **Every condition's cells are split in half, once, by a seeded per-condition draw.** Half A defines
 the target when that condition is the episode; half B defines its entry in the candidate library.
