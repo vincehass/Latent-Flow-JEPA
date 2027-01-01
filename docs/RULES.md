@@ -5,7 +5,7 @@ baselines/benchmarks ... please find a good structure way to do this ... I need 
 analysis backed by our theory."* These are standing rules. `PROTOCOL.md` still wins where the two
 disagree.
 
-## Part A — the nine rules
+## Part A — the ten rules
 
 **R1 — Name the claim and the condition it bears on.** Every experiment states which of the two
 planning conditions it tests: **(I)** the cost reflects the true distance, **(II)** the model ranks
@@ -50,6 +50,37 @@ wall-clock — and report the budget **executed**, read from the trace, never th
 
 **R9 — Every number carries its qualifier**: revision, population, episode set, and the scale it was
 measured at. Two readings of one field are not two instruments.
+
+**R10 — Declare the strongest DEGENERATE policy: one that ignores the state, the dynamics, or both.**
+R2 asks whether the scorer does anything and R3 asks whether a perfect model could succeed. **Neither
+asks whether the task needs a model at all**, and that is the gap both of this project's two worst
+surprises fell through.
+
+A degenerate policy is any that reaches the metric without modelling the dynamics: a constant action
+or action list, the best single action applied every step, a policy conditioned only on the goal, or
+the training data's own behaviour replayed. **Run the strongest one you can construct, with the true
+simulator if that is what it takes to construct it** — it is a control, not a competitor, exactly as
+the random-plan control is.
+
+**The measurement that forced this rule (F-31).** On GRN-500 a **constant five-gene plan consulting no
+state**, picked by one 501-action scan at a single episode, scores **0.6536** on the validation
+construction against that graph seed's **own greedy oracle at 0.6548** — a match to **0.0012 at a
+five-hundredth of the cost**. The task's floor is 1.2362 and its ceiling 0.6548, so an arm could clear
+R2 and sit respectably inside the R2–R3 band while being beaten outright by a lookup table. **R2 and R3
+were both satisfied and both blind to it.**
+
+**Two conditions on how the comparator is quoted, each earned the same day.** It is **recomputed on the
+arm's own construction, target and split**, never carried across: the same control reads 0.5977 at one
+target and 0.6536 at another, a gap of 0.056 wide enough that a hard number from the wrong construction
+can fail an arm that beat every comparator on its own. And the claim it licenses is bounded by what the
+policy is *given*: ours needs no state and no dynamics but does need the target, since the winning
+genes differ per target with no overlap — so it shows the task is solvable without modelling dynamics,
+not that it is solvable knowing nothing.
+
+**What a failure against it means, and this is why the rule is worth its cost.** An arm below the
+degenerate policy is doing something a lookup table cannot. An arm above it has not yet shown that
+anything it learned about dynamics was used. Neither verdict is available from R2 and R3 alone, and
+**this control is minutes of compute against the hours or GPU-days it qualifies.**
 
 ## Part B — the proposed backup experiment: inverse combinatorial perturbation planning
 
