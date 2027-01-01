@@ -217,6 +217,19 @@ def test_every_container_call_carries_set_eu_in_its_own_body() -> None:
     text = SCRIPT.read_text()
     bodies = re.findall(r"singularity exec \"\$LUMI_SIF\" bash -c '(.*?)'", text, re.S)
     assert bodies, "no container invocation found at all"
+
+    # THE PATTERN IS A LITERAL, SO IT CANNOT SEE A CALL SPELLED DIFFERENTLY (VERIFY report 167).
+    # A third call written `singularity exec --bind /scratch "$LUMI_SIF" bash -c '` with no
+    # `set -eu` PASSED, because `assert bodies` is satisfied by the two that do match: the loop
+    # below asserts a property of every MATCHING call, not the property this test names. Counting
+    # the real calls and requiring the parse to cover all of them is what closes that -- the same
+    # fault as the file-wide count it replaced, one level further out.
+    calls = [ln for ln in text.splitlines()
+             if "singularity exec" in ln and not ln.strip().startswith("#")]
+    assert len(bodies) == len(calls), (
+        f"the parse covers {len(bodies)} of {len(calls)} container calls; one is spelled in a way "
+        f"this pattern does not match and so is not checked at all: {calls}")
+
     for body in bodies:
         assert "set -eu" in body, f"a container call has no `set -eu` in its own body:\n{body}"
         assert 'source "$VENV/bin/activate"' in body, (
