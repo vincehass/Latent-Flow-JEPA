@@ -65,7 +65,17 @@ class InverseSplit:
         return np.array([self.index_of(c) for c in self.episodes], dtype=np.int64)
 
 
-def build_split(data: Norman2019, seed: int) -> InverseSplit:
+def build_split(data: Norman2019, seed: int, held_out_fraction: float = 1.0) -> InverseSplit:
+    """Split every condition's cells in half, and choose which duals are episodes.
+
+    `held_out_fraction` < 1 keeps only that share of the duals as episodes. PerturBench's combo
+    split, which `docs/RULES.md` Part B adopts, trains on all singles and 30 % of the duals and
+    holds out the remaining 70 %; the episodes are then the held-out duals alone, and an arm may
+    train on the other 30 %, which is what a baseline such as GEARS needs and what makes our
+    protocol comparable with the literature's. **The candidate library still carries all 236
+    measured conditions**, because the oracle is the ceiling and is defined as the scorer that
+    reads the measured outcome -- an arm never sees an episode's cells at all, in either half.
+    """
     conditions = tuple(data.conditions())
     rows = {c: np.array([i for i, p in enumerate(data.perturbations) if p == c], dtype=np.int64)
             for c in conditions}
@@ -86,7 +96,19 @@ def build_split(data: Norman2019, seed: int) -> InverseSplit:
         library.append(data.expression[idx[half:]].mean(axis=0).astype(np.float64))
     target = np.stack(target)
     library = np.stack(library)
-    episodes = tuple(c for c in conditions if len(c) == 2)
+    duals = [c for c in conditions if len(c) == 2]
+    if not 0.0 < float(held_out_fraction) <= 1.0:
+        raise ValueError(f"held_out_fraction must be in (0, 1], got {held_out_fraction}")
+    if float(held_out_fraction) >= 1.0:
+        episodes = tuple(duals)
+    else:
+        # Keyed off the split seed alone, so the same seed gives the same episode set whatever
+        # fraction is asked for is NOT true -- the draw depends on the count, and that is stated
+        # rather than hidden: an episode set is part of every figure (R9).
+        rng = make_rng(int(seed), "norman-inverse-heldout", f"{float(held_out_fraction):.4f}")
+        n_held = max(1, round(float(held_out_fraction) * len(duals)))
+        keep = sorted(rng.permutation(len(duals))[:n_held].tolist())
+        episodes = tuple(duals[i] for i in keep)
     ep_rows = np.array([conditions.index(c) for c in episodes], dtype=np.int64)
     return InverseSplit(
         seed=int(seed), conditions=conditions, episodes=episodes,

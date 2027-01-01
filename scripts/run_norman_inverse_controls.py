@@ -56,16 +56,21 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default="data/processed/norman2019.npz")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--held-out-fraction", type=float, default=1.0,
+                    help="share of the duals that are episodes. 1.0 (default) makes every dual an "
+                         "episode, so an arm trains on singles alone; 0.7 is PerturBench's combo "
+                         "split, which lets an arm train on the other 30 per cent.")
     ap.add_argument("--results-root", default="results")
     ap.add_argument("--no-record", action="store_true")
     args = ap.parse_args()
 
     t0 = time.time()
     data = load_norman2019(ROOT / args.data if not Path(args.data).is_absolute() else args.data)
-    split = build_split(data, seed=args.seed)
+    split = build_split(data, seed=args.seed, held_out_fraction=args.held_out_fraction)
     n_ep, n_cand = len(split.episodes), len(split.conditions)
     print(f"[inverse] {n_cand} measured conditions, {n_ep} episodes (the duals), "
-          f"{data.n_genes} genes, {data.n_cells} cells, seed {args.seed}")
+          f"{data.n_genes} genes, {data.n_cells} cells, seed {args.seed}, "
+          f"held-out fraction {args.held_out_fraction}")
 
     # D[e, c]: what the target of episode e would actually be, had plan c been run.
     D = distances(split.target, split.library)
@@ -158,12 +163,17 @@ def main() -> int:
         print("[inverse] --no-record: nothing written")
         return 0
     record = save_result(
-        root=args.results_root, experiment=EXPERIMENT, task=TASK_LABEL, method="controls",
+        root=args.results_root, experiment=EXPERIMENT, task=TASK_LABEL,
+        # The episode set is part of every figure (R9), so the two readings are two methods and
+        # never two writes to one path.
+        method=("controls" if args.held_out_fraction >= 1.0
+                else f"controls-heldout{int(round(args.held_out_fraction * 100))}"),
         seed=args.seed, metrics=metrics,
         config={"data": anonymise_path(str(args.data)), "seed": int(args.seed),
                 "construction": "split-half, target=A library=B, per-condition rng",
                 "distance": "L2 on HVG log1p CP10K pseudobulk",
                 "candidates": "the 236 measured conditions",
+                "held_out_fraction": float(args.held_out_fraction),
                 "source_sha256": data.provenance.get("source_sha256")},
         device="cpu", wall_time_s=time.time() - t0,
         extra={"constant_condition": "+".join(split.conditions[const_i]),

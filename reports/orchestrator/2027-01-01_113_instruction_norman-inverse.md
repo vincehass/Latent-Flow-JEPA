@@ -111,9 +111,35 @@ also all there is.
 Fixed now, 1 January, while no learned model has been scored on this task and none exists. Paired
 per episode, no magnitude threshold, every outcome named in advance.
 
-**Primary quantity:** top-1 retrieval of the held-out dual, over the **236 measured conditions**, on
-the split-half construction at **seed 0**, paired per episode over the 131 duals, 95 % percentile
-bootstrap of the paired difference.
+**Primary quantity:** top-1 retrieval of the held-out dual, over the **236 measured conditions**,
+on the split-half construction at **seed 0** under **PerturBench's combo split** -- all singles and
+30 % of the duals available for training, the remaining **92 duals** the episodes -- paired per
+episode, 95 % percentile bootstrap of the paired difference.
+
+**Why that construction and not all 131.** Fixed here, before any arm exists, on a question
+§2's run did not settle: with every dual an episode an arm may train on singles alone, which no
+baseline in Part B's set is built for and which is not the protocol the literature reports. Part B
+already adopts the combo split; this makes the controls agree with it. **Both columns are kept
+(R7)** and the 131-episode record stays on main beside the 92-episode one as a second method
+rather than a second write to one path. They say the same thing, which is the reassurance worth
+having:
+
+| construction | episodes | oracle top-1 | additive top-1 | band, paired |
+|---|---|---|---|---|
+| every dual an episode | 131 | 0.832 | 0.595 | **+0.2366 [+0.1374, +0.3359]** |
+| PerturBench combo split (primary) | 92 | 0.826 | 0.576 | **+0.2500 [+0.1304, +0.3587]** |
+
+**An arm never sees an episode's cells, in either half.** The candidate library still carries all
+236 measured conditions, including the episodes' library halves, because the oracle is the ceiling
+and is *defined* as the scorer that reads the measured outcome. An arm that reached the ceiling by
+having trained on an episode's cells would be outcome 4 below, a fault and not a result.
+
+**How an arm is scored**, so that nobody has to infer it: the arm predicts a pseudobulk profile for
+each of the 236 candidates, exactly as `lf_predictor`'s `predict(condition)` already does for the
+forward split; those profiles go through `distances` into a (92, 236) matrix and through
+`score_ranking`. No second model path, no separate checkpoint, nothing that can diverge from the
+forward arm's model. A policy is scored on the **measured** outcome of the plan it picked, never on
+the outcome its own model predicted.
 
 1. **Pass** — the arm's paired mean top-1 minus `additive`'s is **positive with a 95 % interval
    excluding zero**. Reported as clearing the strongest non-dynamical baseline on the inverse task.
