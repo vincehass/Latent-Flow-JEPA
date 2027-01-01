@@ -101,3 +101,20 @@ def test_ties_among_real_movements_are_still_resolved_deterministically():
     a = expression_metrics(outcome(x_T, o0, xs), k=5)
     b = expression_metrics(outcome(x_T, o0, xs), k=5)
     assert a == b
+
+
+def test_the_chance_level_is_reported_and_is_what_random_genes_achieve():
+    """k/n, and a sampled check that random predictions really do land there.
+
+    The overlap is uninterpretable without it: 0.05 looks like a small positive result until you
+    know that drawing at random scores 0.04.
+    """
+    g, k = 500, 20
+    rng = np.random.default_rng(0)
+    o0 = np.zeros((200, g))
+    xs = np.zeros(g); xs[rng.choice(g, k, replace=False)] = 5.0
+    x_T = rng.standard_normal((200, g))          # predictions unrelated to the truth
+    m = expression_metrics(outcome(x_T, o0, xs), k=k)
+    assert m["de_chance_level"] == pytest.approx(k / g)
+    assert m[f"de_top{k}_overlap_mean"] == pytest.approx(k / g, abs=0.02), (
+        "unrelated predictions must land at the stated chance level, or the level is wrong")

@@ -256,6 +256,12 @@ def expression_metrics(outcome: dict, k: int = 20) -> dict:
         f"de_top{k}_overlap_mean": float(overlap.mean()),
         f"de_top{k}_overlap_median": float(np.median(overlap)),
         "de_k": k,
+        # THE CHANCE LEVEL, ANALYTIC, so the overlap reads without a second baseline. Drawing k of
+        # n genes at random hits k/n of the true k in expectation. At k=20 over 500 genes that is
+        # 0.04, and the measured random-plan floor is 0.0475 over 20 episodes -- so a reader can
+        # see at once that blind search finds the right genes at chance. Without this an overlap of
+        # 0.05 looks like a small positive result rather than nothing.
+        "de_chance_level": float(k) / float(x_T.shape[1]),
     }
 
 
