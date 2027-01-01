@@ -329,3 +329,84 @@ def test_an_unknown_flag_is_refused_rather_than_ignored() -> None:
     r = subprocess.run(["bash", str(SCRIPT), "--dry-runn"], capture_output=True, text=True)
     assert r.returncode == 2, f"a typo must not submit; got {r.returncode}"
     assert "unknown argument" in r.stderr
+
+
+# --- the experiment name, added when a SECOND set had to run beside a live one ---------------
+
+def _run_with(stubbed_path: str, **extra) -> subprocess.CompletedProcess:
+    # LUMI_SIF so the dry run reaches section 7: without it the script stops at section 4 on the
+    # pinned container, which is correct behaviour and would make these tests pass over the code.
+    env = dict(os.environ, PATH=stubbed_path, USER=FAKE_USER,
+               LUMI_SIF=str(Path(stubbed_path.split(":")[0]) / "module"),
+               # Section 6 refuses to go on without a corpus, correctly (D-51: this script must
+               # never prepare one). The script's own knob is what lets the test reach section 7
+               # without 240 stub files standing in for a measurement.
+               CORPUS_FILES_EXPECTED="0", **extra)
+    env.pop("LUMI_PROJECT", None)
+    return subprocess.run(["bash", str(SCRIPT), "--dry-run"], cwd=REPO, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_the_experiment_name_defaults_to_the_one_the_campaign_has_been_using() -> None:
+    """`main1` by default, so the line he already ran keeps meaning what it meant."""
+    text = SCRIPT.read_text()
+    assert "EXP=${EXP:-main1}" in text
+    assert 'tune "$EXP" grn500' in text, (
+        "the override exists but the submission still passes a literal experiment, so setting EXP "
+        "would change the message and not the job")
+
+
+def test_a_second_set_can_be_given_its_own_experiment(stubbed_path: str) -> None:
+    """Why this exists: a record's path is `<root>/<experiment>/<task>/<method>/seed_<n>.json`.
+
+    Resubmitting at the same name writes the files the running jobs are still writing, and a reader
+    can pick up a half-written record with nothing to flag it. This is the one-token difference
+    between a safe parallel submission and corrupting a campaign that is 98 % training.
+    """
+    r = _run_with(stubbed_path, EXP="main1_curves")
+    out = r.stdout + r.stderr
+    assert "main1_curves" in out, f"the override never reached the output:\n{out}"
+
+
+def test_a_name_that_is_not_a_directory_is_refused(stubbed_path: str) -> None:
+    """An experiment name becomes a directory, so a slash would scatter records out of the root.
+
+    Refused rather than sanitised: a silently rewritten name means the records land somewhere the
+    person did not ask for and will not look.
+    """
+    for bad in ("main1/../etc", "main one", "main1;rm"):
+        r = _run_with(stubbed_path, EXP=bad)
+        out = r.stdout + r.stderr
+        assert r.returncode != 0, f"EXP={bad!r} was accepted:\n{out}"
+        assert "letters, digits" in out, f"EXP={bad!r} failed for the wrong reason:\n{out}"
+
+
+def test_a_good_name_is_not_refused_by_that_check(stubbed_path: str) -> None:
+    """The positive control, without which the test above passes on any script that always dies."""
+    r = _run_with(stubbed_path, EXP="main1_curves-2")
+    assert "letters, digits" not in (r.stdout + r.stderr), "a valid name was refused"
+
+
+def test_an_absent_corpus_reaches_the_refusal_instead_of_dying_silently(stubbed_path: str) -> None:
+    """The fault this caught: the script stopped after section 6's HEADER and explained nothing.
+
+    `set -o pipefail` plus an absent directory made `find` exit 1, the pipeline inherited it, the
+    assignment failed and `set -e` killed the run -- so the refusal that tells you to copy the
+    corpus was unreachable in precisely the case it exists for. The surrounding comment had claimed
+    a `|| true` that was not in the code, which is why reading the comment did not find it.
+
+    `test_an_absent_corpus_does_not_break_the_count` passed throughout, because the earlier fault it
+    was written for stopped the script before this one could fire.
+    """
+    env = dict(os.environ, PATH=stubbed_path, USER=FAKE_USER,
+               LUMI_SIF=str(Path(stubbed_path.split(":")[0]) / "module"),
+               SCRATCH_DIR="/definitely/not/a/directory/here")
+    env.pop("LUMI_PROJECT", None)
+    r = subprocess.run(["bash", str(SCRIPT), "--dry-run"], cwd=REPO, env=env,
+                       capture_output=True, text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert "== 6. the GRN-500 corpus ==" in out, out
+    assert "no GRN-500 corpus here" in out, (
+        "the script stopped at section 6 without saying why; the refusal naming the corpus is the "
+        f"whole point of that section:\n{out}")
+    assert "0 shards" in out, f"the count did not survive an absent directory:\n{out}"

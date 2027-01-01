@@ -48,6 +48,15 @@ mask() { sed -E -e 's/project_[0-9]+/project_XXXX/g' -e "s/\\b${_user}\\b/USER/g
 say()  { printf '%s\n' "$*" | mask; }
 die()  { printf 'STOPPED: %s\n' "$*" | mask >&2; exit 1; }
 
+# The experiment name, overridable because a SECOND set cannot share the first's, and checked
+# HERE rather than at the submission: a bad name should cost nothing, not six sections of checks.
+EXP=${EXP:-main1}
+case "$EXP" in
+  *[!A-Za-z0-9_-]*) die "EXP=$EXP: an experiment name becomes a directory, so letters, digits,
+   underscores and hyphens only -- a slash or a space would scatter records outside the root where
+   nothing would find them." ;;
+esac
+
 say "== 1. where am I =="
 command -v lumi-allocations >/dev/null 2>&1 || die \
   "lumi-allocations is not on PATH, so this is not a LUMI login node. Paste this on uan01."
@@ -205,7 +214,13 @@ CORPUS="$SCRATCH_DIR/data/grn500"
 # third status-through-a-pipe fault in this script. `find` failing means the directory is absent,
 # which `wc -l` already reports as 0, so the fallback was never reachable for the case it was
 # written for. Trailing `|| true` keeps a `find` permission warning from ending the script.
-have=$(find "$CORPUS" -name '*.npz' 2>/dev/null | wc -l)
+# The `|| true` this comment has always claimed WAS NOT IN THE CODE. Under `set -o pipefail` an
+# absent directory makes `find` exit 1, the pipeline inherits it, the assignment fails and `set -e`
+# kills the script **immediately after printing this section's header and before anything explains
+# why** -- which also makes the helpful refusal below, the one that tells you to copy the corpus,
+# unreachable in the exact case it was written for. Verified: the bare form exits 1 on a missing
+# directory, the form below reports 0.
+have=$(find "$CORPUS" -name '*.npz' 2>/dev/null | wc -l || true)
 [ -n "$have" ] || have=0
 if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
   say "   corpus already present ($have shards of $CORPUS_FILES_EXPECTED expected)"
@@ -280,19 +295,25 @@ say "== 7. the world-model training =="
 # arms are scored under, so it is the right thing to spend the allocation on tonight while that
 # question is settled. Our five variants share one world model; each baseline trains its own.
 METHODS="world_model pldm sigreg_wm hwm latdiff"
+# The experiment name, overridable because a SECOND set cannot share the first's. A record's path
+# is `<root>/<experiment>/<task>/<method>/seed_<n>.json` (`latentflow/utils/results.py`), so
+# resubmitting at the same name writes the files the running jobs are still writing, and a reader
+# can pick up a half-written record with nothing to flag it. Submitting a curve-carrying set beside
+# a running one is exactly the case this exists for:
+#     EXP=main1_curves bash slurm/lumi_launch.sh
 # No dependency: the corpus is never built by this script (D-51), so by the time training is
 # submitted the data is already on disk and there is nothing to wait for.
 DEP=""
 JOBS=""
 for m in $METHODS; do
-  if [ "$DRY_RUN" -eq 1 ]; then say "   (dry run) would submit phase-1 sweep for $m"; continue; fi
-  out=$(PHASE1=1 SBATCH_EXTRA="$DEP" slurm/submit.sh --cluster lumi tune main1 grn500 "$m" 2>&1) || {
+  if [ "$DRY_RUN" -eq 1 ]; then say "   (dry run) would submit phase-1 sweep for $m at experiment $EXP"; continue; fi
+  out=$(PHASE1=1 SBATCH_EXTRA="$DEP" slurm/submit.sh --cluster lumi tune "$EXP" grn500 "$m" 2>&1) || {
     printf '%s\n' "$out" | mask >&2; say "   $m would not submit; continuing with the rest"; continue; }
   jid=$(printf '%s\n' "$out" | grep -oE 'Submitted batch job [0-9]+' | grep -oE '[0-9]+$' | tail -1)
   [ -n "$jid" ] && { JOBS="$JOBS $jid"; say "   $m -> job $jid"; } || say "   $m submitted, no id parsed"
 done
 
 say "== done =="
-say "world-model training:${JOBS:- none}"
+say "world-model training at experiment $EXP:${JOBS:- none}"
 say "watch with:  squeue --me"
 say "nothing above carries the project id or the username; paste it as it stands"
