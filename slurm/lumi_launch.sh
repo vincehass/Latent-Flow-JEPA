@@ -8,7 +8,13 @@
 # fails, and prints job ids when it does not. It asks nothing interactively.
 #
 #   bash slurm/lumi_launch.sh            # check, prepare, submit
-#   bash slurm/lumi_launch.sh --dry-run  # check and prepare, submit nothing
+#   bash slurm/lumi_launch.sh --dry-run     # check and prepare, submit nothing
+#   bash slurm/lumi_launch.sh --shard-check # ask whether the corpus here is the prepared one
+#
+# It never GENERATES the corpus: D-51 rules that this cluster consumes prepared data and never
+# prepares it, because SERGIO here reproduces the simulated arrays only to ~5 ULP and the
+# protocol's comparison is paired across seeds. The corpus is copied; --shard-check says whether
+# what is on disk is the copy.
 #
 # NOTHING IT PRINTS CARRIES THE PROJECT ID OR THE USERNAME. Both are masked on the way out
 # (project_XXXX, USER), because its output is meant to be pasted back into a public thread and
@@ -18,7 +24,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DRY_RUN=0
-[ "${1:-}" = "--dry-run" ] && DRY_RUN=1
+SHARD_CHECK=0
+for _a in "$@"; do
+  case "$_a" in
+    --dry-run) DRY_RUN=1 ;;
+    --shard-check) SHARD_CHECK=1 ;;
+    *) printf 'unknown argument: %s\n' "$_a" >&2; exit 2 ;;
+  esac
+done
 
 MIN_GPU_HOURS=${MIN_GPU_HOURS:-400}   # the campaign's own estimate is ~141; this is headroom
 CORPUS_FILES_EXPECTED=${CORPUS_FILES_EXPECTED:-240}
@@ -183,81 +196,80 @@ else
 fi
 
 say "== 6. the GRN-500 corpus =="
-# Rebuilt here rather than copied from the other cluster. Generation is deterministic and gated by
-# the nine-field graph-identity check, which passed on all ten seeds, so a rebuild is provably the
-# same environment -- and a rebuild needs no credential of the requester's on two systems, which a
-# transfer did. That was the only step of this sequence that could not be folded into one command.
+# Copied here, never rebuilt: D-51, and see the refusal below for why. An earlier version of this
+# comment said a rebuild here is "provably the same environment" because the nine-field identity
+# check passed on all ten seeds -- true of the machine that ran the check, and false of this one.
 CORPUS="$SCRATCH_DIR/data/grn500"
-have=$(find "$CORPUS" -name '*.npz' 2>/dev/null | wc -l || echo 0)
-CORPUS_JOB=""
+# `|| echo 0` would fire ON TOP OF `wc -l`'s own `0` under `pipefail`, making `have` the two lines
+# "0\n0" and the comparison below print "integer expression expected" (VERIFY report 166) -- the
+# third status-through-a-pipe fault in this script. `find` failing means the directory is absent,
+# which `wc -l` already reports as 0, so the fallback was never reachable for the case it was
+# written for. Trailing `|| true` keeps a `find` permission warning from ending the script.
+have=$(find "$CORPUS" -name '*.npz' 2>/dev/null | wc -l)
+[ -n "$have" ] || have=0
 if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
   say "   corpus already present ($have shards of $CORPUS_FILES_EXPECTED expected)"
-  # A COUNT IS NOT A VERIFICATION. The first run of this script skipped generation on `264 >= 240`
-  # and submitted five trainings against a corpus nothing had gated on this machine -- a check that
-  # passes for the wrong reason, the same shape as reading GPU hours off the storage column. The
-  # identity gate is the instrument that settles it (`scripts/check_graph_identity.py`, instruction
-  # 102 section 0: nine fields rebuilt from each seed, of which five discriminate), it costs about a
-  # minute a seed against the GPU-days it qualifies, and it is explicitly the check meant to run on
-  # a new machine before any data is trusted there. A marker keeps it to once per corpus.
-  GATE_MARKER="$CORPUS/.identity_gate_passed"
-  if [ -f "$GATE_MARKER" ]; then
-    say "   identity gate already passed here; not re-running"
-  elif [ "$DRY_RUN" -eq 1 ]; then
-    say "   (dry run: not running the identity gate)"
-  else
-    say "   running the identity gate over all ten seeds (about nine minutes)"
-    # `bash -c` with the paths expanded INSIDE the container, and `set -eu`, exactly as
-    # submit.sh's lf_python and every *.sbatch here do it. An earlier version used `bash -lc` with
-    # $VENV and $PWD expanded outside: the activation did not take, python was one without numpy,
-    # and the gate would have failed for the interpreter while reporting a corpus problem. A
-    # working invocation existed three files away and I hand-wrote a new one.
-    if { if singularity exec "$LUMI_SIF" bash -c '
-           set -eu
-           source "$VENV/bin/activate"
-           export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
-           exec python scripts/check_graph_identity.py --all-seeds' 2>&1
-         then printf '__gate:0\n'; else printf '__gate:%s\n' "$?"; fi; } | mask |
-       { st=1
-         while IFS= read -r line; do
-           case "$line" in __gate:*) st="${line#__gate:}" ;; *) printf '   %s\n' "$line" ;; esac
-         done
-         [ "$st" -eq 0 ]; }
-    then
-      : > "$GATE_MARKER"
-      say "   identity gate PASSED on all ten seeds"
-    else
-      die "the identity gate FAILED on this corpus (masked output above). Nothing was submitted.
-   Read a mismatch by WHICH fields differ: four of the nine are free and only five discriminate.
-   Do not train on it -- regenerate, or take it to the thread."
-    fi
+  # NO IDENTITY GATE HERE, AND THAT IS THE RULING RATHER THAN AN OMISSION. An earlier version of
+  # this script ran `check_graph_identity.py` on the login node because a file count is not a
+  # verification -- true, but the gate it reached for CANNOT PASS ON LUMI. D-50 and D-51 (ESC-012,
+  # 14 Dec): SERGIO here reproduces every structural array bit for bit and its SIMULATED output
+  # only to ~5 ULP, 4.441e-15 in `steady_state` and 4.877e-13 in the pool, so `steady_state_sha256`,
+  # `pool_sha256` and `x_star_sha256` differ on this cluster by construction. The ruling is "Fir
+  # prepares, LUMI consumes". Run on LUMI the gate fails correct work and blocks the campaign,
+  # which is worse than the count it replaced. The guard that DOES hold here is
+  # `--require-graph-cache`, already passed by every lumi_*.sbatch, which makes a cache miss fatal
+  # rather than letting a job quietly build a graph of its own.
+  #
+  # So what this script can honestly say about a corpus it did not build is: how many shards there
+  # are, and that it is not vouching for them.
+  if [ "$SHARD_CHECK" -eq 1 ]; then
+    # Reads the bytes already on disk and never integrates anything, so this cluster's own
+    # arithmetic never enters -- which is the whole reason it can answer here where
+    # `check_graph_identity.py` cannot. Shard 0 of seed 0 only; see scripts/shard_digest.py.
+    { if singularity exec "$LUMI_SIF" bash -c '
+        set -eu
+        source "$VENV/bin/activate"
+        export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+        exec python scripts/shard_digest.py --shard "$1"' _ "$CORPUS/seed_0/shard_0.npz" 2>&1
+      then printf '__status:0\n'; else printf '__status:%s\n' "$?"; fi; } \
+      | mask | { status=0
+                 while IFS= read -r line; do
+                   case "$line" in __status:*) status="${line#__status:}" ;;
+                                   *) printf '%s\n' "$line" ;; esac
+                 done
+                 [ "$status" -eq 0 ] || die "the shard does not match the preparing machine (status
+   $status); the lines above say which fields moved. Nothing was submitted."; }
+    say "   shard 0 matches the preparing machine; submitting nothing else in this mode"
+    exit 0
   fi
+  say "   NOT verified by this script: shard count only, and a count is not a verification."
+  say "   Run with --shard-check to compare the bytes on disk against the preparing machine."
+  say "   A rebuild-based identity check cannot pass on this cluster (D-50/D-51), so provenance"
+  say "   is a question for the thread, not for this script. --require-graph-cache guards the run."
 else
-  say "   corpus incomplete ($have of $CORPUS_FILES_EXPECTED shards); submitting generation"
-  if [ "$DRY_RUN" -eq 0 ]; then
-    # `--cluster lumi` is NOT optional and must come first: submit.sh defaults to fir, so without
-    # it this dies with "fir.env.local is missing or unfilled" on a machine that has no Fir
-    # account -- and only on the branch where the corpus is ABSENT, which no run had taken. The
-    # sibling call below always carried it. Two faults in one `if`, one per branch, and the first
-    # real run took the other one. (VERIFY report 165.)
-    out=$(slurm/submit.sh --cluster lumi cpu "python scripts/gen_grn_data.py --graph-seed" 0-9 2>&1) || {
-      printf '%s\n' "$out" | mask >&2; die "corpus generation would not submit"; }
-    CORPUS_JOB=$(printf '%s\n' "$out" | grep -oE 'Submitted batch job [0-9]+' | grep -oE '[0-9]+$' | tail -1)
-    [ -n "$CORPUS_JOB" ] || { printf '%s\n' "$out" | mask >&2; die "no job id from generation"; }
-    say "   generation job $CORPUS_JOB"
-    # The gate above runs on the login node for a corpus that already exists. A corpus this script
-    # GENERATES cannot be gated there, because it does not exist yet -- and chaining training
-    # straight off generation would train on a freshly built corpus that nothing had checked, on a
-    # new machine, which is the single case instruction 102 section 0 wrote the gate for. So the
-    # gate goes in as a job between the two, and training waits on the GATE rather than on
-    # generation: `afterok` means a failed gate leaves the training queued-and-cancelled rather
-    # than running. (VERIFY report 165.)
-    out=$(SBATCH_EXTRA="--dependency=afterok:$CORPUS_JOB" slurm/submit.sh --cluster lumi cpu1 \
-            "python scripts/check_graph_identity.py --all-seeds" 2>&1) || {
-      printf '%s\n' "$out" | mask >&2; die "the identity gate would not submit"; }
-    GATE_JOB=$(printf '%s\n' "$out" | grep -oE 'Submitted batch job [0-9]+' | grep -oE '[0-9]+$' | tail -1)
-    [ -n "$GATE_JOB" ] || { printf '%s\n' "$out" | mask >&2; die "no job id from the identity gate"; }
-    say "   identity gate job $GATE_JOB, after generation; training waits on the GATE"
-  fi
+  # LUMI MAY NOT PREPARE THIS CORPUS, AND THAT IS A STANDING DECISION, NOT A PREFERENCE.
+  # D-51 (ESC-012, 14 Dec): "Fir prepares, LUMI consumes". Every GRN-500 graph, start-state pool
+  # and dataset is generated on the preparing cluster and LUMI reads them from the copied cache,
+  # because SERGIO here reproduces the SIMULATED arrays only to ~5 ULP -- and the protocol's
+  # comparison is PAIRED across seeds, so a seed whose pool was built here is a different problem
+  # instance rather than a slightly noisier measurement of the same one. D-51 allows a
+  # LUMI-prepared array only as a >24 h continuity fallback, within 1e-9 relative of a reference,
+  # and each use recorded as a DEVIATIONS entry.
+  #
+  # An earlier version of this script SUBMITTED generation here, and it was presented as the clever
+  # move that removed the need to copy the corpus from the cluster it was regenerated on. It was
+  # wrong: it would have produced a corpus that is numerically not the one the committed seeds are
+  # paired against, and nothing downstream would have shown it -- the numbers would simply have
+  # been slightly different, in cells with nothing to attribute the difference to.
+  #
+  # So this stops. The corpus is copied, and the copy is the one step of this sequence that
+  # genuinely needs a credential on two systems; there is no version of it this script can do.
+  die "no GRN-500 corpus here ($have shards, $CORPUS_FILES_EXPECTED expected), and this script
+   will NOT generate one: D-51 rules that LUMI consumes prepared data and never prepares it,
+   because SERGIO's simulated arrays differ here by ~5 ULP and the protocol's comparison is paired.
+   Copy the gated corpus from the cluster it was regenerated on into
+     \$SCRATCH_DIR/data/grn500
+   and run this again. Generating it here would silently produce a different problem instance."
 fi
 
 say "== 7. the world-model training =="
@@ -265,10 +277,9 @@ say "== 7. the world-model training =="
 # arms are scored under, so it is the right thing to spend the allocation on tonight while that
 # question is settled. Our five variants share one world model; each baseline trains its own.
 METHODS="world_model pldm sigreg_wm hwm latdiff"
+# No dependency: the corpus is never built by this script (D-51), so by the time training is
+# submitted the data is already on disk and there is nothing to wait for.
 DEP=""
-# On the gate where there is one, so a corpus that fails its identity check never reaches a GPU.
-[ -n "${GATE_JOB:-}" ] && DEP="--dependency=afterok:$GATE_JOB"
-[ -z "${GATE_JOB:-}" ] && [ -n "$CORPUS_JOB" ] && DEP="--dependency=afterok:$CORPUS_JOB"
 JOBS=""
 for m in $METHODS; do
   if [ "$DRY_RUN" -eq 1 ]; then say "   (dry run) would submit phase-1 sweep for $m"; continue; fi
@@ -279,7 +290,6 @@ for m in $METHODS; do
 done
 
 say "== done =="
-[ -n "$CORPUS_JOB" ] && say "corpus generation: $CORPUS_JOB"
 say "world-model training:${JOBS:- none}"
 say "watch with:  squeue --me"
 say "nothing above carries the project id or the username; paste it as it stands"

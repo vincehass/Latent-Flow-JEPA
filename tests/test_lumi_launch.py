@@ -10,6 +10,7 @@ function and forgets to use it.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -203,57 +204,98 @@ def test_a_failing_venv_build_is_reported_and_not_swallowed(stubbed_path: str) -
     assert "venv build failed" in out, f"the failure was not reported:\n{out}"
 
 
-def test_the_container_is_invoked_the_way_every_working_lumi_job_invokes_it() -> None:
-    """No `bash -lc`, and the venv paths expanded inside the container, not outside.
+def test_every_container_call_carries_set_eu_in_its_own_body() -> None:
+    """Per call, not a file-wide count.
 
-    This is a textual check and deliberately so: the `singularity` stub the tests above use
-    ignores its arguments, so every behavioural test here passed both before and after the
-    invocation was wrong -- the fault reached LUMI and failed there with `ModuleNotFoundError:
-    No module named 'numpy'`, because a login shell with $VENV expanded outside did not activate
-    the environment and Python came from somewhere without it. `slurm/submit.sh`'s `lf_python`
-    and every `slurm/lumi_*.sbatch` use `bash -c` with a single-quoted body and `set -eu`; a
-    working invocation existed three files away and a new one was hand-written instead.
+    The first version asserted `text.count("set -eu") >= n_calls`, which passes with the fault
+    fully reinstated: line 17's `set -euo pipefail` and the comment *explaining* this fault both
+    match, giving two units of slack, so deleting both real ones still passed (VERIFY report 166).
+    A count over a file cannot test a property of each call -- and the comment documenting the fix
+    was holding up the count, which is the "what is searched for must not be what is being hidden"
+    rule applied to a count. This parses each invocation's own body instead.
     """
     text = SCRIPT.read_text()
-    # Match the INVOCATION, not any mention: the comment in the script explaining this fault names
-    # the broken form, and a bare substring check fails on the script's own prose -- the same rule
-    # as "what is searched for must not be what is being hidden", one level up. First written that
-    # way, and it reddened on the fixed file.
-    bad = [ln for ln in text.splitlines() if "singularity exec" in ln and "bash -lc" in ln]
-    assert not bad, (
-        "a login shell re-initialises the environment; use `bash -c` as submit.sh does: " + str(bad))
-    # Every singularity call must carry set -eu, so a failed `source` stops instead of running
-    # python from outside the venv -- which is precisely how the failure presented.
-    calls = text.count('singularity exec "$LUMI_SIF"')
-    assert calls >= 2, f"expected the venv build and the identity gate, found {calls}"
-    assert text.count("set -eu") >= calls, (
-        f"{calls} singularity calls but only {text.count('set -eu')} `set -eu`: a failed source "
-        "would fall through to an interpreter outside the venv")
-    # And the body must be single-quoted, so $VENV and $PWD are the container's own.
-    assert 'source "$VENV/bin/activate"' in text, (
-        "expand $VENV inside the container, as the sbatch templates do")
+    bodies = re.findall(r"singularity exec \"\$LUMI_SIF\" bash -c '(.*?)'", text, re.S)
+    assert bodies, "no container invocation found at all"
+    for body in bodies:
+        assert "set -eu" in body, f"a container call has no `set -eu` in its own body:\n{body}"
+        assert 'source "$VENV/bin/activate"' in body, (
+            f"expand $VENV inside the container, as the sbatch templates do:\n{body}")
+
+
+def test_no_login_shell_is_used_to_enter_the_container() -> None:
+    """Match the INVOCATION, not any mention.
+
+    The script's comment explaining this fault names the broken form, so a bare substring check
+    reddens on the fixed file -- it did, the first time it was written.
+    """
+    bad = [ln for ln in SCRIPT.read_text().splitlines()
+           if "singularity exec" in ln and "bash -lc" in ln]
+    assert not bad, f"a login shell re-initialises the environment; use `bash -c`: {bad}"
 
 
 def test_every_submission_names_the_cluster() -> None:
-    """`slurm/submit.sh` defaults to fir, so a call without `--cluster lumi` dies on LUMI.
-
-    Textual, and for a specific reason: the faulty call sat on the corpus-ABSENT branch, and a
-    behavioural test of that branch would run section 7, which invokes `submit.sh tune`, which
-    runs `git pull --ff-only` against this working tree. The cheap check is the safe one here.
-    """
+    """`slurm/submit.sh` defaults to fir, so a call without `--cluster lumi` dies on LUMI."""
     bad = [ln.strip() for ln in SCRIPT.read_text().splitlines()
-           if "slurm/submit.sh" in ln and "--cluster lumi" not in ln and not ln.strip().startswith("#")]
+           if "slurm/submit.sh" in ln and "--cluster lumi" not in ln
+           and not ln.strip().startswith("#")]
     assert not bad, f"submit.sh defaults to fir; these calls do not name the cluster: {bad}"
 
 
-def test_training_waits_on_the_identity_gate_and_not_on_generation() -> None:
-    """A corpus this script builds must be gated before a GPU sees it.
+def test_it_refuses_to_prepare_the_corpus_on_lumi() -> None:
+    """D-51: "Fir prepares, LUMI consumes" -- and this script once generated here.
 
-    The login-node gate only guards a corpus that already exists. On the branch that GENERATES
-    one -- a rebuild on a new machine, which is the single case instruction 102 section 0 wrote
-    the gate for -- training was chained straight off generation with no gate anywhere.
+    SERGIO on LUMI reproduces the SIMULATED arrays only to ~5 ULP, and the protocol's comparison is
+    paired across seeds, so a corpus prepared here is a different problem instance rather than a
+    noisier measurement of the same one -- and nothing downstream would show it. An earlier version
+    submitted `gen_grn_data.py` here and presented that as the way to avoid copying the corpus.
     """
     text = SCRIPT.read_text()
-    assert "afterok:$GATE_JOB" in text, "training must depend on the gate job where there is one"
-    assert 'slurm/submit.sh --cluster lumi cpu1' in text and "check_graph_identity" in text, (
-        "the generation branch must submit the identity gate as a job between generation and training")
+    submits = [ln for ln in text.splitlines()
+               if "gen_grn_data" in ln and not ln.strip().startswith("#")]
+    assert not submits, f"this script must never generate the corpus on LUMI (D-51): {submits}"
+    assert "D-51" in text, "the refusal must cite the decision it rests on"
+
+
+def test_it_does_not_run_an_identity_gate_that_cannot_pass_here() -> None:
+    """The gate fails correct work on LUMI, which is worse than the count it replaced.
+
+    `check_graph_identity.py` rebuilds each graph and compares nine fields; on LUMI the three
+    simulated ones differ by construction (D-50/D-51, ESC-012), so the gate can never pass. Run as
+    a blocking check it would stop every campaign. Measured on the real cluster: seed 0 gave OK on
+    all six structural fields and DIFF on `steady_state_sha256`, `pool_sha256` and `x_star_sha256`.
+    """
+    live = [ln for ln in SCRIPT.read_text().splitlines()
+            if "check_graph_identity" in ln and not ln.strip().startswith("#")]
+    assert not live, f"this gate cannot pass on LUMI; do not run it here: {live}"
+
+
+def test_an_absent_corpus_does_not_break_the_count() -> None:
+    """`|| echo 0` fired on top of `wc -l`'s own zero under `pipefail` (VERIFY report 166).
+
+    `have` became the two lines "0\\n0" and the `-ge` below printed `integer expression expected`.
+    The fallback was never reachable for the case it was written for: `find` failing on a missing
+    directory is exactly what `wc -l` already reports as 0. Third status-through-a-pipe fault here.
+    """
+    text = SCRIPT.read_text()
+    assert "| wc -l || echo 0" not in text, "`|| echo 0` fires on top of wc -l's own zero"
+    assert '[ -n "$have" ] || have=0' in text, "guard the empty case without a second zero"
+
+
+def test_shard_check_is_a_question_and_not_a_launch() -> None:
+    """--shard-check must answer and exit, never fall through into submitting work."""
+    text = SCRIPT.read_text()
+    block = text[text.index('if [ "$SHARD_CHECK" -eq 1 ]'):]
+    block = block[:block.index("\n  fi\n")]
+    assert "exit 0" in block, "--shard-check must exit rather than continue to submission"
+    assert "shard_digest.py" in block, "it must run the byte-level check, not rebuild anything"
+    assert "| mask" in block, "its output is pasted back, so it goes through the mask like the rest"
+
+
+def test_an_unknown_flag_is_refused_rather_than_ignored() -> None:
+    """`[ "${1:-}" = "--dry-run" ]` silently ignored a typo, so `--dry-runn` SUBMITTED."""
+    # No stubs needed: the refusal happens at argument parsing, before any external command runs,
+    # which is itself the property worth having -- a typo costs nothing and reaches nothing.
+    r = subprocess.run(["bash", str(SCRIPT), "--dry-runn"], capture_output=True, text=True)
+    assert r.returncode == 2, f"a typo must not submit; got {r.returncode}"
+    assert "unknown argument" in r.stderr
