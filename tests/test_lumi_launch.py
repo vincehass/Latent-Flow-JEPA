@@ -410,3 +410,41 @@ def test_an_absent_corpus_reaches_the_refusal_instead_of_dying_silently(stubbed_
         "the script stopped at section 6 without saying why; the refusal naming the corpus is the "
         f"whole point of that section:\n{out}")
     assert "0 shards" in out, f"the count did not survive an absent directory:\n{out}"
+
+
+def test_records_a_run_wrote_block_a_resubmit_and_committed_ones_do_not(stubbed_path: str,
+                                                                       tmp_path: Path) -> None:
+    """VERIFY report 169's residual: the dangerous name is a VALID one already in use.
+
+    The guard cannot key on "the directory holds records", which was its first form: `results/main1`
+    is COMMITTED, so it exists in every clone and that version fired always, making the documented
+    default unusable. It broke seven tests in this file, which is how it was caught. The signal that
+    separates the cases is whether a RUN wrote the records or git did -- a campaign superseding its
+    own committed records is normal; overwriting what a running job wrote minutes ago is the hazard.
+
+    Both limbs in one test, because either alone passes on a guard that is simply always off or
+    always on.
+    """
+    exp = "guardtest_9fa3"
+    live = REPO / "results" / exp / "GRN-500" / "world_model"
+    live.mkdir(parents=True, exist_ok=True)
+    record = live / "seed_0.json"
+    try:
+        # limb 1: nothing a run wrote -> accepted
+        r = _run_with(stubbed_path, EXP=exp)
+        assert "a RUN wrote" not in (r.stdout + r.stderr), "an empty experiment was refused"
+        # limb 2: a record git has not got -> refused, and the way out is shown
+        record.write_text("{}")
+        r = _run_with(stubbed_path, EXP=exp)
+        out = r.stdout + r.stderr
+        assert r.returncode != 0, f"a live record did not stop the submission:\n{out}"
+        assert "a RUN wrote" in out, out
+        assert f"EXP={exp}_curves" in out, "the refusal does not show the way out of it"
+        # limb 3: a deliberate continuation is still possible
+        r = _run_with(stubbed_path, EXP=exp, EXP_APPEND="1")
+        assert "a RUN wrote" not in (r.stdout + r.stderr), "EXP_APPEND=1 did not let it proceed"
+    finally:
+        record.unlink(missing_ok=True)
+        for d in (live, live.parent, live.parent.parent):
+            if d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
