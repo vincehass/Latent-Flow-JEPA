@@ -24,6 +24,13 @@ MIN_GPU_HOURS=${MIN_GPU_HOURS:-400}   # the campaign's own estimate is ~141; thi
 CORPUS_FILES_EXPECTED=${CORPUS_FILES_EXPECTED:-240}
 
 _user="${USER:-$(id -un)}"
+# An empty _user would make the mask `s/\b\b/USER/g`, which inserts USER at every word boundary
+# and still leaves the name in the output -- a mask that reports success while masking nothing.
+# Refused rather than degraded, because everything below promises the output is safe to paste.
+if [ -z "$_user" ]; then
+  printf 'STOPPED: could not determine the username, so the output cannot be masked.\n' >&2
+  exit 1
+fi
 mask() { sed -E -e 's/project_[0-9]+/project_XXXX/g' -e "s/\\b${_user}\\b/USER/g"; }
 say()  { printf '%s\n' "$*" | mask; }
 die()  { printf 'STOPPED: %s\n' "$*" | mask >&2; exit 1; }
@@ -97,6 +104,7 @@ if [ ! -f slurm/lumi.env.local ]; then
   printf 'export LUMI_PROJECT=%s\n' "$LUMI_PROJECT" > slurm/lumi.env.local
   chmod 600 slurm/lumi.env.local
   say "   wrote slurm/lumi.env.local (git-ignored, 0600); everything else derives from it"
+  [ "$DRY_RUN" -eq 1 ] && say "   (--dry-run writes this file: it is a credential, not a submission)"
 fi
 git check-ignore -q slurm/lumi.env.local || die \
   "slurm/lumi.env.local is NOT git-ignored in this checkout. Refusing to go on: the next commit
@@ -139,14 +147,35 @@ say "== 5. the venv =="
 if [ ! -x "$VENV/bin/python" ]; then
   say "   no venv at \$VENV; building it inside the pinned container"
   if [ "$DRY_RUN" -eq 0 ]; then
-    module load Local-LAIF lumi-aif-singularity-bindings
-    singularity exec "$LUMI_SIF" bash -lc "
+    # BOTH of these are piped through mask. They were the only commands here whose output went
+    # straight to the terminal, and $VENV and $PROJECT_DIR both carry the project id and the
+    # username (slurm/lumi.env:36), so a failing pip printed both -- directly above a closing line
+    # telling the reader nothing printed carries either and to paste it as it stands. A false
+    # assurance pointing at a hazard invites the move it exists to prevent. Found by VERIFY
+    # (report 164); every test avoided this branch, which is why the masking tests passed over it.
+    #
+    # The exit status is read from PIPESTATUS, not from the pipeline: with mask last, a plain
+    # `|| die` can see sed's status instead of the command's and let a failed build pass for a
+    # success. ${PIPESTATUS[0]} is captured immediately, because the next command overwrites it.
+    { module load Local-LAIF lumi-aif-singularity-bindings 2>&1 || true; } | mask
+    # `if cmd` rather than `cmd; printf $?`: under `set -e` a failing command aborts the brace
+    # group BEFORE the status line is written, so the status never reaches the reader and the
+    # failure message never prints -- the script exited 1 from pipefail alone, with the plumbing
+    # below dead code. Caught by re-running the same stub after the masking fix.
+    { if singularity exec "$LUMI_SIF" bash -lc "
       python -m venv --system-site-packages '$VENV' &&
       source '$VENV/bin/activate' &&
-      pip install -q -e '$PROJECT_DIR'" || die "venv build failed"
+      pip install -q -e '$PROJECT_DIR'" 2>&1
+      then printf '__status:0\n'; else printf '__status:%s\n' "$?"; fi; } \
+      | mask | { status=0
+                 while IFS= read -r line; do
+                   case "$line" in __status:*) status="${line#__status:}" ;;
+                                   *) printf '%s\n' "$line" ;; esac
+                 done
+                 [ "$status" -eq 0 ] || die "venv build failed (status $status); output above is masked"; }
     say "   venv built"
   else
-    say "   (dry run: not building)"
+    say "   (dry run: not building the venv)"
   fi
 else
   say "   venv present"
@@ -161,7 +190,39 @@ CORPUS="$SCRATCH_DIR/data/grn500"
 have=$(find "$CORPUS" -name '*.npz' 2>/dev/null | wc -l || echo 0)
 CORPUS_JOB=""
 if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
-  say "   corpus already present ($have shards), skipping generation"
+  say "   corpus already present ($have shards of $CORPUS_FILES_EXPECTED expected)"
+  # A COUNT IS NOT A VERIFICATION. The first run of this script skipped generation on `264 >= 240`
+  # and submitted five trainings against a corpus nothing had gated on this machine -- a check that
+  # passes for the wrong reason, the same shape as reading GPU hours off the storage column. The
+  # identity gate is the instrument that settles it (`scripts/check_graph_identity.py`, instruction
+  # 102 section 0: nine fields rebuilt from each seed, of which five discriminate), it costs about a
+  # minute a seed against the GPU-days it qualifies, and it is explicitly the check meant to run on
+  # a new machine before any data is trusted there. A marker keeps it to once per corpus.
+  GATE_MARKER="$CORPUS/.identity_gate_passed"
+  if [ -f "$GATE_MARKER" ]; then
+    say "   identity gate already passed here; not re-running"
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    say "   (dry run: not running the identity gate)"
+  else
+    say "   running the identity gate over all ten seeds (about nine minutes)"
+    if { if singularity exec "$LUMI_SIF" bash -lc "
+           source '$VENV/bin/activate' && PYTHONPATH='$PROJECT_DIR' \
+           python scripts/check_graph_identity.py --all-seeds" 2>&1
+         then printf '__gate:0\n'; else printf '__gate:%s\n' "$?"; fi; } | mask |
+       { st=1
+         while IFS= read -r line; do
+           case "$line" in __gate:*) st="${line#__gate:}" ;; *) printf '   %s\n' "$line" ;; esac
+         done
+         [ "$st" -eq 0 ]; }
+    then
+      : > "$GATE_MARKER"
+      say "   identity gate PASSED on all ten seeds"
+    else
+      die "the identity gate FAILED on this corpus (masked output above). Nothing was submitted.
+   Read a mismatch by WHICH fields differ: four of the nine are free and only five discriminate.
+   Do not train on it -- regenerate, or take it to the thread."
+    fi
+  fi
 else
   say "   corpus incomplete ($have of $CORPUS_FILES_EXPECTED shards); submitting generation"
   if [ "$DRY_RUN" -eq 0 ]; then

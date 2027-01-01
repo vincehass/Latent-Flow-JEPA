@@ -148,3 +148,56 @@ def test_the_repository_carries_no_real_project_id() -> None:
     import re
     concrete = [m for m in re.findall(r"project_[0-9]+", text)]
     assert not concrete, f"a concrete project id is committed in the script: {concrete}"
+
+
+# --------------------------------------------------------------------------------------------
+# The branch no test reached. `module load` and `singularity exec` were the only commands whose
+# output bypassed `mask`, and they sit inside `if [ "$DRY_RUN" -eq 0 ]`, which every test above
+# avoids -- so six green masking tests said nothing about the path a first run on LUMI takes.
+# `slurm/lumi.env:36` makes both $VENV and $PROJECT_DIR carry the project id and the username, so a
+# failing pip printed both, directly under the closing line telling the reader nothing printed
+# carries either. Found by VERIFY (report 164) and reproduced here before the fix.
+# --------------------------------------------------------------------------------------------
+
+PROJECT_PATH = f"/project/{FAKE_ID}/{FAKE_USER}/Latent-Flow-JEPA"
+
+
+def _live_env(stubbed_path: str) -> dict:
+    return dict(os.environ, PATH=stubbed_path, USER=FAKE_USER, PROJECT_DIR=PROJECT_PATH,
+                SCRATCH_DIR="/tmp/lfj-test-scratch", FLASH_DIR="/tmp/lfj-test-flash",
+                LUMI_SIF=str(Path(stubbed_path.split(":")[0]) / "module"))
+
+
+def _run_live(stubbed_path: str) -> subprocess.CompletedProcess:
+    env = _live_env(stubbed_path)
+    env.pop("LUMI_PROJECT", None)
+    return subprocess.run(["bash", str(SCRIPT)], cwd=REPO, env=env,
+                          capture_output=True, text=True, timeout=180)
+
+
+def test_a_failing_venv_build_leaks_neither_secret(stubbed_path: str) -> None:
+    d = Path(stubbed_path.split(":")[0])
+    _stub(d, "module", 'echo "module: loading Local-LAIF"')
+    _stub(d, "singularity",
+          f'echo "ERROR: could not create venv at {PROJECT_PATH}/.venv-lumi"\n'
+          f'echo "pip: failed installing {PROJECT_PATH}"\n'
+          "exit 1")
+    r = _run_live(stubbed_path)
+    out = r.stdout + r.stderr
+    assert FAKE_ID not in out, f"the project id leaked from the venv build:\n{out}"
+    assert FAKE_USER not in out, f"the username leaked from the venv build:\n{out}"
+    # Non-vacuous: the container's own lines must still be shown, masked, or this would pass by
+    # printing nothing at all.
+    assert "could not create venv" in out, f"the build's output was swallowed:\n{out}"
+    assert "project_XXXX" in out, f"the build's output was not masked:\n{out}"
+
+
+def test_a_failing_venv_build_is_reported_and_not_swallowed(stubbed_path: str) -> None:
+    """Under `set -e` the status line was never written, so the failure message never printed."""
+    d = Path(stubbed_path.split(":")[0])
+    _stub(d, "module", "true")
+    _stub(d, "singularity", 'echo "pip: boom"\nexit 1')
+    r = _run_live(stubbed_path)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, f"a failed build must not exit 0:\n{out}"
+    assert "venv build failed" in out, f"the failure was not reported:\n{out}"
