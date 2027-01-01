@@ -45,9 +45,17 @@ class WMTrainConfig:
     lr: float = 3e-4
     grad_clip: float = 1.0
     cosine_to_zero: bool = True
-    eval_every: int = 0
+    # Was 0, which is off, and was set in NO shipped config -- so `val_end_point` has never been
+    # written by any run in this corpus and a training curve has never had a validation curve
+    # beside it. A reader looking at a loss curve is looking for the gap between these two.
+    eval_every: int = 500
     eval_batches: int = 20
     log_every: int = 0
+    # How often to take the collapse diagnostics DURING training, in steps; 0 keeps the old
+    # behaviour of taking them once at the end. Collapse over training is a CURVE -- a rank that
+    # ends at 111 tells you nothing about whether it was ever higher -- and a record holding one
+    # point cannot be back-filled afterwards, because the intermediate models are gone.
+    health_every: int = 200
 
     @classmethod
     def from_dict(cls, cfg: dict) -> WMTrainConfig:
@@ -216,7 +224,7 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
     """
     import numpy as np
 
-    from ..eval.metrics import effective_rank, latent_geometry
+    from ..eval.metrics import centered_singular_spectrum, effective_rank, latent_geometry
 
     device = device or next(model.parameters()).device
     was_training = model.training
@@ -263,6 +271,10 @@ def latent_health(model: WorldModel, data: GRNEndPointDataset, batch_size: int =
 
     std = z.std(axis=0)
     return {"effective_rank": effective_rank(z),
+            # The whole shape behind the rank cell, not just its summary. 128 floats and one SVD on
+            # a batch already built -- and the only quantity here that can tell "variation in three
+            # directions" apart from "variation spread evenly", which read alike once exponentiated.
+            "centered_singular_spectrum": centered_singular_spectrum(z),
             # SADL's shared-component diagnostics, on all three latents this function already
             # materialises (2026-12-30). The prefixes mirror the rank names below: no prefix is
             # the rollout, `source_` is `f(o_0)`, `target_` is `sg[f_target(o_T)]`. They are
@@ -344,6 +356,11 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             epoch_order=order, batch_in_epoch=batch_in_epoch, history=history, spec=spec,
             **rng_snapshot(generator)))
 
+    # Recovered from the history on a resume rather than reset to zero, and derived rather than
+    # added to the checkpoint schema: a restarted run that began its epoch count again would put
+    # two different epoch 0s in one curve, which is worse than no epoch axis at all.
+    epoch_index = int(history[-1].get("epoch", 0)) + 1 if history else 0
+
     while step < cfg.steps:
         n_batches = 0
         # One permutation per epoch, drawn HERE rather than inside `iter_batches`, so it can be
@@ -395,6 +412,10 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             loss.backward()
             grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
             logs["step"] = step
+            # The epoch axis, which the loop already tracks and never wrote down. A reader asking
+            # for "loss against epochs" cannot derive it from the step alone without knowing the
+            # batch count, which is not in the record either.
+            logs["epoch"] = epoch_index
             logs["lr"] = float(opt.param_groups[0]["lr"])   # the lr this step actually used
             logs["grad_norm"] = float(grad_norm)
             opt.step()
@@ -406,6 +427,20 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
                                         device, measurement=measurement)
                 logs["val_end_point"] = val["end_point"]
                 logs["val_end_point_relative"] = val["end_point_relative"]
+            if (val_data is not None and cfg.health_every
+                    and step % cfg.health_every == 0):
+                # Prefixed `h_` and kept on the SAME log entry as the losses, so a curve of rank
+                # against a curve of loss needs no join on step. Centred rank travels with the
+                # uncentered one wherever either appears (F-29): uncentered reads about 126 of 128
+                # on pure noise, so alone it is not a collapse measurement.
+                h = latent_health(model, val_data, cfg.batch_size, cfg.eval_batches, device,
+                                  measurement=measurement)
+                for key in ("effective_rank", "centered_effective_rank", "target_effective_rank",
+                            "source_effective_rank", "decoder_r2", "decoder_r2_rollout",
+                            "per_dim_std_min", "per_dim_std_median", "per_dim_std_max",
+                            "mean_cosine"):
+                    if key in h:
+                        logs[f"h_{key}"] = float(h[key])
             history.append(logs)
             if cfg.log_every and step % cfg.log_every == 0:
                 print(f"step {step:6d} total {logs['total']:.5f} "
@@ -414,6 +449,7 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
             batch_in_epoch += 1
             if checkpoint_dir and checkpoint_every and step % checkpoint_every == 0:
                 _save(order, batch_in_epoch)
+        epoch_index += 1
         if n_batches == 0:
             raise ValueError(f"no batches: {len(train_data)} examples, "
                              f"batch_size {cfg.batch_size}")
@@ -448,3 +484,35 @@ def train_world_model(model: WorldModel, train_data: GRNEndPointDataset,
         # origin rather than making it informative.
         out["val_target_var"] = val["target_var"]
     return out
+
+
+def subsample_history(history: list[dict], every: int = 100) -> list[dict]:
+    """The training curve, thinned to something a record can carry.
+
+    `wm_history_tail` holds the LAST FIVE steps and is left exactly as it is, because two readers
+    depend on it: `scripts/i107_rank_fidelity.py:259`, and F-17's rule that the executed budget is
+    read from the last entry rather than from `config.train.steps`, which disagrees with what ran in
+    109 of 209 records. This is a second field beside it, never a replacement.
+
+    Three things are always kept whatever `every` is, and each for its own reason:
+
+    * **the first entry**, because a curve missing its start cannot show a collapse that happened
+      immediately, which is the collapse we have;
+    * **the last entry**, so this field alone still answers what budget ran;
+    * **every entry carrying a health column**, so the rank and decoder curves are never thinned
+      below the rate they were measured at -- taking a diagnostic every 1,000 steps and then
+      dropping four of every five of them would leave a curve whose gaps look like the measurement
+      and are the sampler.
+    """
+    if not history:
+        return []
+    if every <= 0:
+        raise ValueError(f"every must be positive, got {every!r}: a zero or negative stride would "
+                         "silently return an empty curve, which reads exactly like a run that "
+                         "logged nothing")
+    keep, last = [], len(history) - 1
+    for i, entry in enumerate(history):
+        if (i == 0 or i == last or i % every == 0
+                or any(k.startswith("h_") for k in entry)):
+            keep.append(entry)
+    return keep

@@ -1362,7 +1362,16 @@ def main() -> None:
                  # The full per-dimension std vector, so a collapse can be read dimension by
                  # dimension rather than only through its summary.
                  **({"val_per_dim_std": health["per_dim_std"]} if health else {}),
+                 # The centred spectrum behind the rank cell (VERIFY report 168 item 3):
+                 # 128 floats from an SVD on a batch already built. The rank argument has
+                 # run two weeks on a statistic nobody can unpack; this is the vector.
+                 **({"val_centered_singular_spectrum":
+                    health["centered_singular_spectrum"]} if health else {}),
                  "wm_history_tail": wm_out["history"][-5:],
+                 # The curve, beside the tail and never in place of it: the tail is read by
+                 # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
+                 # budget, which `config.train.steps` gets wrong in 109 of 209 records.
+                 "wm_history": subsample_history(wm_out["history"], every=25),
                  # GRN-500 only: the prepared-graph cache. Omitted rather than written as nulls
                  # on a task that has no graph, so a record never carries a cache entry for a
                  # cache it never consulted.
@@ -1604,6 +1613,10 @@ def main() -> None:
                          "set": "validation" if tune_record is not None else "test"},
             "cell": {"action_sigma": float(args.action_sigma), "n_demos": int(args.demos)},
             "wm_history_tail": wm_out["history"][-5:],
+            # The curve, beside the tail and never in place of it: the tail is read by
+            # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
+            # budget, which `config.train.steps` gets wrong in 109 of 209 records.
+            "wm_history": subsample_history(wm_out["history"], every=25),
         }
         if tune_record is not None:
             extra["tune"] = tune_record
@@ -1827,6 +1840,10 @@ def main() -> None:
                                        if args.method == "lf_cem" else None),
                      "counts_decided_by": "D-76 (BUILD), not app:tasks"},
             "wm_history_tail": wm_out["history"][-5:],
+            # The curve, beside the tail and never in place of it: the tail is read by
+            # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
+            # budget, which `config.train.steps` gets wrong in 109 of 209 records.
+            "wm_history": subsample_history(wm_out["history"], every=25),
         }
         if tune_record is not None:
             extra["tune"] = tune_record
@@ -1991,6 +2008,10 @@ def main() -> None:
                      "goal_tolerance": float(mcfg.goal_tolerance),
                      "horizon": int(mcfg.horizon)},
             "wm_history_tail": wm_out["history"][-5:],
+            # The curve, beside the tail and never in place of it: the tail is read by
+            # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
+            # budget, which `config.train.steps` gets wrong in 109 of 209 records.
+            "wm_history": subsample_history(wm_out["history"], every=25),
         }
         if tune_record is not None:
             extra["tune"] = tune_record
@@ -2345,6 +2366,10 @@ def main() -> None:
                         if k not in ("x_T",)},
         "target_plan": target.plan.reshape(-1).tolist(),
         "wm_history_tail": wm_out["history"][-5:],
+        # The curve, beside the tail and never in place of it: the tail is read by
+        # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
+        # budget, which `config.train.steps` gets wrong in 109 of 209 records.
+        "wm_history": subsample_history(wm_out["history"], every=25),
         # M2.2: whether phase 1 was trained by this run or loaded from the shared cache, and the
         # key either way. A reviewer must be able to tell the two apart in the record, and two
         # records that share a world model must show the same key.
