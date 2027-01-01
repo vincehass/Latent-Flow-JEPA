@@ -27,7 +27,7 @@ the oracle.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 
 import numpy as np
@@ -115,6 +115,40 @@ def build_split(data: Norman2019, seed: int, held_out_fraction: float = 1.0) -> 
         target=target[ep_rows], library=library,
         control_mean=data.expression[data.control_mask()].mean(axis=0).astype(np.float64),
         n_cells=tuple(len(rows[c]) for c in conditions))
+
+
+def arm_training_view(data: Norman2019, split: InverseSplit) -> Norman2019:
+    """The dataset an ARM may be trained on: every cell of every condition that is not an episode.
+
+    **An arm must never see an episode's cells, in EITHER half.** The library half of an episode is
+    in `split.library` because the ORACLE is the ceiling by definition -- it is allowed to look up
+    the answer. An arm that reached the ceiling by having been trained on those same cells has not
+    solved the task, it has memorised it, and nothing downstream would show the difference: the leak
+    makes the arm look good rather than broken.
+
+    So this is stricter than "the library half". It drops BOTH halves of every episode and keeps
+    everything else whole -- the controls, the singles, and the duals that the combo split leaves
+    trainable. Those are not any episode's measurement, so halving them would cost the arm data
+    without closing any leak.
+
+    Returns a `Norman2019`, so every existing training path consumes it unchanged and no training
+    code learns about this construction.
+    """
+    held = set(split.episodes)
+    keep = np.array([i for i, p in enumerate(data.perturbations) if tuple(sorted(p)) not in held
+                     or not p], dtype=np.int64)
+    if keep.size == 0:
+        raise ValueError("every cell belongs to an episode, so there is nothing an arm may train "
+                         "on; at held_out_fraction 1.0 with no singles this is expected and the "
+                         "arm is not runnable on that construction")
+    return replace(
+        data,
+        expression=np.ascontiguousarray(data.expression[keep]),
+        perturbations=tuple(data.perturbations[int(i)] for i in keep),
+        provenance={**data.provenance,
+                    "norman_inverse_arm_view": {"seed": int(split.seed),
+                                                "episodes_withheld": len(split.episodes)}},
+    )
 
 
 def distances(a: np.ndarray, b: np.ndarray) -> np.ndarray:
