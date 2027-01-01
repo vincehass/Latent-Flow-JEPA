@@ -38,8 +38,10 @@ digest above**, and from then on by the gate itself. This matters because the HV
 through scanpy's dispersion binning on floats and is the only step in the preprocessing that is
 not an integer reduction or a hash of raw bytes.
 
-**Every condition's cells are split in half, once, by a seeded per-condition draw.** Half A defines
-the target when that condition is the episode; half B defines its entry in the candidate library.
+**Every EPISODE's cells are split in half, once, by a seeded draw.** Half A defines the target,
+half B defines that episode's entry in the candidate library. Nothing else is split: the half-split
+exists only to stop a policy reading the cells that made its own target, and a condition that is
+never a target has no such cells.
 Without this the oracle reads its own answer key, scores an exact zero, and R3's ceiling measures
 nothing. With it, the episode's own pair is *not* free — `true_pair` below is the irreducible
 split-half noise, and it is the real best case.
@@ -65,12 +67,12 @@ bootstrap over the episodes, **lower is better on distance and higher on top-1**
 | policy | achieved L2 to target | top-1 | top-5 | norm. rank |
 |---|---|---|---|---|
 | `true_pair` — split-half noise, the best anything could do | 1.6224 [1.5045, 1.7493] | 1.000 | 1.000 | 0.0000 |
-| **`oracle` — ranked by measured outcome (R3 ceiling)** | **1.5865 [1.4785, 1.7022]** | **0.832** | 0.977 | 0.0025 |
-| `additive` — control + the two singles' effects | 1.8540 [1.7317, 1.9809] | 0.595 | 0.817 | 0.0250 |
+| **`oracle` — ranked by measured outcome (R3 ceiling)** | **1.5782 [1.4714, 1.6928]** | **0.809** | 0.977 | 0.0029 |
+| `additive` — control + the two singles' effects | 1.8237 [1.7022, 1.9490] | 0.656 | 0.832 | 0.0250 |
 | `constant` — one pair for every episode, target never read | 4.2336 [3.9438, 4.5408] | 0.008 | 0.023 | 0.4367 |
-| **`random` — uniform draw (R2 floor)** | **5.2559 [5.0675, 5.4621]** | 0.008 | 0.023 | 0.4392 |
+| **`random` — uniform draw (R2 floor)** | **5.2415 [5.0527, 5.4483]** | 0.008 | 0.023 | 0.4392 |
 
-**The floor-to-ceiling band is 3.67, about sixteen times the ceiling's own interval half-width.**
+**The floor-to-ceiling band is 3.66, about sixteen times the ceiling's own interval half-width.**
 Against GRN-500, where the constant policy matched the oracle to 0.0012 against an interval of
 ±0.005, this task leaves room a method can visibly win or lose in.
 
@@ -80,17 +82,21 @@ on the gene task a fixed list of five genes *was* the answer, and here a fixed p
 than a coin. `constant_loo` — the constant chosen on the other 130 episodes — is **identical** to the
 in-sample one on this dataset, so unlike GRN-500 there is no selection effect to subtract.
 
-**`true_pair` is beaten by the oracle**, 1.6224 against 1.5865, and that is not a bug: with half a
-condition's cells the nearest library entry is sometimes a *different* pair, which is the same fact
-as top-1 being 0.832 rather than 1.000. It is the honest statement of how identifiable a
-perturbation is from an expression profile, and it is the number the ceiling is.
+**`true_pair` is beaten by the oracle**, 1.6224 against 1.5782, and that is not a bug: with half an
+episode's cells the nearest library entry is sometimes a *different* condition, which is the same
+fact as the oracle's top-1 being 0.809 rather than 1.000. It is the honest statement of how
+identifiable a perturbation is from an expression profile, and it is the number the ceiling is.
+**It fell from 0.832 when the non-episodes stopped being halved**: whole-cell entries are less
+noisy and therefore stronger competitors to the true pair, which lowers the ceiling and raises the
+bar at the same time. Both moves are in the right direction for a reader and the wrong one for us,
+which is the reason to trust them.
 
 ## 3. The catch, and it is the finding: the bar is the additive baseline
 
 **Adding the two singles' measured effects — no world model, no dynamics, no dual measurement ever
-read — takes 94 % of the oracle's gain over the floor, and picks the true pair 52.7 % of the time out
-of all 5,460 pairs** (top-5 0.695, top-20 0.771, normalised rank 0.0135 against 0.5 for chance; its
-first choice is a pair somebody actually ran in 82 of 131 episodes).
+read — takes 94 % of the oracle's gain over the floor, and picks the true pair 51.9 % of the time out
+of all 5,460 pairs** (top-5 0.687, top-20 0.786, normalised rank 0.0143 against 0.5 for chance; its
+first choice is a pair somebody actually ran in 78 of 131 episodes).
 
 This is the inverse twin of PerturBench's own conclusion on this dataset — most dual effects are
 close to linear, Latent Additive reaches cosine 0.79 while **GEARS scores 0.44 and Biolord 0.41, both
@@ -101,10 +107,15 @@ reporting under R7, not a reason to avoid the experiment."* It now has a number.
 **So no arm may be reported against the floor.** The floor is cleared by arithmetic over single
 perturbations. The only room on this task is
 
-> **ceiling minus additive, top-1, paired over the 131 episodes: +0.2366, 95 % CI [+0.1374, +0.3359].**
+> **ceiling minus additive, top-1, paired over the 131 episodes: +0.1527, 95 % CI [+0.0534, +0.2519];
+> on the primary combo split, +0.1304, 95 % CI [+0.0109, +0.2500].**
 
-The interval excludes zero, so the band is real, and it is roughly four standard errors wide. It is
-also all there is.
+The interval excludes zero on both, so the band is real — **but on the primary construction its lower
+bound is 0.011, which all but touches zero.** Read that plainly: an arm has to land close to the
+ceiling to be distinguishable from arithmetic over single perturbations at all, and **outcome 2 below
+is now the likely one**. It is still worth running, because a task where the honest answer is *a
+learned world model adds nothing measurable over additivity* is a result this project can publish and
+has not yet been able to state about anything. It is not worth running as a search for a win.
 
 ## 4. The pass rule, written before any arm is trained (R6, D-89)
 
@@ -121,13 +132,12 @@ episode, 95 % percentile bootstrap of the paired difference.
 baseline in Part B's set is built for and which is not the protocol the literature reports. Part B
 already adopts the combo split; this makes the controls agree with it. **Both columns are kept
 (R7)** and the 131-episode record stays on main beside the 92-episode one as a second method
-rather than a second write to one path. They say the same thing, which is the reassurance worth
-having:
+rather than a second write to one path:
 
 | construction | episodes | oracle top-1 | additive top-1 | band, paired |
 |---|---|---|---|---|
-| every dual an episode | 131 | 0.832 | 0.595 | **+0.2366 [+0.1374, +0.3359]** |
-| PerturBench combo split (primary) | 92 | 0.826 | 0.576 | **+0.2500 [+0.1304, +0.3587]** |
+| every dual an episode | 131 | 0.809 | 0.656 | **+0.1527 [+0.0534, +0.2519]** |
+| PerturBench combo split (primary) | 92 | 0.761 | 0.630 | **+0.1304 [+0.0109, +0.2500]** |
 
 **An arm never sees an episode's cells, in either half.** The candidate library still carries all
 236 measured conditions, including the episodes' library halves, because the oracle is the ceiling
