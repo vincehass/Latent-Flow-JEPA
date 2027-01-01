@@ -477,12 +477,21 @@ TAB_COLLAPSE = Table(
     label="tab:collapse",
     experiment="main1",
     item="M2.2",
-    caption=("Anti-collapse audit, GRN-500, all nine methods. Latent health after phase 1, on the "
-             "same held-out split the world model is selected on. IQM over seeds 0--9 with a "
-             "95\\% stratified bootstrap CI."),
+    caption=("Anti-collapse audit, GRN-500, all nine methods, after phase 1 on the same held-out "
+             "split the world model is selected on. IQM over seeds 0--9 with a 95\\% stratified "
+             "bootstrap CI. Effective rank carries no direction here and is deliberately not "
+             "emboldened: the statistic normalises its singular values, so it is blind to the "
+             "latent's scale, and isotropic noise of this dimension attains 124 to 128 of a "
+             "possible 128. A high value therefore shows only that the latent is not confined to "
+             "a narrow subspace, and on the two-pusher task the ordering it induces over these "
+             "methods is the reverse of the ordering by decoder $R^2$."),
     default_task="GRN-500",
     columns=(
-        Column("Effective rank", "val_effective_rank", "up", digits=1),
+        # `better="none"` and no arrow, on F-26: an up-arrow here asserts that more rank is better,
+        # which these records refute. Emboldening the largest value would mark the arm that carries
+        # the least recoverable information as the table's winner. The two R^2 columns keep their
+        # direction, where up plainly is better and nothing disputes it.
+        Column("Effective rank", "val_effective_rank", "none", arrow=False, digits=1),
         Column("Decoder $R^2$", "val_decoder_r2", "up"),
         Column("Rollout $R^2$", "val_decoder_r2_rollout", "up"),
     ),

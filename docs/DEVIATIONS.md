@@ -1517,3 +1517,98 @@ choosing a reward after seeing which reward suits the result is `PROTOCOL.md` §
   it adds no arm, changes no pre-registered quantity and moves no measured number — it records one
   array that the evaluation already computes and throws away. If a reading of E-5 makes it his call,
   it is an approval to obtain and not one to assume; nothing in this entry may be read as his.
+
+## DEV-032 — Push-T-2 is planned closed-loop, because our open-loop protocol cannot be solved at all
+
+- **The deviation.** `app:design`'s Push-T-2 evaluation commits to **one 16-step plan executed blind**.
+  Instruction 111 replaces the planner with the one every published pipeline uses: **receding-horizon
+  planning with discrete CEM** — execute 2 sub-actions, observe, replan. **The metric is untouched**
+  (success at radius 0.05) and **the proposals stay blind uniform**, so no demonstration device enters
+  anywhere. Settings are frozen in instruction 111 §3 on the true simulator, before any learned model
+  is scored, and are identical for every method.
+- **Why it is needed, and it is not convenience.** Measured by ORCHESTRATOR on 2026-12-31 in a
+  container that runs the simulator, all with the **true simulator** as the scorer and blind uniform
+  proposals: open-loop random best-of-128 **0.000**, best-of-1000 **0.000**, **open-loop CEM 0.000**
+  at three seeds through `evaluate_pusht2`, receding horizon with a random scorer 0.020, and
+  **receding horizon + CEM 0.650** (0.667 / 0.633). **Replanning is the missing ingredient, not CEM:**
+  we already have CEM in LF-CEM, whose 60 records sit at zero, and open-loop CEM scores zero *with a
+  perfect model*, which clears those 60 records of any model-side fault. The gain is the algorithm and
+  not the budget — the light closed-loop setting spent 6,912 imagined sub-steps an episode against
+  best-of-1000's 16,000.
+- **What changes and what does not.** One harness addition: `evaluate_pusht2`'s
+  `plan_fn(ep) -> (horizon, n_pushers)` contract **cannot express a closed-loop planner**, so a
+  closed-loop entry point is added beside it and the open-loop path is left untouched. **The open-loop
+  column is still produced and still reported for every arm** (RULES R7); dropping it would be choosing
+  the evaluation after seeing the result. D-53(b), D-56 and D-64 are untouched and ranking usefully
+  grants no eligibility.
+- **What it does not repair.** The 130 existing Push-T-2 records keep their zeros, which are now
+  *explained* rather than reinterpreted. **No learned model has been run under this planner**: 0.650 is
+  the perfect-model figure and does not show that ours or any baseline rises above zero.
+- **Supersedes this entry's own first version**, which changed the *proposal distribution* to
+  perturbations of the demonstration plan (floor 0.0217, ceiling 0.380). The planner fix is better on
+  three counts: 65 points of range instead of 36, blind proposals so the "ordering near-expert plans"
+  caveat disappears, and a protocol the published literature uses.
+- **Pass rule.** Fixed in instruction 111 §6 before any model was scored: exceed the floor at **every**
+  seed, paired on episode, intervals reported, no magnitude threshold.
+- Approved by: the requester, 2026-12-31 01:06 UTC, their own words — "look how other pipeline and
+  article has done it and do similar but integrating in our methodology ... find out what others are
+  doing and transfer to ours" — following their 2026-12-30 23:08 UTC direction to change the
+  experiments. Put to them because E-5 covers a change to how a prediction is tested.
+
+## DEV-033 — GRN-500 searches the whole action space at each step, because the width is the obstacle
+
+- Approved by: the requester, 2026-12-31 02:40 UTC, on a decision card — question "Change the gene
+  task's planner to search all 501 actions each step?", option taken **"Search all 501 each step"**,
+  whose stated consequence was "The model does what the oracle does at a thousandth of the cost. Range
+  becomes 0.61 instead of 0.10. Needs the LUMI hours." Put to them because E-5 covers a change to how a
+  prediction is tested, and **put to them separately from DEV-032**: their 01:06 and 01:27 UTC messages
+  approved instruction 111's Push-T planner change, and section 1 below shows this is a different change
+  on a different cause, so those words did not carry. This entry was first filed carrying an explicit
+  **NOT YET APPROVED** bullet naming those messages as the words that did *not* carry (commit
+  `eb5339f`), so the DEV-031 fault was avoided here rather than committed and caught.
+- **The deviation.** `app:design`'s GRN-500 evaluation scores **one whole five-step plan** chosen up
+  front. Instruction 112 would replace the planner with the structure the committed greedy oracle
+  already uses: at each step, score **all 501 candidate next actions** from the re-observed cell
+  population, take the argmax, apply it, integrate. **The metric, reward, graph, targets and episode
+  construction are untouched**, settings are frozen in instruction 112 section 3, and the open-loop
+  entry point stays.
+- **Why it would be needed, and why it is NOT instruction 111 repeated.** The obvious move was to copy
+  Push-T's receding-horizon fix. A paired budget-matched control measured by ORCHESTRATOR on
+  2026-12-31 rules that out: eight episodes, one graph, one target, the same start states, **96
+  one-step integrations an arm**, blind whole-plan best-of-32 gives a ratio of **1.0906** with 0 of 8
+  episodes below doing nothing, while **step-by-step with 32 candidates a step gives 1.0469** with 2 of
+  8 — a gain of 0.045. The oracle's **0.6276** comes instead from searching **all 501 actions at every
+  step**, at 2,505 integrations, **26 times the budget**. **So the two tasks fail for different
+  reasons: Push-T's obstacle is the horizon and GRN-500's is the width of the action space.** Had this
+  not been measured, cluster time would have gone to the wrong change.
+- **Provenance, stated because it bounds those rows.** The three probe rows are this session's own, in
+  its own container, **at horizon 3** with a held-out-profile target; the oracle figure is a committed
+  median over 1,000 records **at horizon 5**. **The probe rows are paired with each other and their
+  levels do not transfer**, so they establish the ordering and the attribution under a fixed budget and
+  nothing about a level. Instruction 112 section 1 forbids quoting 1.0469 beside 0.6276 as though one
+  instrument produced both.
+- **The ladder is committed, not made for the occasion.** Floor **1.2362** (`random_plan`, n=10) and
+  ceiling **0.6276** (`greedy_oracle`, n=1000), both at horizon 5, selector
+  `metrics.distance_ratio_to_start` over non-smoke roots deduplicated by real path. **Range 0.61,
+  against the blind ladder's 0.10 at 32 times the budget.** LF-Shoot is ours and is **not** pooled into
+  the floor; pooling gives 1.2337 over 21 records and puts our own method inside the median it is
+  judged against.
+- **What it would not repair.** The existing gene-task records keep their numbers, now explained rather
+  than reinterpreted. **No learned model has been run under this planner.** 0.6276 is the oracle's
+  figure and does not show that any arm of ours or any baseline beats the floor.
+- **Pass rule, TIGHTENED 2026-12-31 before any arm ran (F-31, instruction 112 section 2a).** The
+  original rule was "median below the floor of 1.2362". **A constant five-gene plan consulting no state
+  reaches the greedy oracle's own level at a five-hundredth of its cost** — 0.5977 at `eval_seed`
+  12345 with `split=None`, and **0.6536 on the validation construction against that graph seed's own
+  oracle figure of 0.6548** — so clearing 1.2362 means nothing. **An arm now passes only below the
+  constant policy recomputed on its OWN construction**, never a number carried across constructions:
+  those two differ by 0.056, enough that an arm at 0.62 would beat every comparator on its own
+  construction and fail a hard 0.5977 bar. Changed before any arm was built, which is the only time a
+  pass rule may be touched (D-89). **It is strictly harder than the 1.2362 it replaces, and section 5
+  states plainly that it can let an arm pass that the stray 0.5977 would have failed** — those are not
+  the same comparison and the entry should not read as though they were.
+- **Do not quote the oracle's 0.5285–0.7133 as its uncertainty.** Each oracle record holds **two**
+  episodes and the 1,000 records span **ten graph seeds**, 100 each, so that range is mostly
+  between-environment spread over two-episode means. Per seed the figure runs 0.5742 to 0.6588 with
+  each seed's own interval about ±0.004; pooled per episode it is **0.6221 over 2,000 episodes, below
+  1.0 in 2,000 of 2,000** (F-31, VERIFY report 161).
