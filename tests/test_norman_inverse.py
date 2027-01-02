@@ -127,6 +127,31 @@ def test_distances_match_the_direct_computation():
     assert np.all(np.isfinite(self_d)) and np.all(self_d >= 0.0) and np.all(self_d < 1e-6)
 
 
+def test_the_whole_cell_profile_of_an_episode_is_refused():
+    """`whole` holds the cells that made an episode's target, so only the oracle's half-cell
+    library entry may see them. Reading it would be the leak the split exists to prevent."""
+    data = toy(n_per=10)
+    split = build_split(data, seed=0)
+    for episode in split.episodes:
+        with pytest.raises(ValueError, match="is an episode"):
+            split.whole_for(episode)
+    # A single is never an episode, so its whole-cell profile is available and is what the
+    # additive baseline is built from.
+    assert split.whole_for(("A",)).shape == (data.n_genes,)
+
+
+def test_every_candidate_carries_the_same_noise_in_the_library():
+    """The oracle ranks `library`, and an entry built from more cells is a less noisy competitor.
+
+    If the true pair's entry were the only half-cell one, the noise would sit on exactly the right
+    answer and the ceiling would be depressed by the construction rather than by the data.
+    """
+    data = toy(n_per=12, noise=0.4, seed=7)
+    split = build_split(data, seed=2, held_out_fraction=1.0)
+    # Every condition is halved, episode or not: `library` and `whole` differ everywhere.
+    assert not np.allclose(split.library, split.whole)
+    assert split.library.shape == split.whole.shape
+
 def test_the_arm_view_holds_no_cell_of_any_episode():
     """THE constraint: an arm must never see an episode's cells, in either half.
 

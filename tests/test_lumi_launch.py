@@ -1,0 +1,331 @@
+"""`slurm/lumi_launch.sh` must never print the project id or the username.
+
+Its whole output is meant to be pasted back into a public thread, and instruction 017 section 0
+keeps the LUMI project id and the username out of this repository. The masking is therefore the
+script's load-bearing property, so it is tested behaviourally -- by running the script against a
+stubbed `lumi-allocations` that prints a realistic id and asserting the id does not survive to
+stdout -- rather than by grepping for a `mask` call, which would pass on a script that defines the
+function and forgets to use it.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "slurm" / "lumi_launch.sh"
+FAKE_ID = "project_999999123"
+FAKE_USER = "zzqfakeuser"
+
+
+def _stub(d: Path, name: str, body: str) -> None:
+    p = d / name
+    p.write_text(f"#!/bin/bash\n{body}\n")
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+
+
+@pytest.fixture(autouse=True)
+def _protect_the_real_env_file():
+    """Never let a test clobber a real `slurm/lumi.env.local`.
+
+    The script writes that file when it is absent, and these tests run it with `cwd=REPO`, so
+    without this fixture a suite run on the requester's own machine would replace his project id
+    with a stub's and break every later submission -- and a leftover file also feeds back into the
+    next test, which is how this was found: two later tests took the "named explicitly" branch
+    because an earlier test had written the file.
+    """
+    real = REPO / "slurm" / "lumi.env.local"
+    saved = real.read_bytes() if real.exists() else None
+    if real.exists():
+        real.unlink()
+    try:
+        yield
+    finally:
+        if saved is None:
+            if real.exists():
+                real.unlink()
+        else:
+            real.write_bytes(saved)
+            real.chmod(0o600)
+
+
+@pytest.fixture()
+def stubbed_path(tmp_path: Path) -> str:
+    d = tmp_path / "bin"
+    d.mkdir()
+    # A plausible two-project table, the second with more left -- the script must prefer it.
+    # The username is in the stub's own output so that the masking has something to do: without
+    # it the username assertion passes over an empty condition, and a sabotage of mask() leaves it
+    # green. Checked by sabotage -- with `mask() { cat; }` both id and username limbs now redden.
+    # A header line, then two projects, shaped like CSC's own table: GPU first, storage last.
+    # The storage column holds the LARGER total on purpose -- an earlier parser took the largest
+    # used/total pair and so read storage as GPU hours. The second project has fewer GPU hours
+    # left than the first, so a correct parser prefers the FIRST, and a parser reading storage
+    # prefers the second.
+    _stub(d, "lumi-allocations",
+          f'echo "Project   GPU   Storage   owner"\n'
+          f'echo "{FAKE_ID}   10000/75000   90000/100000   owner={FAKE_USER}"\n'
+          f'echo "project_999999456   99000/100000   10000/300000   owner={FAKE_USER}"')
+    _stub(d, "lumi-quota", "echo 'quota line'")
+    _stub(d, "sbatch", "echo 'Submitted batch job 12345'")
+    _stub(d, "module", "true")
+    for tool in ("bash", "sed", "awk", "grep", "git", "find", "id", "mkdir", "wc", "printf"):
+        real = shutil.which(tool)
+        if real:
+            (d / tool).symlink_to(real)
+    return f"{d}:{os.environ.get('PATH', '')}"
+
+
+def _run(stubbed_path: str) -> subprocess.CompletedProcess:
+    env = dict(os.environ, PATH=stubbed_path, USER=FAKE_USER)
+    env.pop("LUMI_PROJECT", None)
+    return subprocess.run(["bash", str(SCRIPT), "--dry-run"], cwd=REPO, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_script_exists_and_parses() -> None:
+    assert SCRIPT.is_file(), SCRIPT
+    subprocess.run(["bash", "-n", str(SCRIPT)], check=True, capture_output=True)
+
+
+def test_never_prints_the_project_id(stubbed_path: str) -> None:
+    r = _run(stubbed_path)
+    out = r.stdout + r.stderr
+    assert FAKE_ID not in out, f"the project id reached the output:\n{out}"
+    assert "project_999999456" not in out, f"the project id reached the output:\n{out}"
+    # Negative control: a run that masked nothing would also pass an assertion about an id that
+    # never appeared, so require positive evidence that masking ran at all.
+    assert "project_XXXX" in out, f"no masked id in the output, so masking never ran:\n{out}"
+
+
+def test_never_prints_the_username(stubbed_path: str) -> None:
+    """On the path that echoes the allocations table, the username must come out masked.
+
+    The table is echoed only when the GPU column cannot be identified, so the stub here drops the
+    header to force that path; on the success path the table is never printed and an assertion
+    about the username would pass over an empty condition.
+    """
+    d = Path(stubbed_path.split(":")[0])
+    _stub(d, "lumi-allocations", f'echo "{FAKE_ID}  10000/75000  owner={FAKE_USER}"')
+    r = _run(stubbed_path)
+    out = r.stdout + r.stderr
+    assert FAKE_USER not in out, f"the username reached the output:\n{out}"
+    assert "USER" in out, f"no masked username in the output, so masking never ran:\n{out}"
+    assert "project_XXXX" in out, f"the table was printed unmasked:\n{out}"
+
+
+def test_reads_the_gpu_column_and_not_the_storage_column(stubbed_path: str) -> None:
+    """The project with the most GPU hours left wins, even when another leads on storage."""
+    r = _run(stubbed_path)
+    out = r.stdout + r.stderr
+    assert "about 65000 GPU-hours left" in out, (
+        "expected 75000-10000 from the GPU column; a storage read gives 10000 or 290000:\n" + out)
+
+
+def test_refuses_to_guess_when_the_gpu_column_is_unidentifiable(stubbed_path: str) -> None:
+    """No header, no named project: report it rather than invent a number."""
+    d = Path(stubbed_path.split(":")[0])
+    _stub(d, "lumi-allocations", f'echo "{FAKE_ID}  10000/75000"')
+    r = _run(stubbed_path)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, f"should have stopped:\n{out}"
+    # It stops on the earlier guard: with no identifiable GPU column no project is picked at all,
+    # so the "could not read a project id" limb fires first. Either limb is correct -- what must
+    # hold is that it stops and tells the reader the one line that unblocks it, rather than
+    # inventing an hours figure.
+    assert "LUMI_PROJECT=project_<digits>" in out, out
+    assert "guess" in out or "could not read" in out, out
+
+
+def test_the_repository_carries_no_real_project_id() -> None:
+    """The committed script must hold no concrete id -- only the placeholder form."""
+    text = SCRIPT.read_text()
+    import re
+    concrete = [m for m in re.findall(r"project_[0-9]+", text)]
+    assert not concrete, f"a concrete project id is committed in the script: {concrete}"
+
+
+# --------------------------------------------------------------------------------------------
+# The branch no test reached. `module load` and `singularity exec` were the only commands whose
+# output bypassed `mask`, and they sit inside `if [ "$DRY_RUN" -eq 0 ]`, which every test above
+# avoids -- so six green masking tests said nothing about the path a first run on LUMI takes.
+# `slurm/lumi.env:36` makes both $VENV and $PROJECT_DIR carry the project id and the username, so a
+# failing pip printed both, directly under the closing line telling the reader nothing printed
+# carries either. Found by VERIFY (report 164) and reproduced here before the fix.
+# --------------------------------------------------------------------------------------------
+
+def _project_path(stubbed_path: str) -> str:
+    """The tiers must be CREATABLE by whoever runs the suite, and still carry both secrets.
+
+    The first version used the real `/project/{id}/{user}/...`. `mkdir -p` on that succeeds only as
+    root, so section 3 killed the run two sections before the code these tests exercise -- red on
+    CI, green here, and green for VERIFY, because both containers run as uid 0. The tests that
+    "verified the repair" never reached the venv build on any normal account (VERIFY report 167,
+    against their own report 165). Nothing about the script changes: `slurm/lumi.env` already honours
+    a pre-set `PROJECT_DIR`, so the redirection is entirely the fixture's.
+
+    The path keeps the project id and the username inside it, because that is what gives the
+    masking something to do: a temp path with the secrets stripped out would make every leak
+    assertion pass over an empty condition.
+    """
+    return str(Path(stubbed_path.split(":")[0]).parent / "project" / FAKE_ID / FAKE_USER
+               / "Latent-Flow-JEPA")
+
+
+def _live_env(stubbed_path: str) -> dict:
+    root = Path(stubbed_path.split(":")[0]).parent
+    return dict(os.environ, PATH=stubbed_path, USER=FAKE_USER,
+                PROJECT_DIR=_project_path(stubbed_path),
+                SCRATCH_DIR=str(root / "scratch"), FLASH_DIR=str(root / "flash"),
+                LUMI_SIF=str(Path(stubbed_path.split(":")[0]) / "module"))
+
+
+def _run_live(stubbed_path: str) -> subprocess.CompletedProcess:
+    env = _live_env(stubbed_path)
+    env.pop("LUMI_PROJECT", None)
+    return subprocess.run(["bash", str(SCRIPT)], cwd=REPO, env=env,
+                          capture_output=True, text=True, timeout=180)
+
+
+def test_a_failing_venv_build_leaks_neither_secret(stubbed_path: str) -> None:
+    d = Path(stubbed_path.split(":")[0])
+    _stub(d, "module", 'echo "module: loading Local-LAIF"')
+    _stub(d, "singularity",
+          f'echo "ERROR: could not create venv at {_project_path(stubbed_path)}/.venv-lumi"\n'
+          f'echo "pip: failed installing {_project_path(stubbed_path)}"\n'
+          "exit 1")
+    r = _run_live(stubbed_path)
+    out = r.stdout + r.stderr
+    assert FAKE_ID not in out, f"the project id leaked from the venv build:\n{out}"
+    assert FAKE_USER not in out, f"the username leaked from the venv build:\n{out}"
+    # Non-vacuous: the container's own lines must still be shown, masked, or this would pass by
+    # printing nothing at all.
+    assert "could not create venv" in out, f"the build's output was swallowed:\n{out}"
+    assert "project_XXXX" in out, f"the build's output was not masked:\n{out}"
+
+
+def test_a_failing_venv_build_is_reported_and_not_swallowed(stubbed_path: str) -> None:
+    """Under `set -e` the status line was never written, so the failure message never printed."""
+    d = Path(stubbed_path.split(":")[0])
+    _stub(d, "module", "true")
+    _stub(d, "singularity", 'echo "pip: boom"\nexit 1')
+    r = _run_live(stubbed_path)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, f"a failed build must not exit 0:\n{out}"
+    assert "venv build failed" in out, f"the failure was not reported:\n{out}"
+
+
+def test_every_container_call_carries_set_eu_in_its_own_body() -> None:
+    """Per call, not a file-wide count.
+
+    The first version asserted `text.count("set -eu") >= n_calls`, which passes with the fault
+    fully reinstated: line 17's `set -euo pipefail` and the comment *explaining* this fault both
+    match, giving two units of slack, so deleting both real ones still passed (VERIFY report 166).
+    A count over a file cannot test a property of each call -- and the comment documenting the fix
+    was holding up the count, which is the "what is searched for must not be what is being hidden"
+    rule applied to a count. This parses each invocation's own body instead.
+    """
+    text = SCRIPT.read_text()
+    bodies = re.findall(r"singularity exec \"\$LUMI_SIF\" bash -c '(.*?)'", text, re.S)
+    assert bodies, "no container invocation found at all"
+
+    # THE PATTERN IS A LITERAL, SO IT CANNOT SEE A CALL SPELLED DIFFERENTLY (VERIFY report 167).
+    # A third call written `singularity exec --bind /scratch "$LUMI_SIF" bash -c '` with no
+    # `set -eu` PASSED, because `assert bodies` is satisfied by the two that do match: the loop
+    # below asserts a property of every MATCHING call, not the property this test names. Counting
+    # the real calls and requiring the parse to cover all of them is what closes that -- the same
+    # fault as the file-wide count it replaced, one level further out.
+    calls = [ln for ln in text.splitlines()
+             if "singularity exec" in ln and not ln.strip().startswith("#")]
+    assert len(bodies) == len(calls), (
+        f"the parse covers {len(bodies)} of {len(calls)} container calls; one is spelled in a way "
+        f"this pattern does not match and so is not checked at all: {calls}")
+
+    for body in bodies:
+        assert "set -eu" in body, f"a container call has no `set -eu` in its own body:\n{body}"
+        assert 'source "$VENV/bin/activate"' in body, (
+            f"expand $VENV inside the container, as the sbatch templates do:\n{body}")
+
+
+def test_no_login_shell_is_used_to_enter_the_container() -> None:
+    """Match the INVOCATION, not any mention.
+
+    The script's comment explaining this fault names the broken form, so a bare substring check
+    reddens on the fixed file -- it did, the first time it was written.
+    """
+    bad = [ln for ln in SCRIPT.read_text().splitlines()
+           if "singularity exec" in ln and "bash -lc" in ln]
+    assert not bad, f"a login shell re-initialises the environment; use `bash -c`: {bad}"
+
+
+def test_every_submission_names_the_cluster() -> None:
+    """`slurm/submit.sh` defaults to fir, so a call without `--cluster lumi` dies on LUMI."""
+    bad = [ln.strip() for ln in SCRIPT.read_text().splitlines()
+           if "slurm/submit.sh" in ln and "--cluster lumi" not in ln
+           and not ln.strip().startswith("#")]
+    assert not bad, f"submit.sh defaults to fir; these calls do not name the cluster: {bad}"
+
+
+def test_it_refuses_to_prepare_the_corpus_on_lumi() -> None:
+    """D-51: "Fir prepares, LUMI consumes" -- and this script once generated here.
+
+    SERGIO on LUMI reproduces the SIMULATED arrays only to ~5 ULP, and the protocol's comparison is
+    paired across seeds, so a corpus prepared here is a different problem instance rather than a
+    noisier measurement of the same one -- and nothing downstream would show it. An earlier version
+    submitted `gen_grn_data.py` here and presented that as the way to avoid copying the corpus.
+    """
+    text = SCRIPT.read_text()
+    submits = [ln for ln in text.splitlines()
+               if "gen_grn_data" in ln and not ln.strip().startswith("#")]
+    assert not submits, f"this script must never generate the corpus on LUMI (D-51): {submits}"
+    assert "D-51" in text, "the refusal must cite the decision it rests on"
+
+
+def test_it_does_not_run_an_identity_gate_that_cannot_pass_here() -> None:
+    """The gate fails correct work on LUMI, which is worse than the count it replaced.
+
+    `check_graph_identity.py` rebuilds each graph and compares nine fields; on LUMI the three
+    simulated ones differ by construction (D-50/D-51, ESC-012), so the gate can never pass. Run as
+    a blocking check it would stop every campaign. Measured on the real cluster: seed 0 gave OK on
+    all six structural fields and DIFF on `steady_state_sha256`, `pool_sha256` and `x_star_sha256`.
+    """
+    live = [ln for ln in SCRIPT.read_text().splitlines()
+            if "check_graph_identity" in ln and not ln.strip().startswith("#")]
+    assert not live, f"this gate cannot pass on LUMI; do not run it here: {live}"
+
+
+def test_an_absent_corpus_does_not_break_the_count() -> None:
+    """`|| echo 0` fired on top of `wc -l`'s own zero under `pipefail` (VERIFY report 166).
+
+    `have` became the two lines "0\\n0" and the `-ge` below printed `integer expression expected`.
+    The fallback was never reachable for the case it was written for: `find` failing on a missing
+    directory is exactly what `wc -l` already reports as 0. Third status-through-a-pipe fault here.
+    """
+    text = SCRIPT.read_text()
+    assert "| wc -l || echo 0" not in text, "`|| echo 0` fires on top of wc -l's own zero"
+    assert '[ -n "$have" ] || have=0' in text, "guard the empty case without a second zero"
+
+
+def test_shard_check_is_a_question_and_not_a_launch() -> None:
+    """--shard-check must answer and exit, never fall through into submitting work."""
+    text = SCRIPT.read_text()
+    block = text[text.index('if [ "$SHARD_CHECK" -eq 1 ]'):]
+    block = block[:block.index("\n  fi\n")]
+    assert "exit 0" in block, "--shard-check must exit rather than continue to submission"
+    assert "shard_digest.py" in block, "it must run the byte-level check, not rebuild anything"
+    assert "| mask" in block, "its output is pasted back, so it goes through the mask like the rest"
+
+
+def test_an_unknown_flag_is_refused_rather_than_ignored() -> None:
+    """`[ "${1:-}" = "--dry-run" ]` silently ignored a typo, so `--dry-runn` SUBMITTED."""
+    # No stubs needed: the refusal happens at argument parsing, before any external command runs,
+    # which is itself the property worth having -- a typo costs nothing and reaches nothing.
+    r = subprocess.run(["bash", str(SCRIPT), "--dry-runn"], capture_output=True, text=True)
+    assert r.returncode == 2, f"a typo must not submit; got {r.returncode}"
+    assert "unknown argument" in r.stderr

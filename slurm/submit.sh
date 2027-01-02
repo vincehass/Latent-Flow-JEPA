@@ -5,8 +5,15 @@
 #
 # --cluster lumi|fir selects the cluster and must come FIRST, before the kind. It defaults to fir,
 # so every command written before instruction 017 still means what it said. LUMI is the main GPU
-# platform from 2026-12-14 and Fir keeps the CPU work, so in practice GPU kinds take
-# `--cluster lumi` and the tau calibration and GRN-500 generation stay on the default.
+# platform from 2026-12-14, so in practice EVERY kind takes `--cluster lumi`.
+#
+# This comment used to end "the tau calibration and GRN-500 generation stay on the default", and
+# that sentence is now false and was load-bearing: Fir and LUMI both went down in December, the
+# corpus was regenerated on Roihu, and the Fir fallback is dead (instruction 102). A caller that
+# believed it wrote `submit.sh cpu "python scripts/gen_grn_data.py ..."` with no cluster, which on
+# LUMI dies with "fir.env.local is missing or unfilled" -- so the stale comment sanctioned the bug
+# and would have let the next reader put it back. If Fir returns, say so here explicitly rather
+# than leaving a default that reads as a recommendation. (VERIFY report 165.)
 #
 #   slurm/submit.sh --cluster lumi one main1 grn500 lf_gfn "" 0
 #   slurm/submit.sh --cluster lumi seeds main1 grn500 lf_gfn
