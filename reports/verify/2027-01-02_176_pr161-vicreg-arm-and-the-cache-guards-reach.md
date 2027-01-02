@@ -80,5 +80,15 @@ docs file nobody opens beside the table.
 
 ## Recommendation
 
-**Merge once CI is green** (`afd0ff1` in progress). §1 is one line and can ride this branch or the
-next touch of that test; it changes nothing that runs today.
+**Merge once CI is green.** §1 is one line and can ride this branch or the next touch of that test; it
+changes nothing that runs today.
+
+## Closed on this branch at `3fbac87`, and re-verified here
+
+The constant-assertion form was taken: the guard now asserts that `partition` and `info_lambda` are
+absent from `PLANNER_ONLY_WM_FIELDS`, with a positive control that `latent_reward` **is** in it, so it
+cannot pass over a tuple that has been emptied or renamed. Checked rather than accepted — clean,
+**114 pass**; with `info_lambda` added to that tuple,
+**`test_the_vicreg_arm_does_not_share_a_world_model_cache_key_with_the_shared_block` fails and nothing
+else does**, 113 pass; `wm_cache.py` restored byte-identical. So the guard now reddens on the one
+change that would make its subject untrue, which is what §1 asked for.
