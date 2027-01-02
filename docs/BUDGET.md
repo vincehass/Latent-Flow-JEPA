@@ -685,3 +685,37 @@ the measured 7.00; the half that moved is the other one, and it moved down.
 **What a three-seed version would cost, if §3's transfer brings the seeds:** 3 x 1.113 h of wall at
 this worker count, or **16.0 core-h**, against the 24.5 BUILD first quoted and the "small" §3 first
 quoted. Neither bound was right.
+
+## Instruction 111's closed-loop planner on PushT-2, and the per-episode rates both columns run at (BUILD report 097)
+
+Measured on this Mac, from the two records the report cites, never projected. Every row is wall clock
+read from the run, and the budget column is the unit RULES R8 compares across methods: **imagined
+sub-steps an episode**, `iterations x candidates x sum(remaining over replans)`.
+
+| piece | runs | wall | rate |
+|---|---|---|---|
+| the ladder, six rows x two eval seeds x 30 episodes | 1 script | **1,112.2 s** (0.309 h) | see below |
+| LF-Shoot seed 0: phase 1 at 20,000 steps | 1 | **505.4 s** | against instruction 109 section 4's transferred ~475 s, **6.4 % high** |
+| the same run's open-loop evaluation, 100 episodes | — | **1.26 s** | 0.0126 s an episode |
+| the same model closed-loop, 100 episodes | — | **19.86 s** | **0.1986 s an episode** |
+| the floor, closed-loop, 100 episodes | — | **1.21 s** | no simulator rollouts at all |
+| the ceiling, closed-loop, 100 episodes | — | **661.0 s** | **6.6098 s an episode** |
+
+**The two rates that matter are at the identical budget.** Ceiling and arm both spend **27,648**
+imagined sub-steps an episode; the ceiling pays for 64 separate simulator rollouts an iteration and the
+arm pays for one batched latent forward, so the arm is **33.3x cheaper at matched budget**. That ratio
+is the whole reason a learned model can afford a search the simulator cannot, and it is measured rather
+than argued.
+
+**Do not price the learned column from the ceiling's rate.** 6.6098 s an episode is the true
+simulator's; using it for an arm over-prices the closed-loop column by a factor of 33.3. Instruction
+111 section 5 says so in advance and this row is the measurement it asked for.
+
+**Per row of the ladder, 30 episodes each** (the cheap rows are cheap because their scorer does not
+simulate): `random_128` 12.5 s, `random_1000` 97.1 s, `cem_open_loop` 38.7 s, `floor` 0.4 s, `ceiling`
+204.6 s, `ceiling_noisy_obs` 202.5 s at eval seed 0, and within 1 % of those at eval seed 1.
+
+**Total for report 097: 2,377 s = 0.660 Mac-h**, the two records plus the smokes, which is the whole
+of instruction 111's compute to date. **The campaign it prices is not run**: report 097 section 8
+gives its size, and section 1 is why the closed-loop half of it is ten runs for our five variants
+rather than fifty.

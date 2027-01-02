@@ -341,6 +341,124 @@ def evaluate_pusht2(episodes: list[PushT2Episode],
     return {k: np.asarray(v) for k, v in out.items()}
 
 
+# ----------------------------------------------------- instruction 111: the closed-loop protocol
+# `E`, the number of sub-actions executed per replan, frozen in instruction 111 section 3 before any
+# learned model is scored (RULES R5). Written here rather than at the call site because every method
+# must get the same number and a per-call default is a number that can be retyped (PROTOCOL item 28).
+EXECUTE_PER_REPLAN = 2
+
+# The noise stream a replan's observation is drawn from. `o_0` keeps `OBS_TAG` and its own
+# `make_rng(eval_seed, OBS_TAG, index)` so that the closed-loop protocol's first observation is
+# BYTE-IDENTICAL to the open-loop protocol's: column 1 and column 2 of instruction 111 section 5
+# then differ in the planner and in nothing else at t = 0. Later replans take a per-step stream,
+# shared across methods for the same reason `o_0` is: two methods replanning at t = 2 see the same
+# numbers, so a difference between them is not a difference between draws.
+REPLAN_OBS_TAG = "obs-replan"
+
+
+@dataclass
+class ClosedLoopStep:
+    """What a closed-loop planner is shown at one replan.
+
+    One argument rather than instruction 111 section 5's literal `act_fn(state, goal, remaining)`,
+    and the reason is the ladder it has to carry. The ceiling scores from the **exact state** and a
+    world-model arm reads a **noisy observation** (VERIFY report 159 section 3 measured the gap at
+    0.5667 against 0.6333), so both have to be reachable -- and with three positional arguments the
+    true state is the first one, which makes reading it the path of least resistance for an arm that
+    must not. Named fields make the choice visible at every call site, and
+    `tests/test_i111_closed_loop.py` asserts that the learned-model adapter reads `obs` and never
+    `state`.
+    """
+
+    episode: PushT2Episode
+    t: int                      # sub-actions already executed
+    remaining: int              # sub-actions left in the episode's budget
+    state: PushTState           # the TRUE state: the oracle ceiling's input, and no arm's
+    obs: np.ndarray             # what a world model sees here, under this episode's noise
+    goal: np.ndarray
+
+
+def replan_observation(ep: PushT2Episode, state: PushTState, t: int) -> np.ndarray:
+    """The observation a planner is shown after `t` executed sub-actions.
+
+    `t == 0` returns `ep.o_0` itself, not a redraw, so the two protocols start from one number.
+    """
+    if int(t) == 0:
+        return ep.o_0
+    return state.observe(make_rng(ep.eval_seed, REPLAN_OBS_TAG, ep.index, int(t)), ep.sigma)
+
+
+def evaluate_pusht2_closed_loop(episodes: list[PushT2Episode],
+                                act_fn: Callable[[ClosedLoopStep], np.ndarray],
+                                env: PushT2,
+                                execute: int = EXECUTE_PER_REPLAN) -> dict:
+    """Score one method under instruction 111 section 3's receding-horizon protocol.
+
+    `evaluate_pusht2`'s `plan_fn(ep) -> (horizon, n_pushers)` contract cannot express this: it asks
+    for a whole plan up front and every published pipeline replans (JEPath section 3.1). This drives
+    the loop instead -- observe, plan over **all remaining** sub-actions, execute the first
+    `execute`, repeat -- and leaves the open-loop path untouched, so the 130 existing records stay
+    comparable and instruction 111 section 5's column 1 is unaffected (RULES R7).
+
+    The returned dict carries the same keys `evaluate_pusht2` returns, computed the same way from
+    the same true simulator, plus the protocol's own: `n_replans`, and `executed_substeps`. The
+    executed plan is the concatenation of the executed prefixes and is exactly
+    `(horizon, n_pushers)`, so a row of this table and a row of the open-loop one are the same
+    quantity measured under two planners rather than two quantities.
+    """
+    horizon, n_pushers = int(env.cfg.horizon), int(env.cfg.n_pushers)
+    execute = int(execute)
+    if execute < 1 or execute > horizon:
+        raise ValueError(
+            f"E = {execute} sub-actions per replan, with a horizon of {horizon}. E must be at "
+            f"least 1 (no progress otherwise) and at most the horizon (E = horizon is the "
+            f"open-loop protocol, which `evaluate_pusht2` already is).")
+    from ..envs.pusht import grid_index
+    noop = np.full((horizon, n_pushers), grid_index(np.zeros(2)), dtype=int)
+    out: dict[str, list] = {"success": [], "log_reward": [], "reward": [], "plans": [],
+                            "final_block_pose": [], "displacement": [],
+                            "success_noop": [], "log_reward_noop": [], "displacement_noop": [],
+                            "n_replans": [], "executed_substeps": []}
+    for ep in episodes:
+        state, executed, n_replans = ep.state, [], 0
+        while len(executed) < horizon:
+            t = len(executed)
+            remaining = horizon - t
+            step = ClosedLoopStep(episode=ep, t=t, remaining=remaining, state=state,
+                                  obs=replan_observation(ep, state, t), goal=ep.goal)
+            plan = np.asarray(act_fn(step))
+            if plan.shape != (remaining, n_pushers):
+                raise ValueError(
+                    f"episode {ep.index}, replan at t = {t}: the planner returned shape "
+                    f"{plan.shape}, not ({remaining}, {n_pushers}). Instruction 111 section 3 sets "
+                    f"the lookahead to ALL remaining sub-actions, so a shorter plan is a shorter "
+                    f"lookahead and would read as a worse planner instead of as a bug.")
+            if plan.min() < 0 or plan.max() >= N_ACTIONS:
+                raise ValueError(
+                    f"episode {ep.index}, replan at t = {t}: the plan leaves the {N_ACTIONS}-cell "
+                    f"action table ({plan.min()}..{plan.max()}).")
+            chunk = np.asarray(plan[:min(execute, remaining)], dtype=int)
+            state, _ = env.rollout_discrete(state, chunk)
+            executed.extend(chunk.tolist())
+            n_replans += 1
+        plan = np.asarray(executed, dtype=int).reshape(horizon, n_pushers)
+        out["success"].append(bool(env.success(state, ep.goal)))
+        out["log_reward"].append(float(env.log_reward(state, ep.goal)))
+        out["reward"].append(float(env.reward(state, ep.goal)))
+        out["plans"].append(plan.reshape(-1))
+        out["final_block_pose"].append(np.asarray(state.block_pose, dtype=float))
+        out["displacement"].append(
+            float(np.linalg.norm(state.block_pose[:2] - ep.state.block_pose[:2])))
+        nend, _ = env.rollout_discrete(ep.state, noop)
+        out["success_noop"].append(bool(env.success(nend, ep.goal)))
+        out["log_reward_noop"].append(float(env.log_reward(nend, ep.goal)))
+        out["displacement_noop"].append(
+            float(np.linalg.norm(nend.block_pose[:2] - ep.state.block_pose[:2])))
+        out["n_replans"].append(int(n_replans))
+        out["executed_substeps"].append(len(executed))
+    return {k: np.asarray(v) for k, v in out.items()}
+
+
 def pusht2_metrics(outcome: dict, suffix: str = "") -> dict:
     """The names `scripts/make_tables.py` reads, from one `evaluate_pusht2` outcome."""
     def m(key):
@@ -409,12 +527,16 @@ def pusht2_nashconv(episode: PushT2Episode,
 
 __all__ = [
     "EPISODE_TAG",
+    "EXECUTE_PER_REPLAN",
     "N_EPISODES",
     "OBS_TAG",
+    "REPLAN_OBS_TAG",
     "SYMMETRIC_EPISODE_TAG",
+    "ClosedLoopStep",
     "PushT2Episode",
     "e9_metrics",
     "evaluate_pusht2",
+    "evaluate_pusht2_closed_loop",
     "make_pusht2_episodes",
     "make_pusht2_symmetric_episodes",
     "mirror_grid_plan",
@@ -423,5 +545,6 @@ __all__ = [
     "pusht2_config_from",
     "pusht2_metrics",
     "pusht2_nashconv",
+    "replan_observation",
     "symmetry_distance",
 ]
