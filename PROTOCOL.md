@@ -667,6 +667,32 @@ items 1-7 and are cited by that number.
     question belongs beside the population question — ask of each figure not only *which population*
     and *which revision*, but *what could have made this come out otherwise*.
 
+31. **A TOLERANCE THAT WAS LOOSENED NEEDS THE MEASUREMENT THAT IT STILL REJECTS A WRONG ANSWER, IN
+    THE SAME TEST.** The coordinator asked for this to be a register item rather than only a report
+    line. Relaxing a bound is the easiest change in this repository to make and the hardest to
+    notice, because the suite goes green either way and a green suite reads as evidence.
+
+    **Measure the gap at both ends and put the far end in the test body.** `test_the_recorded_plan_is
+    _exactly_the_plan_that_was_executed` asserted the replayed PushT-2 state to `1e-13` at every
+    replan. That figure was honest and it was **machine-specific**: it held on the Mac that measured
+    it and fails on x86 Linux, because the amplification the test's own docstring described is not
+    confined to the end pose, which is what one machine's measurement had concluded. Faithful replay
+    in a second container is exactly `0.0` through `t = 8`, then `2.99e-5`, `3.55e-5`, `1.04e-4` as
+    the trajectory passes a contact the solver resolves onto a different branch.
+
+    The repair was not to pick a looser number. It was to measure what a **genuinely wrong** plan
+    does: changing **one action of sixteen** moves the same replay by `1.47e-1` to `1.48`, about
+    **147x** the faithful figure. The bound now sits in that gap at `0.02 x success_radius`, ten
+    times the largest faithful deviation and a hundredth of the smallest wrong one, **and the 147x
+    control runs inside the test**. Without it the test asserts only that the number it was given is
+    large enough to pass, which is what every loosened tolerance asserts.
+
+    Two corollaries, both earned the same night. **A control must measure what the assertion
+    measures**: the first version of that one read `block_pose` alone at `9.37e-2` where the
+    assertion reads all four state fields at `1.47e-1`, making the control stricter than the thing
+    it defended and red for its own reasons. And **a tolerance quoted without its machine is a
+    tolerance quoted without its units** — `1e-13` was never wrong, it was unqualified.
+
 ## 6. How VERIFY signs off or rejects
 
 Each verify report ends with exactly one verdict:
