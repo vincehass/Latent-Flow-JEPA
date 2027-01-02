@@ -56,6 +56,7 @@ from latentflow.models import (
     WMTrainConfig,
     end_point_metrics,
     latent_health,
+    subsample_history,
     train_world_model,
 )
 from latentflow.models.world_model import (
@@ -378,6 +379,28 @@ def _collapse_metrics(health: dict | None) -> dict:
                 "target_mean_energy", "target_mean_norm", "target_var_fraction",
                 "target_excitation", "target_excitation_energy_floor_active",
                 "target_centered_effective_rank", "target_mean_cosine")}}
+
+
+def _collapse_vectors(health: dict | None) -> dict:
+    """Every VECTOR-valued latent diagnostic, for `extra` -- the sibling of `_collapse_metrics`.
+
+    It exists because the centred spectrum could not go where the review asked for it.
+    `_collapse_metrics` feeds `metrics`, and `tests/test_run_end_to_end.py:95` pins that every
+    metric is a scalar -- `all(isinstance(v, (int, float)) for v in m.values())` -- so a 128-float
+    vector put there turns a full run red. The prescription was right about the FAULT, a one-off at
+    one of five record sites, and wrong about the DESTINATION, and only running the real command
+    said so.
+
+    `val_per_dim_std` had the same shape of problem and nobody had noticed: it was spelled inline at
+    ONE site too, so the per-dimension std -- the thing you read a collapse off dimension by
+    dimension -- reached a `--phase1-only` record and no other. Both go through here now.
+
+    Add a vector column here and every record site carries it. There is nowhere else to add one.
+    """
+    if not health:
+        return {}
+    return {"val_per_dim_std": health["per_dim_std"],
+            "val_centered_singular_spectrum": health["centered_singular_spectrum"]}
 
 
 class _PixelPlannerEpisode:
@@ -1361,12 +1384,7 @@ def main() -> None:
                  **({"rank_fidelity": rank_fidelity} if rank_fidelity else {}),
                  # The full per-dimension std vector, so a collapse can be read dimension by
                  # dimension rather than only through its summary.
-                 **({"val_per_dim_std": health["per_dim_std"]} if health else {}),
-                 # The centred spectrum behind the rank cell (VERIFY report 168 item 3):
-                 # 128 floats from an SVD on a batch already built. The rank argument has
-                 # run two weeks on a statistic nobody can unpack; this is the vector.
-                 **({"val_centered_singular_spectrum":
-                    health["centered_singular_spectrum"]} if health else {}),
+                 **_collapse_vectors(health),
                  "wm_history_tail": wm_out["history"][-5:],
                  # The curve, beside the tail and never in place of it: the tail is read by
                  # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
@@ -1617,6 +1635,10 @@ def main() -> None:
             # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
             # budget, which `config.train.steps` gets wrong in 109 of 209 records.
             "wm_history": subsample_history(wm_out["history"], every=25),
+            # The vector diagnostics, at EVERY site rather than one (see
+            # `_collapse_vectors`): four of these five computed the spectrum and
+            # the per-dimension std and wrote neither.
+            **_collapse_vectors(full_run_health),
         }
         if tune_record is not None:
             extra["tune"] = tune_record
@@ -1844,6 +1866,10 @@ def main() -> None:
             # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
             # budget, which `config.train.steps` gets wrong in 109 of 209 records.
             "wm_history": subsample_history(wm_out["history"], every=25),
+            # The vector diagnostics, at EVERY site rather than one (see
+            # `_collapse_vectors`): four of these five computed the spectrum and
+            # the per-dimension std and wrote neither.
+            **_collapse_vectors(full_run_health),
         }
         if tune_record is not None:
             extra["tune"] = tune_record
@@ -2012,6 +2038,10 @@ def main() -> None:
             # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
             # budget, which `config.train.steps` gets wrong in 109 of 209 records.
             "wm_history": subsample_history(wm_out["history"], every=25),
+            # The vector diagnostics, at EVERY site rather than one (see
+            # `_collapse_vectors`): four of these five computed the spectrum and
+            # the per-dimension std and wrote neither.
+            **_collapse_vectors(full_run_health),
         }
         if tune_record is not None:
             extra["tune"] = tune_record
@@ -2370,6 +2400,10 @@ def main() -> None:
         # `i107_rank_fidelity.py:259` and is how F-17 says to read the EXECUTED
         # budget, which `config.train.steps` gets wrong in 109 of 209 records.
         "wm_history": subsample_history(wm_out["history"], every=25),
+        # The vector diagnostics, at EVERY site rather than one (see
+        # `_collapse_vectors`): four of these five computed the spectrum and
+        # the per-dimension std and wrote neither.
+        **_collapse_vectors(full_run_health),
         # M2.2: whether phase 1 was trained by this run or loaded from the shared cache, and the
         # key either way. A reviewer must be able to tell the two apart in the record, and two
         # records that share a world model must show the same key.

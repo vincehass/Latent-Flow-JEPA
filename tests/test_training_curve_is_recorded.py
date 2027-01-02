@@ -136,3 +136,84 @@ def test_turning_the_diagnostics_on_does_not_move_the_model() -> None:
     assert torch.equal(off, on), (
         "the diagnostics perturbed training: max difference "
         f"{(off - on).abs().max().item():.3e}. A run with them on must be the same run.")
+
+
+def test_the_curve_function_is_importable_where_it_is_called() -> None:
+    """THE TEST THAT WAS MISSING, and the reason every run crashed for half an hour.
+
+    `subsample_history` was called at five sites in `scripts/run.py` and imported at none, so every
+    run died with `NameError` on the last line of its own record writer -- in the same places the
+    truncation it replaced used to sit. The requester's machine was restarted onto that branch and
+    stopped immediately.
+
+    **Every test in this file passed throughout**, because they import the function from
+    `latentflow.models.train` directly and never invoke the command line. The unit tests exercised
+    the function; nothing exercised the CALLER. Only `tests/test_run_end_to_end.py`, which runs the
+    real command, caught it.
+
+    So this asserts the import rather than the behaviour: cheap, and it fails in the one second it
+    takes rather than the six minutes a real run needs.
+    """
+    import ast
+    import builtins
+    from pathlib import Path
+
+    run_py = Path(__file__).resolve().parents[1] / "scripts" / "run.py"
+    tree = ast.parse(run_py.read_text())
+
+    called = {n.func.id for n in ast.walk(tree)
+              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    bound = set(dir(builtins))
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            bound |= {a.asname or a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(n.name)
+            bound |= {a.arg for a in n.args.args + n.args.kwonlyargs} if hasattr(n, "args") else set()
+        elif isinstance(n, ast.Assign):
+            # TARGETS ONLY. Walking the whole node swept in every name on the right-hand side, so
+            # `{"wm_history": subsample_history(...)}` assigned to `extra` marked `subsample_history`
+            # as bound BY ITS OWN CALL -- and the guard passed with the import removed, which is the
+            # fault it exists to catch. Caught by sabotaging it rather than by reading it.
+            for t in n.targets:
+                bound |= {x.id for x in ast.walk(t) if isinstance(x, ast.Name)}
+        elif isinstance(n, (ast.For, ast.comprehension, ast.withitem, ast.AnnAssign, ast.NamedExpr)):
+            tgt = getattr(n, "target", None) or getattr(n, "optional_vars", None)
+            if tgt is not None:
+                bound |= {t.id for t in ast.walk(tgt) if isinstance(t, ast.Name)}
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            bound.add(n.name)
+
+    missing = sorted(called - bound)
+    assert not missing, (
+        f"scripts/run.py calls these names without importing or defining them: {missing}. "
+        "Every run crashes at the first such call.")
+
+
+def test_both_vector_diagnostics_reach_every_record_site() -> None:
+    """The second half of the same fault, and the review's prescription was right about the fault.
+
+    The spectrum was spelled as a one-off at ONE of five record sites -- the quantity added tonight
+    BECAUSE quantities were being computed and thrown away. `val_per_dim_std` had been the same way
+    for a month and nobody had noticed.
+
+    It could NOT go where the review asked, through `_collapse_metrics`: that feeds `metrics`, and
+    `test_run_end_to_end.py:95` pins every metric to a scalar, so a 128-float vector put there turns
+    a full run red. Only running the real command said so. Hence `_collapse_vectors`, its sibling
+    for `extra`, asserted here to be used wherever the curve is.
+    """
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "scripts" / "run.py").read_text()
+    code = [ln for ln in text.splitlines() if not ln.strip().startswith("#")]
+    curve_sites = sum(1 for ln in code if '"wm_history": subsample_history(' in ln)
+    vector_sites = sum(1 for ln in code if "**_collapse_vectors(" in ln)
+    assert curve_sites >= 5, f"only {curve_sites} curve sites found; the layout changed"
+    assert vector_sites == curve_sites, (
+        f"{curve_sites} record sites write the curve but {vector_sites} write the vector "
+        "diagnostics: the rest compute the spectrum and the per-dimension std and discard both")
+    # As a dict KEY, which is the thing that can be duplicated; the name also appears in prose.
+    spelled = sum(1 for ln in code if '"val_centered_singular_spectrum":' in ln)
+    assert spelled == 1, (
+        f'"val_centered_singular_spectrum" is written as a dict key {spelled} times; it belongs in '
+        "_collapse_vectors and nowhere else, which is the whole point of that function")
