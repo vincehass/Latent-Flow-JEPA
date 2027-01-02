@@ -1,0 +1,76 @@
+# VICReg-WM: a world model whose ONLY anti-collapse term is the VICReg variance-covariance
+# penalty. ORCHESTRATOR, 2 Jan, on the requester's "I want to show all baselines of WM, WM-SIGreg,
+# VEcReg, LeWM, WM-PLDM".
+#
+# WHY THIS IS A CONFIG AND NOT A NEW BASELINE MODULE. `latentflow/models/world_model.py:692` is
+# already "VICReg variance + covariance penalty (Bardes et al. 2022) on the WHOLE latent", and
+# every `lf_*` config sets `vc_gamma: 1.0`. So VICReg is not a method we are missing -- it is a
+# term we already carry. The row the table is missing is the one where that term is the ONLY thing
+# holding the latent apart: no intervention-information term and no partition, both of which are
+# ours.
+#
+# IT READS TWO WAYS AND BOTH ARE TRUE, which is worth saying rather than picking one. As an
+# external baseline it is a faithful VICReg-regularised world model, the thing `VecReg` names. As
+# an ablation it is our own model with both of our contributions removed. It is the same run
+# either way; only the caption differs, and the caption should say both.
+#
+# WHAT IT COMPLETES. With the shared block and tab:cipe's existing "LF, no partition (same d)" arm,
+# this closes a 2x2 over our two contributions:
+#
+#     partition  info term   arm
+#     yes        yes         the shared block (ours)
+#     no         yes         tab:cipe's "LF, no partition (same d)"      -- D-12
+#     yes        no          NOT RUN -- the partition-only cell is still empty
+#     no         no          THIS FILE
+#
+# The `yes/no` cell is one more config of the same shape. It is deliberately not added here: a
+# 2x2 whose cells arrive in one commit invites reading the four as a designed factorial, and three
+# of these were built for other reasons at other times.
+#
+# HOW IT RUNS. `scripts/run.py --method vicreg_wm --phase1-only`, exactly as `world_model.yaml`
+# does. `--method` is free-form and resolves this file; `BASELINES` is not touched, because a
+# member of that tuple must supply a paper's own planner through `build_baseline` and
+# `baseline_plan_fn`, and this model has no planner of its own -- it IS a `WorldModel`.
+#
+# SO THIS FILE BUYS A COLLAPSE AND VARIANCE ROW, NOT A PLANNING ROW. That is the honest limit and
+# it is also where the interesting question is: the claim being tested is about what holds a latent
+# apart, and `val_per_dim_std_{min,median,max}`, `val_decoder_r2` against `val_decoder_r2_rollout`
+# and the centred spectrum (PR 157) answer it directly. A planning row would need this model given
+# a planner -- cheapest as an `lf_shoot` sibling with the same two fields changed, since that
+# planner reads a frozen world model and nothing else. One config, not code. Not done here because
+# adding an `lf_*.yaml` makes it a row of `tab:grn` by `tests/test_configs.py`'s own reckoning, and
+# what appears in that table is not this session's call.
+method:
+  name: vicreg_wm
+world_model:
+  # Identical to every LF method's block except the two fields named below, so that a difference
+  # in any diagnostic is attributable to those two and not to width, depth or the EMA.
+  dim_static: 64
+  dim_int: 64
+  predictor: {layers: 3, width: 256, activation: gelu}
+  decoder_weight_eta: 1.0
+  decode_online_eta: 0.0
+  partition: false          # OURS. D-12. False here: z is one undivided latent, as in the sources.
+  vc_std_target: 1.0        # the VICReg hinge target -- the term this arm is named for
+  decode_rollout_eta: 0.0
+  encoder_frozen: false
+  multistep_eta: 0.0
+  predictor_residual: false
+  latent_reward: false
+  predictor_norm: false
+  vc_gamma: 1.0             # the ONLY anti-collapse term left on
+  info_lambda: 0.0          # OURS. The intervention-information term, off.
+  info_k: 64                # read only when info_lambda > 0; kept at the shared value so that
+  info_sigma: 0.1           # turning the term back on gives the shared block exactly.
+  ema: 0.996
+  variance_head: false
+planner:
+  # Never read under --phase1-only, which returns before a planner is built. Declared because
+  # `tests/test_configs.py` requires the per-gene reward flag on every config in this directory,
+  # and because leaving it out would make this file's GRN-500 reward differ from everyone else's
+  # if it ever did reach a planner.
+  log_reward_per_gene: true
+search_space:
+  # Tuned on the one coefficient that defines the arm, over the shared block's own grid, so that
+  # it is not handicapped against methods whose grids were larger. Three runs, not twenty.
+  world_model.vc_gamma: [0.1, 1.0, 10.0]

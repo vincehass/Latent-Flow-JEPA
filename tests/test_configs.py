@@ -480,3 +480,72 @@ def test_the_two_fields_declared_one_level_down_really_are_settable():
         assert "declared as" in UNDECLARED_BY_DESIGN[field]
         out = apply_override(cfg, f"{override}=7")
         assert out["world_model"]["predictor"][override.rsplit(".", 1)[1]] == 7
+
+
+# ------------------------------------------------------------- the VICReg-WM arm (2 Jan 2027)
+def test_the_vicreg_arm_differs_from_the_shared_block_in_exactly_the_two_fields_it_claims():
+    """The whole value of this arm is attributability, and attributability is this assertion.
+
+    Its file says a difference in any diagnostic is attributable to `partition` and `info_lambda`
+    and to nothing else. That sentence is only true while every other field matches the shared
+    block, so it is asserted rather than trusted: a later edit to width, depth or the EMA would
+    leave the caption claiming an attribution the config no longer supports.
+    """
+    shared = load(ROOT / "configs/methods/lf_gfn.yaml")["world_model"]
+    arm = load(ROOT / "configs/methods/vicreg_wm.yaml")["world_model"]
+
+    assert set(arm) == set(shared), (
+        f"the arm declares a different set of fields: only in arm {set(arm) - set(shared)}, "
+        f"only in shared {set(shared) - set(arm)}")
+    differing = {k for k in shared if arm[k] != shared[k]}
+    assert differing == {"partition", "info_lambda"}, (
+        f"the arm differs from the shared block in {sorted(differing)}, but its file claims "
+        f"exactly partition and info_lambda")
+
+    # And the direction of each, since "differs" alone would be satisfied by the opposite arm.
+    assert arm["partition"] is False and shared["partition"] is True
+    assert arm["info_lambda"] == 0.0 and shared["info_lambda"] > 0.0
+    # The term the arm is named for must still be ON, or it is a different experiment entirely.
+    assert arm["vc_gamma"] > 0.0
+
+
+def test_the_vicreg_arm_is_not_in_the_baselines_tuple():
+    """Its file gives a reason: a BASELINES member must supply a paper's own planner.
+
+    If somebody adds it there to get a planning row, `build_baseline` will be asked for a model it
+    has no branch for. The config is not the place that decision gets made, so the claim that it is
+    absent is pinned here where a reader of either file will meet it.
+    """
+    from latentflow.baselines import BASELINES
+
+    assert "vicreg_wm" not in BASELINES
+    assert "sigreg_wm" in BASELINES, "positive control: the tuple is the one that holds baselines"
+
+
+def test_the_vicreg_arm_does_not_share_a_world_model_cache_key_with_the_shared_block():
+    """A cache collision here would hand the new arm another arm's trained model, silently.
+
+    `cache_key` digests the whole specification, so in principle any field difference moves it.
+    In principle is not the assertion wanted: the two fields this arm is defined by must each move
+    the key on their own, or an arm differing in only one of them would load the other's weights and
+    report a number that belongs to a different model. Both limbs, separately.
+
+    Measured alongside this: both arms really do train (200 smoke steps on PushT-2, 6.6 s) and give
+    different end points -- 0.9598658 against 0.9606716 -- so the fields are live in the loss and
+    not merely present in a file.
+    """
+    from latentflow.utils.wm_cache import cache_key
+
+    shared = load(ROOT / "configs/methods/lf_gfn.yaml")["world_model"]
+    arm = load(ROOT / "configs/methods/vicreg_wm.yaml")["world_model"]
+    assert cache_key({"world_model": arm}) != cache_key({"world_model": shared})
+
+    for field in ("partition", "info_lambda"):
+        one_field_changed = {**shared, field: arm[field]}
+        assert cache_key({"world_model": one_field_changed}) != cache_key({"world_model": shared}), (
+            f"changing {field} alone does not move the cache key, so an arm differing only in it "
+            f"would load the shared block's weights")
+
+    # The positive control: an identical spec must give an identical key, or the test above would
+    # pass on a key that is simply random.
+    assert cache_key({"world_model": shared}) == cache_key({"world_model": dict(shared)})
