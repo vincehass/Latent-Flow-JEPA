@@ -56,6 +56,7 @@ from latentflow.models import (
     WMTrainConfig,
     end_point_metrics,
     latent_health,
+    subsample_history,
     train_world_model,
 )
 from latentflow.models.world_model import (
