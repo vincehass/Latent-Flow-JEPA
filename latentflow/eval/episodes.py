@@ -125,6 +125,57 @@ def make_grn_target(graph: GRNGraph, pool: np.ndarray, eval_seed: int, horizon: 
     return GRNTarget(x_star=profile(cells), plan=plan, start_cells=start)
 
 
+def make_grn_targets(graph: GRNGraph, episodes: list[GRNEpisode], eval_seed: int,
+                     horizon: int = HORIZON, n_cells: int = N_CELLS,
+                     micro_steps: int = MICRO_STEPS, n_agents: int = 1,
+                     split: CompositionalSplit | None = None,
+                     max_draws: int = 1000) -> list[GRNTarget]:
+    """Construction B: **one target per episode**, each reached from that episode's own start.
+
+    `make_grn_target` returns ONE target for a whole run and `make_grn_episodes` varies only the
+    start state, each drawn i.i.d. from the unperturbed stationary pool. **A single fixed target
+    plus start states from one distribution is exactly the setting in which one constant action
+    list is optimal**, and that is what F-31 found: a constant five-gene list matching the oracle
+    was a fact about how the episodes are built, not about gene regulation. Measured on the same
+    graph, same twenty episodes, same constant list, changing only this: ratio **0.6020 under A,
+    1.3072 under B** -- under B the constant list is **worse than doing nothing**, and 0 of 20
+    episodes end below their start rather than 20 of 20.
+
+    Each target is the endpoint of its own uniformly drawn plan executed **from that episode's
+    start cells**, which is what makes it reachable from where the method actually begins. Drawing
+    the plan from a shared pool start would give a target no policy could be expected to reach from
+    a different state, and the task would be hard for a reason that has nothing to do with planning.
+
+    The plan is still never shown to any method (D-19), and `split` still constrains it to the
+    training side for the validation construction, by the same redraw as `make_grn_target`.
+
+    **A and B are not one instrument.** Every committed GRN-500 record is construction A, so a B
+    figure and an A figure may not share a table cell, a ladder or a CI -- the same rule R10 carries
+    about floors and ceilings. The strongest degenerate policy has to be recomputed under B before
+    any B arm is read.
+    """
+    targets = []
+    for ep in episodes:
+        rng = make_rng(eval_seed, "grn-target-plan-per-episode", ep.index)
+        plan = sample_uniform_plan(rng, n_genes=graph.n_genes, horizon=horizon,
+                                   n_agents=n_agents)
+        if split is not None:
+            for _ in range(max_draws):
+                if bool(split.plans_are_training(plan.reshape(1, -1))[0]):
+                    break
+                plan = sample_uniform_plan(rng, n_genes=graph.n_genes, horizon=horizon,
+                                           n_agents=n_agents)
+            else:
+                raise RuntimeError(
+                    f"no admissible target plan in {max_draws} draws for episode {ep.index} from "
+                    f"seed {eval_seed}: the compositional split and the plan shape disagree")
+        cells, _ = rollout_plan(graph, plan,
+                                make_rng(eval_seed, "grn-target-exec-per-episode", ep.index),
+                                x0=ep.start_cells, micro_steps=micro_steps, n_cells=n_cells)
+        targets.append(GRNTarget(x_star=profile(cells), plan=plan, start_cells=ep.start_cells))
+    return targets
+
+
 def make_grn_episodes(pool: np.ndarray, eval_seed: int, n_episodes: int = N_EPISODES,
                       n_cells: int = N_CELLS) -> list[GRNEpisode]:
     """The `n_episodes` test start states, a function of (`pool`, `eval_seed`) only.
@@ -141,7 +192,8 @@ def make_grn_episodes(pool: np.ndarray, eval_seed: int, n_episodes: int = N_EPIS
 
 
 def evaluate_grn(episodes: list[GRNEpisode], plan_fn: Callable[[GRNEpisode], np.ndarray],
-                 graph: GRNGraph, target: GRNTarget, micro_steps: int = MICRO_STEPS,
+                 graph: GRNGraph, target: GRNTarget | list[GRNTarget],
+                 micro_steps: int = MICRO_STEPS,
                  n_cells: int = N_CELLS, replay_target: bool = False) -> dict:
     """Score one method on `episodes` by executing its plans in the **true** environment.
 
@@ -153,14 +205,28 @@ def evaluate_grn(episodes: list[GRNEpisode], plan_fn: Callable[[GRNEpisode], np.
     `replay_target` additionally re-executes the task's target plan from each start state under a
     fresh noise draw, giving the noise floor `log_reward_target_replay`. It doubles the cost, so
     it is off by default and is run once per (task, seed) rather than once per method.
+
+    **`target` may be a LIST, one per episode: that is construction B** (`make_grn_targets`). Taken
+    as a list rather than behind a flag so that a caller cannot ask for B and pass A's single
+    target, which would score every episode against the wrong profile and report nothing unusual.
+    The list must be exactly as long as `episodes`, and a mismatch is refused rather than zipped
+    short -- silently scoring the first k episodes is the failure this whole construction exists
+    to stop.
     """
     out: dict[str, list] = {"plans": [], "distance": [], "log_reward": [], "x_T": [],
                             "distance_start": [], "log_reward_start": []}
     if replay_target:
         out["log_reward_target_replay"] = []
         out["distance_target_replay"] = []
-    x_star = np.asarray(target.x_star)
-    for ep in episodes:
+    per_episode = isinstance(target, (list, tuple))
+    if per_episode and len(target) != len(episodes):
+        raise ValueError(
+            f"{len(target)} targets for {len(episodes)} episodes: under construction B each "
+            "episode has its own target, so a mismatch means the pairing is wrong rather than "
+            "that some episodes should be skipped")
+    targets = list(target) if per_episode else [target] * len(episodes)
+    for ep, tgt in zip(episodes, targets):
+        x_star = np.asarray(tgt.x_star)
         plan = np.asarray(plan_fn(ep))
         cells, _ = rollout_plan(graph, plan, ep.exec_rng("exec"), x0=ep.start_cells,
                                 micro_steps=micro_steps, n_cells=n_cells)
@@ -173,13 +239,20 @@ def evaluate_grn(episodes: list[GRNEpisode], plan_fn: Callable[[GRNEpisode], np.
         out["distance_start"].append(float(np.linalg.norm(ep.o_0 - x_star)))
         out["log_reward_start"].append(log_reward(ep.o_0, x_star))
         if replay_target:
-            cells_r, _ = rollout_plan(graph, target.plan, ep.exec_rng("replay"),
+            cells_r, _ = rollout_plan(graph, tgt.plan, ep.exec_rng("replay"),
                                       x0=ep.start_cells, micro_steps=micro_steps,
                                       n_cells=n_cells)
             x_r = profile(cells_r)
             out["distance_target_replay"].append(float(np.linalg.norm(x_r - x_star)))
             out["log_reward_target_replay"].append(log_reward(x_r, x_star))
-    return {k: np.asarray(v) for k, v in out.items()}
+    res = {k: np.asarray(v) for k, v in out.items()}
+    # The target(s) each episode was actually scored against, and the construction's name. Without
+    # this a B record and an A record are indistinguishable once they are in a directory together,
+    # and they may not share a table cell (R10, F-31).
+    res["x_star"] = (np.stack([np.asarray(t.x_star, dtype=np.float32) for t in targets])
+                     if per_episode else np.asarray(target.x_star, dtype=np.float32))
+    res["target_construction"] = np.asarray("per_episode" if per_episode else "shared")
+    return res
 
 
 def grn_metrics(outcome: dict, tau: float | None = None,

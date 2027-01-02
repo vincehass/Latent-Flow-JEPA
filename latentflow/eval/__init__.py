@@ -20,6 +20,7 @@ from .episodes import (
     grn_metrics,
     make_grn_episodes,
     make_grn_target,
+    make_grn_targets,
 )
 from .metrics import (
     benjamini_hochberg,
@@ -86,6 +87,7 @@ __all__ = [
     "mae_pseudobulk",
     "make_grn_episodes",
     "make_grn_target",
+    "make_grn_targets",
     "nashconv",
     "nashconv_from_samplers",
     "optimality_gap",

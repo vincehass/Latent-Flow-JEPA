@@ -2,6 +2,42 @@
 
 Add new entries at the top. ORCHESTRATOR forwards each OPEN entry to Vincent. Vincent (or ORCHESTRATOR quoting him) writes the answer and sets CLOSED.
 
+## ESC-024 — construction B is in the library and reachable by no run, because the planner is given one target  [OPEN]
+- Raised by: ORCHESTRATOR, 2027-01-02, while wiring PR 159's `make_grn_targets` to the command line.
+  Nothing is blocked today: the gene campaign's arms all run construction A. This decides whether a
+  construction-B number can exist at all, and it wants ruling before an arm is costed on the
+  assumption that it can.
+- **What is true now.** `make_grn_targets` builds one `GRNTarget` per episode and `evaluate_grn`
+  accepts the list, so the EVALUATOR is ready. No config selects it and `scripts/run.py` calls
+  `make_grn_target` (singular) at both of its sites, so **no run can produce a construction-B
+  record.** `target_construction` is written into the record, and on every run it says `shared`.
+- **Why a config knob does not finish it.** `make_plan_fn` takes `target.x_star` once, and
+  `gfn_plan_fn` closes over it inside `model_log_reward` when the plan function is built. Passing the
+  list to the evaluator while leaving that alone would have **the planner optimise one target and the
+  evaluator score another** — a run that completes, writes a plausible number, and measures nothing.
+  That is worse than the present state, where the construction is merely unreachable.
+- **It divides by planner, and the cheap half is genuinely cheap.** The search planners (`lf_shoot`,
+  `lf_cem`) score candidates against a reward built per call, so giving each episode its own target
+  costs one more reward construction per episode and no retraining. **The amortised planner is the
+  problem**: `train_tb` trains a policy against a fixed reward, so a target per episode is either a
+  policy per episode (twenty trainings where there was one) or a **goal-conditioned** policy.
+- **The goal-conditioned road already exists in the code and has never been exercised.**
+  `GFlowNetPlanner` carries `goal_dim`, `log_z_of(z0, goal=...)` and a `_conditioning` path that
+  raises a clear error at `goal_dim = 0`, and D-72/D-73 already fix the width as the masked x*. So
+  this is wiring a built road, not building one. **But no shipped config sets `goal_dim`, so no
+  record in the corpus was produced by a goal-conditioned planner**, and its first run would be its
+  first test — which is not where a campaign number should come from.
+- **What is wanted from the requester**, and either answer is workable:
+  (a) **Search planners only.** `lf_shoot` and `lf_cem` get construction B, the amortised arms stay
+      on A, and every table says which construction each row was measured under. Small, safe, and it
+      gives the honest comparison F-31 and F-32 ask for. Recommended if a number is wanted this week.
+  (b) **Goal-condition the amortised planner too.** Strictly better science and the thing the paper
+      would rather claim, but it is a new training regime whose first run is also its first
+      validation, and it cannot be costed from any record we hold.
+- **Do not read (a) as a limitation of the method.** It is a limitation of what has been RUN. A
+  goal-conditioned GFN against per-episode targets is the experiment F-32 makes interesting, and
+  saying so in the paper costs nothing; claiming we measured it would cost everything.
+
 ## ESC-021 — PushT-2's selection tie-break: RULED, the quantity exists  [CLOSED]
 - Raised by: BUILD, 2026-12-28, report 090, on instruction 089 items 2 and 3. Ruled by ORCHESTRATOR
   the same day, report 099.
