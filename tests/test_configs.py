@@ -549,3 +549,22 @@ def test_the_vicreg_arm_does_not_share_a_world_model_cache_key_with_the_shared_b
     # The positive control: an identical spec must give an identical key, or the test above would
     # pass on a key that is simply random.
     assert cache_key({"world_model": shared}) == cache_key({"world_model": dict(shared)})
+
+    # AND THE GAP VERIFY FOUND IN THE THREE ASSERTIONS ABOVE: they hold of a specification built
+    # here by hand, while the pipeline builds one through `world_model_spec`, which DROPS every
+    # name in `PLANNER_ONLY_WM_FIELDS` before hashing. So a key can move in this test and not move
+    # in the product. Measured: adding `info_lambda` to that tuple -- one word, and arguable, since
+    # a coefficient weighting an information objective could be talked into "fields only the planner
+    # reads" -- leaves all 114 tests in this file passing while the arm silently loads the shared
+    # block's weights. Exactly the failure the docstring above names.
+    #
+    # Asserted against the constant rather than by building a real spec, because that says what is
+    # meant in one line and does not need a device, a dataset or a seed to say it.
+    from latentflow.utils.wm_cache import PLANNER_ONLY_WM_FIELDS
+
+    for field in ("partition", "info_lambda"):
+        assert field not in PLANNER_ONLY_WM_FIELDS, (
+            f"{field} is filtered out of the cached specification, so the key does not move with "
+            f"it and this arm would load the shared block's trained weights")
+    assert "latent_reward" in PLANNER_ONLY_WM_FIELDS, (
+        "positive control: the constant is the one that filters fields out of the cache key")
