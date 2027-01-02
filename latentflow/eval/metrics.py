@@ -747,3 +747,35 @@ def effective_rank(embeddings: np.ndarray) -> float:
     p = s / total
     p = p[p > 0]
     return float(np.exp(-(p * np.log(p)).sum()))
+
+
+def centered_singular_spectrum(embeddings: np.ndarray) -> list[float]:
+    """The centred singular values, normalised by their sum: the whole shape behind a rank cell.
+
+    `effective_rank` is one number summarising this vector, and one number is why the rank argument
+    has run for two weeks without settling -- a batch whose variation sits in three directions and
+    one whose variation is spread evenly can read the same once the entropy is exponentiated, and
+    no record holds anything that could tell them apart. This is 128 floats and one SVD on a
+    validation batch, it is computed from the same matrix `effective_rank` already builds, and it
+    answers the question directly rather than through a statistic.
+
+    **Centred**, because the uncentered spectrum's leading value is the batch mean -- a component
+    shared by every sample, which is exactly the thing SADL says a regulariser on an endpoint
+    leaves free, and which makes the uncentered rank read about 126 of 128 on pure noise (F-29).
+
+    Normalised by the sum rather than returned raw so it can be read across arms of different latent
+    scales, with the caveat that normalising is also what makes it blind to scale: a latent shrunk
+    to zero has the spectrum of whatever noise remains. Read it beside `per_dim_std`, never alone.
+    """
+    x = np.asarray(embeddings, dtype=float)
+    if x.ndim != 2:
+        raise ValueError(f"expected a 2-D batch, got shape {x.shape}")
+    if x.shape[0] < 2:
+        raise ValueError(f"centring needs at least two samples, got {x.shape[0]}: with one sample "
+                         "the centred matrix is exactly zero and the spectrum would be all zeros, "
+                         "which is indistinguishable from total collapse")
+    s = np.linalg.svd(x - x.mean(axis=0, keepdims=True), compute_uv=False)
+    total = float(s.sum())
+    if total <= 0.0:
+        return [0.0] * int(s.size)
+    return [float(v) for v in (s / total)]
