@@ -154,7 +154,13 @@ def evaluate_grn(episodes: list[GRNEpisode], plan_fn: Callable[[GRNEpisode], np.
     fresh noise draw, giving the noise floor `log_reward_target_replay`. It doubles the cost, so
     it is off by default and is run once per (task, seed) rather than once per method.
     """
-    out: dict[str, list] = {"plans": [], "distance": [], "log_reward": [], "x_T": [],
+    # `o_0` and `x_star` join `x_T` so that the EXPRESSION-SPACE metrics the perturbation
+    # literature reports -- MAE, delta correlation, top-k DE-gene overlap -- can be computed from
+    # an outcome without re-running anything. They were always in hand here and simply never
+    # reached `grn_metrics`, so every committed GRN-500 record holds scalars alone and those
+    # metrics are a RE-RUN rather than a recompute for the existing corpus (found 1 Jan, after
+    # asserting the opposite).
+    out: dict[str, list] = {"plans": [], "distance": [], "log_reward": [], "x_T": [], "o_0": [],
                             "distance_start": [], "log_reward_start": []}
     if replay_target:
         out["log_reward_target_replay"] = []
@@ -167,6 +173,7 @@ def evaluate_grn(episodes: list[GRNEpisode], plan_fn: Callable[[GRNEpisode], np.
         x_T = profile(cells)
         out["plans"].append(plan.reshape(-1))
         out["x_T"].append(x_T.astype(np.float32))
+        out["o_0"].append(np.asarray(ep.o_0, dtype=np.float32))
         out["distance"].append(float(np.linalg.norm(x_T - x_star)))
         out["log_reward"].append(log_reward(x_T, x_star))
         # doing nothing is the reference point the planner has to beat
@@ -179,7 +186,83 @@ def evaluate_grn(episodes: list[GRNEpisode], plan_fn: Callable[[GRNEpisode], np.
             x_r = profile(cells_r)
             out["distance_target_replay"].append(float(np.linalg.norm(x_r - x_star)))
             out["log_reward_target_replay"].append(log_reward(x_r, x_star))
-    return {k: np.asarray(v) for k, v in out.items()}
+    res = {k: np.asarray(v) for k, v in out.items()}
+    res["x_star"] = x_star.astype(np.float32)
+    return res
+
+
+def _nanmean_or_nan(values) -> float:
+    """The mean of the defined values, or nan when none is defined -- without a RuntimeWarning."""
+    finite = [v for v in values if not np.isnan(v)]
+    return float(np.mean(finite)) if finite else float("nan")
+
+
+def expression_metrics(outcome: dict, k: int = 20) -> dict:
+    """The metrics the perturbation literature reports, beside our own ratio.
+
+    **Why these and not only `distance_ratio_to_start`.** That ratio is OURS: no reviewer in this
+    area will recognise it, it is a normalised progress measure chosen because below 1.0 reads as
+    progress, and it is a ratio-of-means rather than a mean-of-ratios. GEARS, PerturBench and the
+    Norman literature report MAE on expression, the correlation of the predicted DELTA, and the
+    overlap of the top-k differentially expressed genes. Those are computed here from `x_T`, `o_0`
+    and `x_star`, all of which `evaluate_grn` already has.
+
+    `o_0` is the unperturbed start profile, drawn from the unperturbed stationary pool (D-17), so
+    it is this task's control population and `x - o_0` is the perturbation's effect. The delta is
+    what the field scores, not the absolute profile: two methods can agree on expression and
+    disagree entirely on what the perturbation did.
+
+    **The ratio is NOT replaced.** Both travel together: ours is comparable across our own runs and
+    theirs is comparable with published work, and dropping either loses one of those.
+    """
+    x_T = np.asarray(outcome["x_T"], dtype=np.float64)
+    o_0 = np.asarray(outcome["o_0"], dtype=np.float64)
+    x_star = np.asarray(outcome["x_star"], dtype=np.float64)[None, :]
+
+    d_pred, d_true = x_T - o_0, x_star - o_0
+    k = int(min(k, x_T.shape[1]))
+
+    # TIES MUST NOT BE BROKEN BY GENE INDEX. A prediction that moves NOTHING has an all-zero
+    # delta, and a stable argsort then returns genes 0..k-1 -- which scored FULL overlap whenever
+    # the true DE genes happen to be the lowest-indexed, as they are in any synthetic fixture.
+    # Caught by a test asserting that doing nothing must not score 1.0; it is the degenerate-policy
+    # pattern R10 exists for, arriving inside a metric rather than inside a policy.
+    # A gene whose predicted delta is zero has not been called differentially expressed, so it is
+    # not eligible for the top k at all, and a prediction with none eligible scores 0.
+    def top_k(delta_row):
+        mag = np.abs(delta_row)
+        eligible = np.flatnonzero(mag > 0)
+        if eligible.size == 0:
+            return np.empty(0, dtype=np.int64)
+        return eligible[np.argsort(-mag[eligible], kind="stable")][:k]
+
+    overlap = np.array([len(set(top_k(p).tolist()) & set(top_k(t).tolist())) / k
+                        for p, t in zip(d_pred, np.broadcast_to(d_true, d_pred.shape))])
+
+    def pearson(a, b):
+        a = a - a.mean(); b = b - b.mean()
+        den = float(np.linalg.norm(a) * np.linalg.norm(b))
+        # A constant vector has no correlation defined; nan rather than 0.0, which would read as
+        # "measured and uninformative" instead of "not measurable".
+        return float(a @ b / den) if den > 0 else float("nan")
+
+    return {
+        "mae": float(np.abs(x_T - x_star).mean()),
+        "mae_start": float(np.abs(o_0 - x_star).mean()),
+        # `nanmean` of an all-nan list warns and returns nan; stated explicitly instead, because a
+        # warning in a metric's output is how a nan stops being noticed.
+        "delta_pearson_mean": _nanmean_or_nan(
+            [pearson(p, t) for p, t in zip(d_pred, np.broadcast_to(d_true, d_pred.shape))]),
+        f"de_top{k}_overlap_mean": float(overlap.mean()),
+        f"de_top{k}_overlap_median": float(np.median(overlap)),
+        "de_k": k,
+        # THE CHANCE LEVEL, ANALYTIC, so the overlap reads without a second baseline. Drawing k of
+        # n genes at random hits k/n of the true k in expectation. At k=20 over 500 genes that is
+        # 0.04, and the measured random-plan floor is 0.0475 over 20 episodes -- so a reader can
+        # see at once that blind search finds the right genes at chance. Without this an overlap of
+        # 0.05 looks like a small positive result rather than nothing.
+        "de_chance_level": float(k) / float(x_T.shape[1]),
+    }
 
 
 def grn_metrics(outcome: dict, tau: float | None = None,
@@ -206,6 +289,10 @@ def grn_metrics(outcome: dict, tau: float | None = None,
         # scale-free: 1 means the plan got no closer to x* than doing nothing
         "distance_ratio_to_start": float(d.mean() / outcome["distance_start"].mean()),
     }
+    # Beside the ratio, never instead of it. Absent on an outcome that predates the profiles
+    # rather than filled with a stand-in, which is how `success_rate` handles a missing tau.
+    if all(key in outcome for key in ("x_T", "o_0", "x_star")):
+        metrics.update(expression_metrics(outcome))
     if "log_reward_target_replay" in outcome:
         metrics["log_reward_target_replay_mean"] = float(
             outcome["log_reward_target_replay"].mean())

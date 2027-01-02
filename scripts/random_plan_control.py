@@ -78,6 +78,14 @@ def main() -> None:
                     help="K uniform draws scored on the TRUE simulator. K=1 is the control proper; "
                          "K>1 measures what search is worth when the model is taken out of it.")
     ap.add_argument("--eval-seed", type=int, default=12345)
+    ap.add_argument("--constant-plan", default=None, metavar="G1,G2,...",
+                    help="run the DEGENERATE policy instead of a random draw: this exact action "
+                         "list at every episode, consulting neither the state nor the dynamics. "
+                         "R10 requires declaring the strongest degenerate policy, and on this task "
+                         "it matches the oracle (F-31), so it is a first-class control rather "
+                         "than a curiosity. The list is TARGET-SPECIFIC -- two eval seeds have "
+                         "disjoint best lists -- so one carried across constructions measures "
+                         "nothing. Recomputed per construction or not quoted.")
     ap.add_argument("--work-root", default="/tmp/random-plan-control",
                     help="per-seed scratch; one process per seed, never a shared workdir")
     ap.add_argument("--out", default="results/grn500-random-plan-control/GRN-500/random_plan")
@@ -105,7 +113,7 @@ def main() -> None:
     episodes = make_grn_episodes(pool, args.eval_seed, n_episodes=args.episodes, n_cells=n_cells)
     x_star = np.asarray(target.x_star)
 
-    def plan_fn(episode):
+    def random_plan_fn(episode):
         rng = make_rng(args.eval_seed, "oracle-plans", episode.index)
         best, best_d = None, np.inf
         for j in range(args.best_of):
@@ -117,6 +125,25 @@ def main() -> None:
             if d < best_d:
                 best, best_d = plan, d
         return best
+
+    def constant_plan_fn_from(spec: str):
+        genes = [int(g) for g in str(spec).split(",") if g != ""]
+        if len(genes) != horizon:
+            raise SystemExit(f"--constant-plan needs {horizon} actions for this task's horizon, "
+                             f"got {len(genes)}; a short list would be padded with no-ops and the "
+                             f"row would not be the policy it claims to be")
+        bad = [g for g in genes if not 0 <= g <= n_genes]
+        if bad:
+            raise SystemExit(f"actions {bad} are outside 0..{n_genes} (0 is the no-op, g+1 knocks "
+                             f"out gene g)")
+        const = np.asarray(genes, dtype=np.int64).reshape(horizon, 1)
+
+        def plan_fn(episode):                      # noqa: ARG001 -- ignoring it IS the policy
+            return const
+        return plan_fn
+
+    plan_fn = (constant_plan_fn_from(args.constant_plan) if args.constant_plan is not None
+               else random_plan_fn)
 
     t0 = time.time()
     outcome = evaluate_grn(episodes, plan_fn, graph, target, micro_steps=micro, n_cells=n_cells)
