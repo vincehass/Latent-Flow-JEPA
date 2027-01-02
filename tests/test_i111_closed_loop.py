@@ -133,14 +133,48 @@ def test_the_recorded_plan_is_exactly_the_plan_that_was_executed(env, episodes):
     out = evaluate_pusht2_closed_loop(episodes[:1], act, env)
     plan = out["plans"][0].reshape(16, 2)
     state = episodes[0].state
+    # MEASURED ON TWO MACHINES, and the qualifier belongs in the number (PROTOCOL item 27). The
+    # 1e-13 this loop used to carry held on the Mac that wrote it and fails on x86 Linux, in CI and
+    # in ORCHESTRATOR's container alike. The cause is the amplification the docstring above already
+    # describes -- it is simply NOT CONFINED TO THE END POSE, which is what the first measurement
+    # concluded from one machine. Replaying faithfully here: exactly 0.0 through t = 8, then
+    # 2.99e-5, 3.55e-5 and 1.04e-4 as the trajectory passes the contact the solver resolves onto a
+    # different branch.
+    #
+    # The bound is relative to the success radius, because that is what can move a verdict: 1.04e-4
+    # is 2.1e-3 of the 0.05 radius, and 0.02 radii is ten times the largest faithful deviation seen.
+    tol = 0.02 * env.cfg.success_radius
     for t, full in seen:
         for field in ("block_pose", "block_vel", "pusher_pos", "pusher_vel"):
-            assert np.allclose(np.asarray(getattr(full, field), dtype=float),
-                               np.asarray(getattr(state, field), dtype=float),
-                               rtol=0, atol=1e-13), f"replan at t = {t} diverged in {field}"
+            dev = float(np.abs(np.asarray(getattr(full, field), dtype=float)
+                               - np.asarray(getattr(state, field), dtype=float)).max())
+            assert dev <= tol, (
+                f"replan at t = {t} diverged in {field} by {dev:.3e}, over the {tol:.3e} bound")
         state, _ = env.rollout_discrete(state, plan[t:t + CLOSED_LOOP.execute])
     assert np.allclose(np.asarray(state.block_pose, dtype=float), out["final_block_pose"][0],
-                       rtol=0, atol=1e-4 * env.cfg.success_radius)
+                       rtol=0, atol=tol)
+
+    # THE CONTROL BELONGS IN THIS TEST AND NOT BESIDE IT: a loosened tolerance is worth nothing
+    # without the measurement that it still rejects a wrong plan. Changing ONE action of sixteen
+    # moves the same replay by 1.47e-1 to 1.48 -- the faithful figure is 1.04e-4, so the separation is
+    # about 147x at the near end -- and the gap the bound sits in is therefore measured at BOTH
+    # ends, which is the only thing that makes relaxing it honest rather than convenient. The 50x
+    # asserted below sits well inside that.
+    wrong = plan.copy()
+    wrong[0, 0] = (int(wrong[0, 0]) + N_ACTIONS // 2) % N_ACTIONS
+    state = episodes[0].state
+    worst = 0.0
+    for t, full in seen:
+        # All four fields, as the loop above uses: measuring block_pose alone reads 9.37e-2 where
+        # the full state reads 1.47e-1, and a control that is stricter than the assertion it
+        # defends is a control that fails for its own reasons.
+        worst = max([worst] + [float(np.abs(np.asarray(getattr(full, f), dtype=float)
+                                            - np.asarray(getattr(state, f), dtype=float)).max())
+                               for f in ("block_pose", "block_vel", "pusher_pos", "pusher_vel")])
+        state, _ = env.rollout_discrete(state, wrong[t:t + CLOSED_LOOP.execute])
+    assert worst > 50 * tol, (
+        f"a plan with one action changed stayed within {worst:.3e} of the executed states, so this "
+        f"test's {tol:.3e} bound would accept a plan that was never run")
 
 
 def test_one_rollout_and_the_executed_segments_agree_to_a_measured_bound(env, episodes):

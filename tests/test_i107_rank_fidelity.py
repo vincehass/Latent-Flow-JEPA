@@ -114,11 +114,40 @@ def test_no_lf_shoot_record_carries_the_three_fields_the_instruction_first_named
     anyone would find out.
     """
     named = ("val_decoder_r2_rollout", "val_decoder_r2", "val_effective_rank")
-    files = sorted(ROOT.glob("results/**/lf_shoot/seed_*.json"))
-    assert files, "no lf_shoot records at all: this test is checking nothing"
+    # SCOPED TO GRN-500, which is the task instruction 107's measurement is ON. The glob used to be
+    # `results/**/lf_shoot/seed_*.json`, across every task, and instruction 111's open-loop PushT-2
+    # record -- `results/i111_pusht2_openloop/PushT-2/lf_shoot/seed_0.json`, the one record in the
+    # corpus that carries all three -- turned it red. Nothing about that record bears on the
+    # substitution check, because the check never reads a PushT-2 record.
+    #
+    # So the claim was right and its SCOPE was wrong, which is the more interesting of the two: a
+    # test widened past the thing it governs fails for reasons that are not faults, and the next
+    # person pays by loosening a guard that was doing its job.
+    files = sorted(ROOT.glob("results/**/GRN-500/lf_shoot/seed_*.json"))
+    assert files, "no GRN-500 lf_shoot records at all: this test is checking nothing"
     for f in files:
         keys = set(json.loads(f.read_text()).get("metrics", {}))
         assert not (keys & set(named)), f"{f.name} carries {keys & set(named)}"
+
+
+def test_the_one_record_that_does_carry_them_is_on_another_task():
+    """The control for the scoping above, so it cannot quietly become a test of nothing.
+
+    If a GRN-500 record ever starts carrying these, the test above goes red and the substitution
+    check can return to the quantities it was written for -- that is still how anyone finds out. But
+    a reader seeing the narrowed glob is owed the evidence that the narrowing was not a way of
+    hiding a real counterexample, so the record that prompted it is asserted to exist, on PushT-2,
+    carrying all three.
+    """
+    named = {"val_decoder_r2_rollout", "val_decoder_r2", "val_effective_rank"}
+    carriers = [f for f in sorted(ROOT.glob("results/**/lf_shoot/seed_*.json"))
+                if named <= set(json.loads(f.read_text()).get("metrics", {}))]
+    assert carriers, ("no record carries all three any more: if instruction 111's open-loop record "
+                      "was removed, the glob above can widen again")
+    for f in carriers:
+        assert "GRN-500" not in f.parts, (
+            f"{f} is a GRN-500 record carrying all three, which is exactly the case the test above "
+            "is meant to catch -- widen that glob back and revisit instruction 107 section 6.1")
 
 
 def test_the_substitution_check_rules_only_on_the_tight_quantities():
