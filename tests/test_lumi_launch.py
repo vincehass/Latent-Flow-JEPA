@@ -432,19 +432,62 @@ def test_records_a_run_wrote_block_a_resubmit_and_committed_ones_do_not(stubbed_
     try:
         # limb 1: nothing a run wrote -> accepted
         r = _run_with(stubbed_path, EXP=exp)
-        assert "a RUN wrote" not in (r.stdout + r.stderr), "an empty experiment was refused"
+        assert "not committed" not in (r.stdout + r.stderr), "an empty experiment was refused"
         # limb 2: a record git has not got -> refused, and the way out is shown
         record.write_text("{}")
         r = _run_with(stubbed_path, EXP=exp)
         out = r.stdout + r.stderr
         assert r.returncode != 0, f"a live record did not stop the submission:\n{out}"
-        assert "a RUN wrote" in out, out
+        assert "not committed" in out, out
         assert f"EXP={exp}_curves" in out, "the refusal does not show the way out of it"
         # limb 3: a deliberate continuation is still possible
         r = _run_with(stubbed_path, EXP=exp, EXP_APPEND="1")
-        assert "a RUN wrote" not in (r.stdout + r.stderr), "EXP_APPEND=1 did not let it proceed"
+        assert "not committed" not in (r.stdout + r.stderr), "EXP_APPEND=1 did not let it proceed"
     finally:
         record.unlink(missing_ok=True)
         for d in (live, live.parent, live.parent.parent):
             if d.is_dir() and not any(d.iterdir()):
                 d.rmdir()
+
+
+def test_the_resubmit_guard_survives_a_worktree(tmp_path: Path) -> None:
+    """`[ -d .git ]` is FALSE in a worktree, where `.git` is a FILE, so the guard vanished there.
+
+    VERIFY report 170 demonstrated it rather than reasoning about it: the block was skipped entirely
+    while `git status --porcelain` — the signal it needed — answered correctly two lines away. A
+    worktree is a normal way to check this repo out, and a guard that disappears with no word is the
+    shape pulled out of this file three times in one night.
+
+    Asserted on the real thing, because the fault was precisely that a plausible test of `.git`
+    disagreed with git itself.
+    """
+    wt = tmp_path / "wt"
+    r = subprocess.run(["git", "worktree", "add", "--detach", "-q", str(wt)],
+                       cwd=REPO, capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip(f"could not create a worktree here: {r.stderr.strip()}")
+    try:
+        assert (wt / ".git").is_file(), "this worktree has a .git DIRECTORY, so it cannot show the "
+        assert not (wt / ".git").is_dir(), "fault the test is about"
+        inside = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=wt,
+                                capture_output=True, text=True)
+        assert inside.returncode == 0, "git rev-parse --git-dir failed in a worktree"
+        # CODE LINES ONLY. The first version of this assertion read the whole file and went red on
+        # the COMMENT explaining the fault -- the same trap VERIFY report 166 found in the
+        # invocation guard, where the comment describing a fault padded the count asserting its
+        # absence. A textual guard has to exclude the prose, or the prose defeats it.
+        code = [ln for ln in SCRIPT.read_text().splitlines() if not ln.strip().startswith("#")]
+        assert any("git rev-parse --git-dir" in ln for ln in code), (
+            "the script still keys the guard on something other than git's own answer")
+        assert not any("[ -d .git ]" in ln for ln in code), (
+            "`[ -d .git ]` is back in the code, and it is false in exactly this worktree")
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=REPO,
+                       capture_output=True)
+
+
+def test_it_says_so_when_it_cannot_run_the_guard_at_all(stubbed_path: str, tmp_path: Path) -> None:
+    """Not a repository is a legitimate state; being silent about it is not."""
+    text = SCRIPT.read_text()
+    assert "the resubmit guard cannot run" in text, (
+        "the script skips the guard without a word when this is not a checkout")

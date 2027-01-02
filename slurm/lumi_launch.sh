@@ -70,16 +70,29 @@ esac
 # git did. A campaign superseding its own committed records is the normal way this works; writing
 # over records that a job still running put there minutes ago is the hazard, and those are exactly
 # the ones git reports as modified or untracked.
-if command -v git >/dev/null 2>&1 && [ -d .git ]; then
+# `[ -d .git ]` WAS FALSE IN A WORKTREE, where `.git` is a FILE, so this whole guard vanished with
+# no word while the signal it needed sat right there (VERIFY report 170, demonstrated rather than
+# reasoned). `git rev-parse --git-dir` is true in both a clone and a worktree and costs one line.
+# And when it is not a checkout at all, SAY SO: a guard that disappears quietly is the exact shape
+# pulled out of this file three times tonight.
+if ! command -v git >/dev/null 2>&1 || ! git rev-parse --git-dir >/dev/null 2>&1; then
+  say "   not a git checkout, so the resubmit guard cannot run -- check EXP='$EXP' yourself"
+else
   LIVE=$(git status --porcelain -- "results/$EXP" 2>/dev/null | wc -l || true)
   [ -n "$LIVE" ] || LIVE=0
   if [ "$LIVE" -gt 0 ] && [ "${EXP_APPEND:-0}" != "1" ]; then
-    die "experiment '$EXP' holds $LIVE record(s) that a RUN wrote and git has not got -- most
-   likely the jobs already running under this name. Submitting here writes the same paths
+    # The wording leads with the STATE and not with an inference about it: the condition is
+    # uncommitted records, which outlives the jobs that wrote them, so "the jobs already running"
+    # was untrue for anyone adding seeds to a finished set -- and the thing they need was the last
+    # clause (VERIFY report 170).
+    die "experiment '$EXP' holds $LIVE record(s) that are not committed: a run wrote them and git
+   has not got them. That is true while jobs are still writing AND after they have finished.
+   Submitting here writes the same paths
    (results/<experiment>/<task>/<method>/seed_<n>.json), and a reader can pick up a half-written
    record with nothing to flag it. Give the new set its own name:
        EXP=${EXP}_curves bash slurm/lumi_launch.sh
-   or, if you really are continuing this same set, EXP_APPEND=1 bash slurm/lumi_launch.sh"
+   or, if you really are continuing this same set, commit those records first, or pass
+       EXP_APPEND=1 bash slurm/lumi_launch.sh"
   fi
 fi
 
