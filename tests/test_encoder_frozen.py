@@ -201,7 +201,8 @@ def test_the_arm_is_reachable_from_a_config_and_from_the_command_line():
 
     A dataclass default is not a way to run anything. `apply_override` refuses a key no config file
     declares -- by design, so a misspelling cannot silently create a setting -- so until the
-    thirteen method configs declared `encoder_frozen`, the arm could be reached only by editing
+    method configs declared `encoder_frozen` (thirteen of them at the time; there are fourteen since
+    `vicreg_wm.yaml`), the arm could be reached only by editing
     source, and no `selected.json`, no `tab:hparams` cell and no record could ever name it. The
     flag merged in #107 and was unreachable until this change.
 
@@ -230,14 +231,21 @@ def test_the_arm_is_reachable_from_a_config_and_from_the_command_line():
 
 
 def test_every_method_config_declares_it_so_no_cell_can_be_silently_unfrozen():
-    """All thirteen, not just `world_model.yaml`: a baseline inheriting the block would otherwise
-    hit `apply_override`'s refusal when a sweep or a probe tried to set it."""
+    """All fourteen, not just `world_model.yaml`: a baseline inheriting the block would otherwise
+    hit `apply_override`'s refusal when a sweep or a probe tried to set it.
+
+    The count is pinned rather than read from a list, and it is worth keeping pinned even though it
+    costs an edit whenever a method config is added. It is the only thing standing between this test
+    and a glob that silently matches fewer files than exist -- and on 2 Jan it did its job: adding
+    `vicreg_wm.yaml` reddened this, which is how its author found that a new arm must declare the
+    field. A lower bound would have passed in silence.
+    """
     import glob
 
     import yaml
 
     files = sorted(glob.glob("configs/methods/*.yaml"))
-    assert len(files) == 13, files
+    assert len(files) == 14, files   # 2 Jan 2027: vicreg_wm.yaml (PR 161) is the fourteenth
     for f in files:
         with open(f) as fh:
             block = (yaml.safe_load(fh) or {}).get("world_model") or {}
