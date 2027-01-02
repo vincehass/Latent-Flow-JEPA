@@ -2341,8 +2341,21 @@ def main() -> None:
     }
     extra = {
         "timing": timing, "device_report": device_report(components),
+        # THE EXCLUSION LIST IS WHY THIS COMPREHENSION IS SAFE, and it named only `x_T` while
+        # `evaluate_grn` gained `o_0` and `x_star`. Measured by VERIFY at 60 genes and 2 episodes:
+        # the two new arrays were 3,519 of 3,798 bytes, 93 % of this block, about 8x that at 500
+        # genes, on every seed, in a public repo.
+        #
+        # All three go out rather than `x_T` coming back in, because keeping two of the trio
+        # enables nothing: the metrics cannot be recomputed from `o_0` and `x_star` without `x_T`,
+        # so the expensive version buys a recomputation nobody can perform. If that recomputation
+        # is ever wanted it is a deliberate flag, not a silent 8x on every gene record.
+        #
+        # `target_construction` is excluded as a NAME rather than an array -- it is a 0-d string
+        # (construction B, PR 159) and belongs beside the config, not under `per_episode`, where a
+        # reader would take it for one value per episode.
         "per_episode": {k: np.asarray(v).tolist() for k, v in outcome.items()
-                        if k not in ("x_T",)},
+                        if k not in ("x_T", "o_0", "x_star", "target_construction")},
         "target_plan": target.plan.reshape(-1).tolist(),
         "wm_history_tail": wm_out["history"][-5:],
         # M2.2: whether phase 1 was trained by this run or loaded from the shared cache, and the

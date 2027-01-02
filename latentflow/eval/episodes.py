@@ -220,6 +220,10 @@ def expression_metrics(outcome: dict, k: int = 20) -> dict:
     x_star = np.asarray(outcome["x_star"], dtype=np.float64)[None, :]
 
     d_pred, d_true = x_T - o_0, x_star - o_0
+    # The key is spelled with the REQUESTED k and the effective one is reported separately. A key
+    # built from the clamped value makes a table column keyed on the 500-gene spelling read a
+    # smaller arm as ABSENT rather than as renamed -- a \TBD where a number exists (VERIFY 171).
+    k_requested = int(k)
     k = int(min(k, x_T.shape[1]))
 
     # TIES MUST NOT BE BROKEN BY GENE INDEX. A prediction that moves NOTHING has an all-zero
@@ -253,14 +257,28 @@ def expression_metrics(outcome: dict, k: int = 20) -> dict:
         # warning in a metric's output is how a nan stops being noticed.
         "delta_pearson_mean": _nanmean_or_nan(
             [pearson(p, t) for p, t in zip(d_pred, np.broadcast_to(d_true, d_pred.shape))]),
-        f"de_top{k}_overlap_mean": float(overlap.mean()),
-        f"de_top{k}_overlap_median": float(np.median(overlap)),
+        f"de_top{k_requested}_overlap_mean": float(overlap.mean()),
+        f"de_top{k_requested}_overlap_median": float(np.median(overlap)),
+        # What k actually was, which differs from the spelling only on an arm with fewer genes
+        # than k. Read this, never the key, when comparing two arms.
         "de_k": k,
+        "de_k_requested": k_requested,
         # THE CHANCE LEVEL, ANALYTIC, so the overlap reads without a second baseline. Drawing k of
         # n genes at random hits k/n of the true k in expectation. At k=20 over 500 genes that is
         # 0.04, and the measured random-plan floor is 0.0475 over 20 episodes -- so a reader can
         # see at once that blind search finds the right genes at chance. Without this an overlap of
         # 0.05 looks like a small positive result rather than nothing.
+        #
+        # PROVENANCE OF THE 0.0475: measured by ORCHESTRATOR in its own container on data seed 2 at
+        # eval seed 12345, NOT read from any committed record -- nothing under `results/` carries a
+        # `de_top` key yet, so do not go looking for its witness there (VERIFY 171).
+        #
+        # AND THE REAL NO-OP DOES NOT GIVE A ZERO DELTA. Through the simulator, doing nothing
+        # yields unstructured noise scoring about 0.35 against the analytic chance of 0.333, so the
+        # zero-delta eligibility rule above never fires on a simulated outcome: it guards the
+        # ANALYTIC degenerate case, and the simulated one lands at chance by a different route.
+        # The two read alike in a table and are not the same thing. `mae` 0.4407 against
+        # `mae_start` 0.3800 there -- doing nothing moves AWAY from the target.
         "de_chance_level": float(k) / float(x_T.shape[1]),
     }
 

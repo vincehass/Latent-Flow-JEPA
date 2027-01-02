@@ -66,12 +66,26 @@ def test_the_delta_is_scored_and_not_the_absolute_profile():
         "correlation must travel with it")
 
 
-def test_k_is_clamped_to_the_gene_count_rather_than_overrunning():
+def test_k_is_clamped_to_the_gene_count_but_the_KEY_keeps_the_requested_k():
+    """Clamping the VALUE is right; clamping the key's spelling was not.
+
+    This test used to assert `de_top4_overlap_mean` on a four-gene arm, which is the behaviour
+    VERIFY report 171 asked to change and was right to: a table column keyed on the 500-gene
+    spelling then reads a smaller arm as **absent rather than renamed**, printing a \TBD where a
+    number exists. The key now carries the requested k and `de_k` carries the effective one, so
+    comparing two arms means reading `de_k` and never the key.
+    """
     g = 4
     o0 = np.zeros((1, g)); xs = np.arange(g, dtype=float)
     m = expression_metrics(outcome(np.tile(xs, (1, 1)), o0, xs), k=20)
-    assert m["de_k"] == g
-    assert "de_top4_overlap_mean" in m
+    assert m["de_k"] == g, "the value must still be clamped, or top_k overruns the gene count"
+    assert m["de_k_requested"] == 20
+    assert "de_top20_overlap_mean" in m, "the key must keep the requested k"
+    assert "de_top4_overlap_mean" not in m, (
+        "both spellings present would be worse than either: a table would read whichever it "
+        "happened to ask for and two arms could answer under different keys")
+    assert m["de_chance_level"] == g / g, (
+        "the chance level must use the EFFECTIVE k: drawing 4 of 4 genes hits all of them")
 
 
 def test_a_prediction_that_moves_nothing_cannot_score_full_overlap():
