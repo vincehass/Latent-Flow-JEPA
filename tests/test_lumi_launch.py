@@ -336,8 +336,13 @@ def test_an_unknown_flag_is_refused_rather_than_ignored() -> None:
 def _run_with(stubbed_path: str, **extra) -> subprocess.CompletedProcess:
     # LUMI_SIF so the dry run reaches section 7: without it the script stops at section 4 on the
     # pinned container, which is correct behaviour and would make these tests pass over the code.
-    env = dict(os.environ, PATH=stubbed_path, USER=FAKE_USER,
-               LUMI_SIF=str(Path(stubbed_path.split(":")[0]) / "module"),
+    #
+    # The tier roots come from `_live_env`, which is where the redirection added for #150 lives.
+    # Without it this helper took the REAL `/project/{id}/{user}/...`, `mkdir -p` succeeded only as
+    # root, and section 3 killed the run two sections before the code under test: green as uid 0,
+    # red on CI. That is the third appearance of the same fault, and the second time it read as a
+    # local pass for VERIFY (reports 167 and 170). A helper that reaches section 3 must redirect.
+    env = dict(_live_env(stubbed_path),
                # Section 6 refuses to go on without a corpus, correctly (D-51: this script must
                # never prepare one). The script's own knob is what lets the test reach section 7
                # without 240 stub files standing in for a measurement.
@@ -398,9 +403,12 @@ def test_an_absent_corpus_reaches_the_refusal_instead_of_dying_silently(stubbed_
     `test_an_absent_corpus_does_not_break_the_count` passed throughout, because the earlier fault it
     was written for stopped the script before this one could fire.
     """
-    env = dict(os.environ, PATH=stubbed_path, USER=FAKE_USER,
-               LUMI_SIF=str(Path(stubbed_path.split(":")[0]) / "module"),
-               SCRATCH_DIR="/definitely/not/a/directory/here")
+    # The scratch root must be CREATABLE and simply hold no corpus. The first version pointed it
+    # at `/definitely/not/a/directory/here`, which section 3 tries to `mkdir -p`: that succeeds as
+    # root, creating it at the filesystem root, and fails for anyone else -- so the test measured
+    # the privileges of whoever ran it. `_live_env`'s scratch root is a temp directory with no
+    # `data/grn500` under it, which is the condition this test is actually about.
+    env = dict(_live_env(stubbed_path))
     env.pop("LUMI_PROJECT", None)
     r = subprocess.run(["bash", str(SCRIPT), "--dry-run"], cwd=REPO, env=env,
                        capture_output=True, text=True, timeout=120)
