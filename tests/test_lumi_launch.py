@@ -329,3 +329,173 @@ def test_an_unknown_flag_is_refused_rather_than_ignored() -> None:
     r = subprocess.run(["bash", str(SCRIPT), "--dry-runn"], capture_output=True, text=True)
     assert r.returncode == 2, f"a typo must not submit; got {r.returncode}"
     assert "unknown argument" in r.stderr
+
+
+# --- the experiment name, added when a SECOND set had to run beside a live one ---------------
+
+def _run_with(stubbed_path: str, **extra) -> subprocess.CompletedProcess:
+    # LUMI_SIF so the dry run reaches section 7: without it the script stops at section 4 on the
+    # pinned container, which is correct behaviour and would make these tests pass over the code.
+    #
+    # The tier roots come from `_live_env`, which is where the redirection added for #150 lives.
+    # Without it this helper took the REAL `/project/{id}/{user}/...`, `mkdir -p` succeeded only as
+    # root, and section 3 killed the run two sections before the code under test: green as uid 0,
+    # red on CI. That is the third appearance of the same fault, and the second time it read as a
+    # local pass for VERIFY (reports 167 and 170). A helper that reaches section 3 must redirect.
+    env = dict(_live_env(stubbed_path),
+               # Section 6 refuses to go on without a corpus, correctly (D-51: this script must
+               # never prepare one). The script's own knob is what lets the test reach section 7
+               # without 240 stub files standing in for a measurement.
+               CORPUS_FILES_EXPECTED="0", **extra)
+    env.pop("LUMI_PROJECT", None)
+    return subprocess.run(["bash", str(SCRIPT), "--dry-run"], cwd=REPO, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_the_experiment_name_defaults_to_the_one_the_campaign_has_been_using() -> None:
+    """`main1` by default, so the line he already ran keeps meaning what it meant."""
+    text = SCRIPT.read_text()
+    assert "EXP=${EXP:-main1}" in text
+    assert 'tune "$EXP" grn500' in text, (
+        "the override exists but the submission still passes a literal experiment, so setting EXP "
+        "would change the message and not the job")
+
+
+def test_a_second_set_can_be_given_its_own_experiment(stubbed_path: str) -> None:
+    """Why this exists: a record's path is `<root>/<experiment>/<task>/<method>/seed_<n>.json`.
+
+    Resubmitting at the same name writes the files the running jobs are still writing, and a reader
+    can pick up a half-written record with nothing to flag it. This is the one-token difference
+    between a safe parallel submission and corrupting a campaign that is 98 % training.
+    """
+    r = _run_with(stubbed_path, EXP="main1_curves")
+    out = r.stdout + r.stderr
+    assert "main1_curves" in out, f"the override never reached the output:\n{out}"
+
+
+def test_a_name_that_is_not_a_directory_is_refused(stubbed_path: str) -> None:
+    """An experiment name becomes a directory, so a slash would scatter records out of the root.
+
+    Refused rather than sanitised: a silently rewritten name means the records land somewhere the
+    person did not ask for and will not look.
+    """
+    for bad in ("main1/../etc", "main one", "main1;rm"):
+        r = _run_with(stubbed_path, EXP=bad)
+        out = r.stdout + r.stderr
+        assert r.returncode != 0, f"EXP={bad!r} was accepted:\n{out}"
+        assert "letters, digits" in out, f"EXP={bad!r} failed for the wrong reason:\n{out}"
+
+
+def test_a_good_name_is_not_refused_by_that_check(stubbed_path: str) -> None:
+    """The positive control, without which the test above passes on any script that always dies."""
+    r = _run_with(stubbed_path, EXP="main1_curves-2")
+    assert "letters, digits" not in (r.stdout + r.stderr), "a valid name was refused"
+
+
+def test_an_absent_corpus_reaches_the_refusal_instead_of_dying_silently(stubbed_path: str) -> None:
+    """The fault this caught: the script stopped after section 6's HEADER and explained nothing.
+
+    `set -o pipefail` plus an absent directory made `find` exit 1, the pipeline inherited it, the
+    assignment failed and `set -e` killed the run -- so the refusal that tells you to copy the
+    corpus was unreachable in precisely the case it exists for. The surrounding comment had claimed
+    a `|| true` that was not in the code, which is why reading the comment did not find it.
+
+    `test_an_absent_corpus_does_not_break_the_count` passed throughout, because the earlier fault it
+    was written for stopped the script before this one could fire.
+    """
+    # The scratch root must be CREATABLE and simply hold no corpus. The first version pointed it
+    # at `/definitely/not/a/directory/here`, which section 3 tries to `mkdir -p`: that succeeds as
+    # root, creating it at the filesystem root, and fails for anyone else -- so the test measured
+    # the privileges of whoever ran it. `_live_env`'s scratch root is a temp directory with no
+    # `data/grn500` under it, which is the condition this test is actually about.
+    env = dict(_live_env(stubbed_path))
+    env.pop("LUMI_PROJECT", None)
+    r = subprocess.run(["bash", str(SCRIPT), "--dry-run"], cwd=REPO, env=env,
+                       capture_output=True, text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert "== 6. the GRN-500 corpus ==" in out, out
+    assert "no GRN-500 corpus here" in out, (
+        "the script stopped at section 6 without saying why; the refusal naming the corpus is the "
+        f"whole point of that section:\n{out}")
+    assert "0 shards" in out, f"the count did not survive an absent directory:\n{out}"
+
+
+def test_records_a_run_wrote_block_a_resubmit_and_committed_ones_do_not(stubbed_path: str,
+                                                                       tmp_path: Path) -> None:
+    """VERIFY report 169's residual: the dangerous name is a VALID one already in use.
+
+    The guard cannot key on "the directory holds records", which was its first form: `results/main1`
+    is COMMITTED, so it exists in every clone and that version fired always, making the documented
+    default unusable. It broke seven tests in this file, which is how it was caught. The signal that
+    separates the cases is whether a RUN wrote the records or git did -- a campaign superseding its
+    own committed records is normal; overwriting what a running job wrote minutes ago is the hazard.
+
+    Both limbs in one test, because either alone passes on a guard that is simply always off or
+    always on.
+    """
+    exp = "guardtest_9fa3"
+    live = REPO / "results" / exp / "GRN-500" / "world_model"
+    live.mkdir(parents=True, exist_ok=True)
+    record = live / "seed_0.json"
+    try:
+        # limb 1: nothing a run wrote -> accepted
+        r = _run_with(stubbed_path, EXP=exp)
+        assert "not committed" not in (r.stdout + r.stderr), "an empty experiment was refused"
+        # limb 2: a record git has not got -> refused, and the way out is shown
+        record.write_text("{}")
+        r = _run_with(stubbed_path, EXP=exp)
+        out = r.stdout + r.stderr
+        assert r.returncode != 0, f"a live record did not stop the submission:\n{out}"
+        assert "not committed" in out, out
+        assert f"EXP={exp}_curves" in out, "the refusal does not show the way out of it"
+        # limb 3: a deliberate continuation is still possible
+        r = _run_with(stubbed_path, EXP=exp, EXP_APPEND="1")
+        assert "not committed" not in (r.stdout + r.stderr), "EXP_APPEND=1 did not let it proceed"
+    finally:
+        record.unlink(missing_ok=True)
+        for d in (live, live.parent, live.parent.parent):
+            if d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+
+
+def test_the_resubmit_guard_survives_a_worktree(tmp_path: Path) -> None:
+    """`[ -d .git ]` is FALSE in a worktree, where `.git` is a FILE, so the guard vanished there.
+
+    VERIFY report 170 demonstrated it rather than reasoning about it: the block was skipped entirely
+    while `git status --porcelain` — the signal it needed — answered correctly two lines away. A
+    worktree is a normal way to check this repo out, and a guard that disappears with no word is the
+    shape pulled out of this file three times in one night.
+
+    Asserted on the real thing, because the fault was precisely that a plausible test of `.git`
+    disagreed with git itself.
+    """
+    wt = tmp_path / "wt"
+    r = subprocess.run(["git", "worktree", "add", "--detach", "-q", str(wt)],
+                       cwd=REPO, capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip(f"could not create a worktree here: {r.stderr.strip()}")
+    try:
+        assert (wt / ".git").is_file(), "this worktree has a .git DIRECTORY, so it cannot show the "
+        assert not (wt / ".git").is_dir(), "fault the test is about"
+        inside = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=wt,
+                                capture_output=True, text=True)
+        assert inside.returncode == 0, "git rev-parse --git-dir failed in a worktree"
+        # CODE LINES ONLY. The first version of this assertion read the whole file and went red on
+        # the COMMENT explaining the fault -- the same trap VERIFY report 166 found in the
+        # invocation guard, where the comment describing a fault padded the count asserting its
+        # absence. A textual guard has to exclude the prose, or the prose defeats it.
+        code = [ln for ln in SCRIPT.read_text().splitlines() if not ln.strip().startswith("#")]
+        assert any("git rev-parse --git-dir" in ln for ln in code), (
+            "the script still keys the guard on something other than git's own answer")
+        assert not any("[ -d .git ]" in ln for ln in code), (
+            "`[ -d .git ]` is back in the code, and it is false in exactly this worktree")
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=REPO,
+                       capture_output=True)
+
+
+def test_it_says_so_when_it_cannot_run_the_guard_at_all(stubbed_path: str, tmp_path: Path) -> None:
+    """Not a repository is a legitimate state; being silent about it is not."""
+    text = SCRIPT.read_text()
+    assert "the resubmit guard cannot run" in text, (
+        "the script skips the guard without a word when this is not a checkout")

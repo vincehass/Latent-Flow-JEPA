@@ -48,6 +48,54 @@ mask() { sed -E -e 's/project_[0-9]+/project_XXXX/g' -e "s/\\b${_user}\\b/USER/g
 say()  { printf '%s\n' "$*" | mask; }
 die()  { printf 'STOPPED: %s\n' "$*" | mask >&2; exit 1; }
 
+# The experiment name, overridable because a SECOND set cannot share the first's, and checked
+# HERE rather than at the submission: a bad name should cost nothing, not six sections of checks.
+EXP=${EXP:-main1}
+case "$EXP" in
+  *[!A-Za-z0-9_-]*) die "EXP=$EXP: an experiment name becomes a directory, so letters, digits,
+   underscores and hyphens only -- a slash or a space would scatter records outside the root where
+   nothing would find them." ;;
+esac
+
+# VERIFY report 169's residual, and it is the hazard that matters: the character check above
+# refuses a name that is not a directory, but **the name that destroys work is a VALID one already
+# in use** -- and the default, `main1`, is exactly that name.
+#
+# The first version of this guard refused any EXP whose directory held records, and it was WRONG:
+# `results/main1` is COMMITTED IN THE REPO, so it exists in every clone and the guard fired always,
+# making the documented default unusable and sending you to find an override flag at one in the
+# morning. It broke seven of this file's own tests, which is how it was caught.
+#
+# The signal that actually separates the two cases is whether a RUN wrote the records or whether
+# git did. A campaign superseding its own committed records is the normal way this works; writing
+# over records that a job still running put there minutes ago is the hazard, and those are exactly
+# the ones git reports as modified or untracked.
+# `[ -d .git ]` WAS FALSE IN A WORKTREE, where `.git` is a FILE, so this whole guard vanished with
+# no word while the signal it needed sat right there (VERIFY report 170, demonstrated rather than
+# reasoned). `git rev-parse --git-dir` is true in both a clone and a worktree and costs one line.
+# And when it is not a checkout at all, SAY SO: a guard that disappears quietly is the exact shape
+# pulled out of this file three times tonight.
+if ! command -v git >/dev/null 2>&1 || ! git rev-parse --git-dir >/dev/null 2>&1; then
+  say "   not a git checkout, so the resubmit guard cannot run -- check EXP='$EXP' yourself"
+else
+  LIVE=$(git status --porcelain -- "results/$EXP" 2>/dev/null | wc -l || true)
+  [ -n "$LIVE" ] || LIVE=0
+  if [ "$LIVE" -gt 0 ] && [ "${EXP_APPEND:-0}" != "1" ]; then
+    # The wording leads with the STATE and not with an inference about it: the condition is
+    # uncommitted records, which outlives the jobs that wrote them, so "the jobs already running"
+    # was untrue for anyone adding seeds to a finished set -- and the thing they need was the last
+    # clause (VERIFY report 170).
+    die "experiment '$EXP' holds $LIVE record(s) that are not committed: a run wrote them and git
+   has not got them. That is true while jobs are still writing AND after they have finished.
+   Submitting here writes the same paths
+   (results/<experiment>/<task>/<method>/seed_<n>.json), and a reader can pick up a half-written
+   record with nothing to flag it. Give the new set its own name:
+       EXP=${EXP}_curves bash slurm/lumi_launch.sh
+   or, if you really are continuing this same set, commit those records first, or pass
+       EXP_APPEND=1 bash slurm/lumi_launch.sh"
+  fi
+fi
+
 say "== 1. where am I =="
 command -v lumi-allocations >/dev/null 2>&1 || die \
   "lumi-allocations is not on PATH, so this is not a LUMI login node. Paste this on uan01."
@@ -205,7 +253,13 @@ CORPUS="$SCRATCH_DIR/data/grn500"
 # third status-through-a-pipe fault in this script. `find` failing means the directory is absent,
 # which `wc -l` already reports as 0, so the fallback was never reachable for the case it was
 # written for. Trailing `|| true` keeps a `find` permission warning from ending the script.
-have=$(find "$CORPUS" -name '*.npz' 2>/dev/null | wc -l)
+# The `|| true` this comment has always claimed WAS NOT IN THE CODE. Under `set -o pipefail` an
+# absent directory makes `find` exit 1, the pipeline inherits it, the assignment fails and `set -e`
+# kills the script **immediately after printing this section's header and before anything explains
+# why** -- which also makes the helpful refusal below, the one that tells you to copy the corpus,
+# unreachable in the exact case it was written for. Verified: the bare form exits 1 on a missing
+# directory, the form below reports 0.
+have=$(find "$CORPUS" -name '*.npz' 2>/dev/null | wc -l || true)
 [ -n "$have" ] || have=0
 if [ "$have" -ge "$CORPUS_FILES_EXPECTED" ]; then
   say "   corpus already present ($have shards of $CORPUS_FILES_EXPECTED expected)"
@@ -280,19 +334,25 @@ say "== 7. the world-model training =="
 # arms are scored under, so it is the right thing to spend the allocation on tonight while that
 # question is settled. Our five variants share one world model; each baseline trains its own.
 METHODS="world_model pldm sigreg_wm hwm latdiff"
+# The experiment name, overridable because a SECOND set cannot share the first's. A record's path
+# is `<root>/<experiment>/<task>/<method>/seed_<n>.json` (`latentflow/utils/results.py`), so
+# resubmitting at the same name writes the files the running jobs are still writing, and a reader
+# can pick up a half-written record with nothing to flag it. Submitting a curve-carrying set beside
+# a running one is exactly the case this exists for:
+#     EXP=main1_curves bash slurm/lumi_launch.sh
 # No dependency: the corpus is never built by this script (D-51), so by the time training is
 # submitted the data is already on disk and there is nothing to wait for.
 DEP=""
 JOBS=""
 for m in $METHODS; do
-  if [ "$DRY_RUN" -eq 1 ]; then say "   (dry run) would submit phase-1 sweep for $m"; continue; fi
-  out=$(PHASE1=1 SBATCH_EXTRA="$DEP" slurm/submit.sh --cluster lumi tune main1 grn500 "$m" 2>&1) || {
+  if [ "$DRY_RUN" -eq 1 ]; then say "   (dry run) would submit phase-1 sweep for $m at experiment $EXP"; continue; fi
+  out=$(PHASE1=1 SBATCH_EXTRA="$DEP" slurm/submit.sh --cluster lumi tune "$EXP" grn500 "$m" 2>&1) || {
     printf '%s\n' "$out" | mask >&2; say "   $m would not submit; continuing with the rest"; continue; }
   jid=$(printf '%s\n' "$out" | grep -oE 'Submitted batch job [0-9]+' | grep -oE '[0-9]+$' | tail -1)
   [ -n "$jid" ] && { JOBS="$JOBS $jid"; say "   $m -> job $jid"; } || say "   $m submitted, no id parsed"
 done
 
 say "== done =="
-say "world-model training:${JOBS:- none}"
+say "world-model training at experiment $EXP:${JOBS:- none}"
 say "watch with:  squeue --me"
 say "nothing above carries the project id or the username; paste it as it stands"
