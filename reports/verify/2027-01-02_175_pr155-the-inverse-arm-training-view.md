@@ -56,11 +56,19 @@ Both `scripts/run_norman_inverse_arm.py:114` and `scripts/run_norman_inverse_con
 is consistent whatever the halving does, and the row that matters — arm against the additive baseline
 against the oracle — reads all three off one library.
 
-I did **not** re-derive the accompanying claim that the library is half-cell for every condition; it
-reads against what the project recorded after #154 (only the episodes are half-split). Nothing in this
-PR turns on which is right, because the three quantities share a library either way, but **the
-sentence should be settled before it reaches a figure caption**, since it changes what the ceiling
-means rather than what the arm scores.
+I did **not** re-derive the accompanying claim that the library is half-cell for every condition, and
+wrote that it read against what the project had recorded after #154 ("only the episodes are
+half-split"). **Settled while this report was open, and the claim is right: the record was the
+imprecise half.** `build_split`'s loop runs over **every** condition and appends
+`data.expression[idx[half:]].mean(axis=0)` to `library` for each (`norman_inverse.py:142`), with the
+class docstring at `:48-56` saying so in as many words. What is episode-specific is which conditions
+are **held out**, not which are **halved** — two things that read alike in a note and are not the same.
+
+So the ceiling means what it should: every candidate the oracle ranks carries the same half-cell
+noise, and `whole` is the separate array the additive baseline reads. An episode's own entry half-cell
+while its competitors were whole-cell is precisely the asymmetry #154 removed — it put the noise on
+the right answer and depressed the ceiling. Nothing in this PR turned on it either way; the sentence
+is now safe for a caption.
 
 ## Recommendation
 
