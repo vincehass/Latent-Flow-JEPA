@@ -685,3 +685,42 @@ the measured 7.00; the half that moved is the other one, and it moved down.
 **What a three-seed version would cost, if §3's transfer brings the seeds:** 3 x 1.113 h of wall at
 this worker count, or **16.0 core-h**, against the 24.5 BUILD first quoted and the "small" §3 first
 quoted. Neither bound was right.
+
+## Instruction 112's stepwise planner on GRN-500, and the rate every column here runs at (BUILD report 098)
+
+One run, seed 100, 100 episodes, full 20,000-step budget, `mps:0`, clean tree at `a6f08dd`.
+**1.0191 Mac-h in all (3,668.8 s).** Walls are listed apart because a total cannot say which half
+moved.
+
+| stage | wall | per episode |
+|---|---|---|
+| `run.py` entire, of which phase 1 was 491.8 s | 1,109.2 s | — |
+| the stepwise arm, 2,505 model forwards + 5 true integrations an episode | 1,016.8 s | **10.168 s** |
+| the constant policy's selection scan, 501 true integrations at one episode | 508.1 s | paid **once** |
+| the constant policy, 5 true integrations an episode | 507.2 s | 5.072 s |
+| the uniform floor, 5 true integrations an episode | 506.1 s | 5.061 s |
+| the target-construction check, three rebuilt targets | 20.2 s | — |
+
+**The rate to price GRN-500 work from: 1.0122 s a true integration**, measured as the floor's 500
+integrations in 506.1 s on this machine and device. Everything below follows from it.
+
+**The oracle is 2,535.6 s an episode and that figure is DERIVED, not measured** — 2,505 integrations
+at the rate above. The oracle was not run on these episodes. It is safe to derive a *cost* this way
+and it is marked so that no one later reads it as a measured wall; no oracle *result* is quoted on
+this construction.
+
+**Two warnings for anyone costing the next item from this row.**
+
+*Do not price a learned arm from the oracle's rate.* The arm searches the identical 2,505 candidates
+at **1/249th** of the cost, because a scoring is a batched model forward rather than a simulation.
+Pricing the arm at the oracle's rate over-prices it by that factor.
+
+*Do not price a five-integration control from the arm's rate either.* The control and the floor cost
+5.07 s an episode against the arm's 10.168 s, and the difference is entirely the 2,505 forwards.
+
+**Phase 1 on this task and seed cost 491.8 s here against instruction 108's 419.8 s, 17 % higher**, on
+the same machine and device. Recorded, not explained. `wm_history` is in the record now, so the
+executed budget is readable per F-17 rather than inferred from `config.train.steps`.
+
+**What this row does NOT price.** The four D-94 baselines under this planner, the other nine graph
+seeds, and GRN-500-2A, none of which is run (report 098 §7).
