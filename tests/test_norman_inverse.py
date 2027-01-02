@@ -13,6 +13,7 @@ from latentflow.envs.perturbseq import Norman2019
 from latentflow.eval.norman_inverse import (
     additive_profiles,
     all_pairs,
+    arm_training_view,
     build_split,
     distances,
     score_ranking,
@@ -150,3 +151,54 @@ def test_every_candidate_carries_the_same_noise_in_the_library():
     # Every condition is halved, episode or not: `library` and `whole` differ everywhere.
     assert not np.allclose(split.library, split.whole)
     assert split.library.shape == split.whole.shape
+
+def test_the_arm_view_holds_no_cell_of_any_episode():
+    """THE constraint: an arm must never see an episode's cells, in either half.
+
+    The library half of an episode is in `split.library` because the oracle is the ceiling by
+    definition and may look up the answer. An arm trained on those cells would reach the ceiling by
+    memorising it, and nothing downstream would tell the difference.
+    """
+    data = toy(n_per=10, noise=0.1, seed=11)
+    split = build_split(data, seed=11)
+    view = arm_training_view(data, split)
+
+    assert split.episodes, "the fixture has no episodes; this would check nothing"
+    for c in split.episodes:
+        assert not [p for p in view.perturbations if tuple(sorted(p)) == tuple(sorted(c))], (
+            f"the arm view still carries cells of episode {c}")
+
+
+def test_the_arm_view_keeps_every_non_episode_condition_whole():
+    """Stricter than the library half, but not stricter than it needs to be.
+
+    Singles and trainable duals are nobody's held-out measurement, so halving them would cost the
+    arm data without closing a leak. Asserted by cell count, condition by condition.
+    """
+    data = toy(n_per=10, noise=0.1, seed=12)
+    split = build_split(data, seed=12)
+    view = arm_training_view(data, split)
+    held = set(split.episodes)
+
+    checked = 0
+    for c in data.conditions():
+        if c in held:
+            continue
+        checked += 1
+        before = sum(1 for p in data.perturbations if p == c)
+        after = sum(1 for p in view.perturbations if p == c)
+        assert after == before, f"{c} lost {before - after} of {before} cells"
+    assert checked > 0, "no non-episode condition existed to check"
+    assert int(view.control_mask().sum()) == int(data.control_mask().sum())
+
+
+def test_the_arm_view_follows_the_held_out_fraction():
+    """At a lower fraction fewer duals are episodes, so the arm may train on more of them.
+
+    Without this, a view that hard-coded "drop every dual" would pass both tests above.
+    """
+    data = toy(n_per=10, noise=0.1, seed=13)
+    all_held = arm_training_view(data, build_split(data, seed=13, held_out_fraction=1.0))
+    some_held = arm_training_view(data, build_split(data, seed=13, held_out_fraction=0.5))
+    assert some_held.n_cells > all_held.n_cells, (
+        "holding out fewer duals must leave the arm more cells, or the view ignores the fraction")
